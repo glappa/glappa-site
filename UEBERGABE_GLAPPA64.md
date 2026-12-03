@@ -9,7 +9,7 @@
   Peer-to-Peer-Umbau (Mehrspieler ohne eigenen Server, siehe 1.8). `3b37241` (Raumserver `mpgate`) ist damit wieder
   rückgebaut: `_docker/mpgate/`, Compose-Dienst, Apache-Abschnitte und `launch.json`-Eintrag sind raus.
 - Live: https://home.glappa.de/secret/glappa64.html (VPS: `cd ~/glappa-site && git pull --ff-only`, DocumentRoot = Repo,
-  **kein root nötig**). Aktuell **JS `?v=175`** (2026-10-02), Modelle `?v=15` (`MODEL_BYTES = 230816`).
+  **kein root nötig**). Aktuell **JS `?v=177`** (2026-12-03), Modelle `?v=15` (`MODEL_BYTES = 230816`).
 
 **Nicht von dieser Arbeit, NICHT mit committen** (liegen offen im Baum, gehören dem User): der `/backup/`-Block und die
 `.py`-Sperre in `_docker/apache/home.glappa.de.conf`, `_docker/glappa-watchdog.sh`, `scripts/README.md`,
@@ -452,6 +452,38 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
 - **MP-Test im Container:** 0.peerjs.com ist gesperrt → lokaler Vermittler (`npm i peer`, `ExpressPeerServer` auf
   127.0.0.1:9000) und `ctx.route` auf `vendor/peerjs-1.5.5.min.js`, das `window.Peer` mit `{ host, port, path: '/' }` umhuellt;
   Chromium mit `--disable-features=WebRtcHideLocalIpsWithMdns`. Zwei Seiten im selben Kontext, Frames abwechselnd treiben.
+
+### 1.29 Anruf vom Alien-Hund (2026-12-03, `?v=177`)
+- **Wunsch:** Wer mit Zip länger herumsteht, bekommt einen Anruf von einem Alien-Hund (Gegner der Alien-Katzen), der
+  ihn komplett in Aliensprache beleidigt. Modul `Phone` (direkt hinter `Dialog`), Ton in `Snd.phone`, Pose in `drawPlayer`.
+- **Auslöser:** nur Figur Zip (`CAT.id === 'sphinx'`), `pl.idleT >= RING_IDLE` (28 s, Zip schläft dann schon), `mode ===
+  'play'`, kein Dialog, keine Trip-Welt (dort gehört der Stillstand dem Fraktal-Schleier), am Boden, nicht im Wasser,
+  kein Gegner im Umkreis 11 m, danach `COOL` 75 s Pause. Beschimpfungen (`RANTS`, 4 Stück) der Reihe nach.
+- **Ablauf:** Handy federt unten rechts herein (`ph-in`), Klingelton + Vibrieren, Zip schreckt hoch (gilt als `busy` →
+  Aufwach-Ruck) und hält das Handy vor sich, die Kamera schwenkt seitlich vor ihn (`Phone.camK/camYaw` in
+  `updateCamera`, danach zurück). **Annehmen** (A/Leertaste/Enter/Rechtsklick oder Klick auf Grün): Videoanruf – Bild
+  zoomt aufs Gesicht, Anrufleiste fährt hoch, Zip hält das Handy an die Wange, der Hund schimpft (Maul klappt je Silbe,
+  böse Brauen, beim Brüllen Zornesader/Wackeln/roter Rand, beim Knurren Zähne), Untertitel schreiben sich Wort für Wort.
+  Am Ende will Zip antworten („Zip zi-“), der Hund legt auf (Besetztzeichen), „Anruf beendet“, Handy fährt weg, Zip
+  droht mit der Faust. **Ablehnen** (B/Esc/Linksklick oder Klick auf Rot): ruft sofort nochmal an (`ph-urgent`), beim
+  zweiten Mal oder ohne Annehmen (13 s) kommt oben ein Wut-Banner (`#phoneMsg`). **Selbst auflegen** → ebenfalls Banner.
+  Abbruch (Handy fährt weg, Figur sofort frei): Gegner < 5,5 m, Treffer, Sturz, Dialog geht auf, Pause, Tab-Wechsel.
+- **Bild:** Meme-Bild des Users (Anrufbildschirm) → `secret/glappa64-hund.jpg` (479×640, 48 KB). Klingelnd wird es so
+  gezeigt (Klickflächen liegen genau auf den Knöpfen im Bild; Gehäuse `aspect-ratio 479/629` + 3,4 % Rand = Bildschirm
+  479:640 – nicht ändern, sonst verrutschen sie). Für den Videoanruf malt `dogFx` die weiße Schrift weg (Inpainting) und
+  rechnet Maul (Kiefer-Verzerrung im Ausschnitt), Brauen, Zornesader und Zähne je Bild hinein (Maße fürs 479×640-Original).
+- **Alien-Schrift** = Geheimschrift: `GLYPH` (ein Zeichen je Buchstabe, SVG-Striche, schreiben sich per CSS `ph-write`).
+  Die Sätze sind echte (harmlose) deutsche Beleidigungen; der Name im Bild liest sich damit als **MOOPSI**.
+- **Ton:** Klingelton = **Aufnahme des Users** (`N:\Downloads\Aufzeichnung 2026-12-03 224125.mp3`, auf Wunsch): ab 1,29 s,
+  mono, +13,5 dB, 0,55 s Pause hinten → `secret/glappa64-klingel.mp3` (89 KB), läuft in Schleife, `RING_VOL` 0,7
+  (≈ 3 dB über den Zip-Stimmen); das Handy vibriert nach dem Pegel (`Snd.phone.ringLevel`). Ohne Datei: kleine eigene
+  Ersatzmelodie. Hundestimme = die Zip-Silben tiefer/abgehackt durch ein „Telefon“ (Bandpass 320–3300 Hz, leicht
+  verzerrt), dazu synthetisches Knurren/Bellen/Besetztzeichen; alles an `call.master` → Auflegen = sofort still.
+  Hinweis wie bei 1.16: Meme-Bild und Aufnahme sind fremdes Material im öffentlichen Spiel (User wollte es so).
+- **Test:** `g64.Phone.test(n)` klingelt sofort (n = Beschimpfung), `g64.Phone.phase`, `.face`, `.plan`, `.accept()`,
+  `.decline()`, `.hangup()`. Echter Auslöser: `g64.pl.idleT = 27.95` (vorher Wolkis Dialog schließen!). Headless geprüft:
+  ganzer Ablauf, ohne Ton, Gegner nah, Pause beim Klingeln, Auflegen + Banner, Hochformat 390×844 (Handy dann unten mittig,
+  kleiner, damit Zip sichtbar bleibt).
 
 ### 1.9 Handy: Hoch- und Querformat (2026-09-27)
 - Hochformat war kaum spielbar: fester senkrechter Blickwinkel 0,95 rad → bei 375×812 nur ~26° waagrecht. Jetzt `fovFor(aspect)`

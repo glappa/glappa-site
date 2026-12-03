@@ -1091,6 +1091,172 @@
       say(oc, oc.destination, name, 0.02, k);
       return oc.startRendering();
     };
+    /* ── Anruf vom Alien-Hund (Wunsch 2026-12-03, siehe Phone) ──
+       Klingelton = eigene kleine Melodie (Marimba-artig) + Vibrieren. Die Stimme des Hundes sind dieselben Zip-Silben
+       wie bei den Alien-Katzen, nur tiefer, abgehackt und durch ein "Telefon" (Bandpass ~320-3300 Hz, Mitten betont,
+       leicht verzerrt). Dazu Knurren, Bellen und Besetztzeichen. Alles haengt an einem eigenen Regler (call.master),
+       damit Auflegen sofort Stille macht. */
+    let call = null;
+    function callOpen(c) {
+      if (call) return call;
+      const master = c.createGain(), room = c.createGain(), ph = c.createGain();
+      const hp = c.createBiquadFilter(), lp = c.createBiquadFilter(), pk = c.createBiquadFilter(), sh = c.createWaveShaper();
+      hp.type = 'highpass'; hp.frequency.value = 320; hp.Q.value = 0.7;
+      lp.type = 'lowpass'; lp.frequency.value = 3300; lp.Q.value = 0.9;
+      pk.type = 'peaking'; pk.frequency.value = 1600; pk.Q.value = 1; pk.gain.value = 5;
+      const cv = new Float32Array(512);
+      for (let i = 0; i < 512; i++) { const x = i / 255.5 - 1; cv[i] = Math.tanh(x * 2.4) / Math.tanh(2.4); }
+      sh.curve = cv;
+      ph.connect(hp); hp.connect(lp); lp.connect(pk); pk.connect(sh); sh.connect(master);
+      room.connect(master); master.connect(sfxBus);
+      call = { c, master, room, ph, srcs: [] };
+      return call;
+    }
+    const keep = (s) => { if (call) { call.srcs.push(s); s.onended = () => { if (call) call.srcs = call.srcs.filter((q) => q !== s); }; } };
+    const callCtx = () => { if (!state.sfx) return null; const c = ac(); return c && c.state === 'running' ? c : null; };
+    // eine Silbe des Hundes zur Zeit t (Kontextzeit); liefert ihre Dauer
+    const DOG_SYL = 0.19;   // ohne Ton (oder Silben noch nicht geladen) so lang
+    function dogSyl(c, t, shout) {
+      if (!zipBuf || !zipClips.length) return DOG_SYL;
+      let k = Math.floor(Math.random() * zipClips.length); if (k === zipLast) k = (k + 1) % zipClips.length;
+      zipLast = k;
+      const [st, du] = zipClips[k], len = Math.min(du, 0.17), rate = (shout ? 0.8 : 0.68) * (0.95 + Math.random() * 0.1);
+      const d = len / rate, vol = shout ? 0.44 : 0.32, src = c.createBufferSource(), g = c.createGain();
+      src.buffer = zipBuf; src.playbackRate.value = rate;
+      g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(vol, t + d * 0.72); g.gain.linearRampToValueAtTime(0.0001, t + d);
+      src.connect(g); g.connect(call.ph);
+      src.start(t, Math.max(0, st - 0.004), len + 0.01); keep(src);
+      return d;
+    }
+    // Knurren: tiefer Saegezahn + Unterton, schnell zerhackt (27 Hz), dazu kratziges Rauschen
+    function growl(c, t, dur) {
+      const o = c.createOscillator(), o2 = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), am = c.createGain();
+      const bp = c.createBiquadFilter(), env = c.createGain(), n = c.createBufferSource(), nb = c.createBiquadFilter(), ng = c.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(90, t); o.frequency.linearRampToValueAtTime(122, t + dur * 0.55); o.frequency.linearRampToValueAtTime(82, t + dur);
+      o2.type = 'square'; o2.frequency.setValueAtTime(45, t); o2.frequency.linearRampToValueAtTime(61, t + dur * 0.55);
+      lfo.frequency.value = 27; lg.gain.value = 0.5; am.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain);
+      bp.type = 'bandpass'; bp.frequency.value = 620; bp.Q.value = 1.1;
+      n.buffer = noiseBuf; n.loop = true; nb.type = 'bandpass'; nb.frequency.value = 1100; nb.Q.value = 1.4; ng.gain.value = 0.35;
+      env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(0.75, t + 0.16);
+      env.gain.setValueAtTime(0.75, t + dur * 0.7); env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(am); o2.connect(am); n.connect(nb); nb.connect(ng); ng.connect(am); am.connect(bp); bp.connect(env); env.connect(call.ph);
+      for (const s of [o, o2, lfo, n]) { s.start(t); s.stop(t + dur + 0.05); keep(s); }
+    }
+    // Bellen ("wau"): Saegezahn faellt schnell, zwei Formanten, kurzer Rauschstoss vorn
+    function bark(c, t, big) {
+      const o = c.createOscillator(), f1 = c.createBiquadFilter(), f2 = c.createBiquadFilter(), g2 = c.createGain(), env = c.createGain();
+      const f0 = big ? 360 : 450;
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(f0 * 0.8, t); o.frequency.linearRampToValueAtTime(f0, t + 0.03); o.frequency.exponentialRampToValueAtTime(f0 * 0.52, t + 0.18);
+      f1.type = 'bandpass'; f1.Q.value = 2.4; f1.frequency.setValueAtTime(820, t); f1.frequency.linearRampToValueAtTime(1150, t + 0.04); f1.frequency.linearRampToValueAtTime(680, t + 0.18);
+      f2.type = 'bandpass'; f2.frequency.value = 2300; f2.Q.value = 4; g2.gain.value = 0.45;
+      env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(big ? 1.1 : 0.9, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.45, t + 0.07); env.gain.exponentialRampToValueAtTime(0.0001, t + 0.21);
+      o.connect(f1); f1.connect(env); o.connect(f2); f2.connect(g2); g2.connect(env); env.connect(call.ph);
+      o.start(t); o.stop(t + 0.25); keep(o);
+      noise(t - c.currentTime, 0.05, { filter: 'bandpass', f: 1500, q: 1, vol: 0.3, bus: call.ph });
+    }
+    /* Klingelton = Aufnahme des Users (Wunsch 2026-12-03, N:\Downloads\Aufzeichnung 2026-12-03 224125.mp3): Stille vorn
+       weg (ab 1,29 s), mono, +13,5 dB (war sehr leise), 0,55 s Pause hinten fuer die Schleife -> secret/glappa64-klingel.mp3.
+       Laeuft beim Klingeln in Schleife; ein Analyser misst den Pegel, danach vibriert das Handy (ringLevel). RING_VOL:
+       offline gemessen ~3 dB ueber den Zip-Stimmen. Ohne Datei: die kleine Melodie unten als Ersatz. */
+    const RING_URL = 'glappa64-klingel.mp3?v=1', RING_VOL = 0.7;
+    let ringBuf = null, ringLoad = null, ringSrc = null, ringAn = null, ringData = null;
+    function loadRing(c) {
+      if (ringLoad || !c) return ringLoad;
+      ringLoad = fetch(RING_URL).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+        .then((ab) => new Promise((res, rej) => c.decodeAudioData(ab, res, rej)))
+        .then((bf) => { ringBuf = bf; })
+        .catch((e) => { console.warn('[glappa64] Klingelton nicht geladen:', e && e.message); ringLoad = null; });
+      return ringLoad;
+    }
+    api.phone = {
+      preload() { const c = ac(); if (c) loadRing(c); },
+      // Pegel des laufenden Klingeltons 0..1 (null = keine Aufnahme laeuft) - danach vibriert das Handy
+      ringLevel() {
+        if (!ringSrc || !ringAn || !call || ringSrc.call !== call) return null;
+        ringAn.getFloatTimeDomainData(ringData);
+        let s = 0;
+        for (let i = 0; i < ringData.length; i++) s += ringData[i] * ringData[i];
+        return Math.sqrt(s / ringData.length);
+      },
+      // Klingeln: die Aufnahme einmal starten (laeuft in Schleife, Rueckruf etwas hoeher/schneller); ohne Aufnahme je
+      // Durchgang zweimal das Ersatz-Motiv + Brummen (urgent = Rueckruf: hoeher, schneller)
+      ring(urgent) {
+        const c = callCtx(); if (!c) return;
+        const q = callOpen(c);
+        if (!ringBuf) loadRing(c);
+        if (ringBuf) {
+          if (ringSrc && ringSrc.call === q) return;
+          const src = c.createBufferSource(), g = c.createGain();
+          src.buffer = ringBuf; src.loop = true; src.playbackRate.value = urgent ? 1.08 : 1; g.gain.value = RING_VOL;
+          if (!ringAn || ringAn.context !== c) { ringAn = c.createAnalyser(); ringAn.fftSize = 512; ringData = new Float32Array(ringAn.fftSize); }
+          src.connect(g); g.connect(q.room); g.connect(ringAn);
+          src.start(c.currentTime + 0.01); keep(src);
+          src.call = q; ringSrc = src;
+          return;
+        }
+        const bus = q.room, step = urgent ? 0.075 : 0.088, up = urgent ? 1.0595 : 1;
+        for (let rep = 0; rep < 2; rep++) {
+          ['E6', 'G6', 'B6', 'E7', 'D7', 'B6'].forEach((nm, i) => {
+            const f = N(nm) * up, at = rep * (step * 6 + 0.1) + i * step;
+            tone(f, at, 0.24, { type: 'sine', vol: 0.13, bus });
+            tone(f * 3.98, at, 0.05, { type: 'sine', vol: 0.025, bus });   // Schlaegel-Klack
+          });
+        }
+        noise(0, 0.5, { filter: 'bandpass', f: 175, q: 3, vol: 0.32, attack: 0.02, bus });   // Vibrieren
+        tone(88, 0, 0.5, { type: 'square', vol: 0.022, bus });
+      },
+      // kleine Geraeusche: annehmen, ablehnen, Nachricht
+      fx(kind) {
+        const c = callCtx(); if (!c) return;
+        const bus = callOpen(c).room;
+        if (kind === 'accept') { tone(880, 0, 0.12, { type: 'sine', vol: 0.11, bus }); tone(1318.5, 0.1, 0.22, { type: 'sine', vol: 0.11, bus }); }
+        else if (kind === 'decline') { tone(620, 0, 0.09, { type: 'sine', vol: 0.12, bus }); tone(415, 0.1, 0.18, { type: 'sine', vol: 0.12, bus }); }
+        else if (kind === 'ping') { tone(1568, 0, 0.12, { type: 'sine', vol: 0.1, bus }); tone(2093, 0.1, 0.28, { type: 'sine', vol: 0.09, bus }); }
+        else if (kind === 'growl') growl(c, c.currentTime + 0.02, 0.8);
+      },
+      /* Rede planen und abspielen. phrases: [{ kind: 'talk', shout, words: [{ n: Silben }] } | { kind: 'growl' } |
+         { kind: 'bark', n }]. Liefert die Zeitleiste in s ab perf0 (performance.now): ev = [{ t, d, kind, pi, wi, shout }]
+         - auch ohne Ton (dann mit festen Silbenlaengen), damit Maul und Untertitel genauso laufen. */
+      talk(phrases) {
+        const c = callCtx();
+        if (c) callOpen(c);
+        const t0 = c ? c.currentTime + 0.1 : 0, ev = [];
+        let t = 0;
+        phrases.forEach((ph, pi) => {
+          if (ph.kind === 'growl') { const d = 0.9; if (c) growl(c, t0 + t, d); ev.push({ t, d, pi, kind: 'growl' }); t += d + 0.3; return; }
+          if (ph.kind === 'bark') {
+            for (let i = 0; i < ph.n; i++) { if (c) bark(c, t0 + t, i === ph.n - 1); ev.push({ t, d: 0.21, pi, kind: 'bark', i }); t += 0.29; }
+            t += 0.3; return;
+          }
+          ph.words.forEach((w, wi) => {
+            ev.push({ t, d: 0, pi, wi, kind: 'word', shout: ph.shout });
+            for (let s = 0; s < w.n; s++) { const d = c ? dogSyl(c, t0 + t, ph.shout) : DOG_SYL; ev.push({ t, d, pi, kind: 'syl', shout: ph.shout }); t += d + 0.016; }
+            t += 0.07;
+          });
+          t += ph.shout ? 0.5 : 0.38;
+        });
+        return { ev, end: t, perf0: performance.now() + (c ? (t0 - c.currentTime) * 1000 : 0) };
+      },
+      // Besetztzeichen nach dem Auflegen des Hundes (drei kurze Toene aus dem Hoerer)
+      busy() {
+        const c = callCtx(); if (!c) return;
+        const bus = callOpen(c).ph;
+        for (let i = 0; i < 3; i++) tone(425, 0.05 + i * 0.3, 0.17, { type: 'sine', vol: 0.22, bus });
+      },
+      // sofort still (Auflegen, Abbruch): in fade s ausblenden, alles stoppen
+      stop(fade = 0.04) {
+        if (!call) return;
+        const q = call, c = q.c, now = c.currentTime;
+        call = null; ringSrc = null;
+        q.master.gain.cancelScheduledValues(now); q.master.gain.setValueAtTime(q.master.gain.value, now);
+        q.master.gain.linearRampToValueAtTime(0, now + fade);
+        for (const s of q.srcs) { try { s.stop(now + fade + 0.02); } catch (e) { /* schon aus */ } }
+        setTimeout(() => { try { q.master.disconnect(); } catch (e) { /* egal */ } }, (fade + 0.6) * 1000);
+      },
+    };
+    // Mund der eigenen Figur kurz bewegen, ohne Ruf (Zip antwortet dem Hund mit Zip-Lauten)
+    api.mouthHold = (sec, as = 'punch') => { mouthA = performance.now(); mouthB = mouthA + sec * 1000; mouthV = as; };
     return api;
   })();
 
@@ -1295,6 +1461,440 @@
     box.addEventListener('click', advance);
     box.addEventListener('contextmenu', (e) => { e.preventDefault(); advance(); });   // Rechtsklick auf die Box (Maus frei)
     return { show, advance, close, tick, talk, get open() { return !box.hidden; }, get speaker() { return box.hidden ? '' : who; } };
+  })();
+
+  /* ═══════════ Anruf vom Alien-Hund (Wunsch 2026-12-03) ═══════════
+     Wer mit Zip laenger herumsteht (RING_IDLE s - dann schlaeft er schon), dem klingelt das Handy: Moopsi, ein Alien-Hund
+     (die Alien-Hunde sind die Gegner der Alien-Katzen), ruft an und beleidigt ihn nach Strich und Faden - komplett in
+     Aliensprache. Ablauf: Handy brummt, die Handy-Oberflaeche federt unten rechts herein, Zip schreckt hoch und haelt das
+     Handy vor sich (pose, gezeichnet in drawPlayer). Annehmen (A / Leertaste / Enter / Klick auf Gruen) -> Videoanruf: das
+     Bild zoomt aufs Gesicht, unten faehrt die Anrufleiste hoch, Zip haelt das Handy ans Ohr, der Hund schimpft (Maul klappt
+     je Silbe, boese Brauen, beim Bruellen Zornesader + Wackeln + roter Rand, beim Knurren Zaehne), die Untertitel schreiben
+     sich Wort fuer Wort in Alien-Schrift. Am Ende will Zip antworten ("Zip zi-") - der Hund legt auf (Besetztzeichen),
+     "Anruf beendet", das Handy faehrt weg, Zip droht mit der Faust. Ablehnen (B / Esc / Klick auf Rot): er ruft sofort noch
+     einmal an (hartnaeckiger); beim zweiten Mal (oder ohne Annehmen) kommt oben eine wuetende Nachricht als Banner. Selbst
+     auflegen geht auch (dann ebenfalls ein Banner). Treffer, Sturz, Pause oder Tab-Wechsel brechen den Anruf ab.
+     Bild: Meme-Bild des Users (secret/glappa64-hund.jpg, 479x640, Anrufbildschirm mit Knoepfen). Fuer den Videoanruf malt
+     dogFx die weisse Schrift weg und animiert Maul/Brauen direkt im Bild (Masse fuer das 479x640-Original).
+     Alien-Schrift = Geheimschrift: jeder Buchstabe ein eigenes Zeichen (GLYPH), die Saetze (RANTS) sind echte deutsche
+     Beleidigungen. Der Name auf dem Bild (Dreieck, Zickzack, Zickzack, Kreis-Stiel, Dreizack, V) liest sich so als MOOPSI. */
+  const Phone = (() => {
+    const RING_IDLE = 28, COOL = 75, RING_CYCLE = 2.4, RING_MAX = 13, IMG = 'glappa64-hund.jpg?v=1';
+    const el = $('#phone'), ringImg = el.querySelector('.ph-ringimg'), video = el.querySelector('.ph-video'), vx = video.getContext('2d');
+    const timerEl = el.querySelector('.ph-timer'), subs = el.querySelector('.ph-subs'), keysEl = el.querySelector('.ph-keys');
+    const bAcc = el.querySelector('.ph-accept'), bDec = el.querySelector('.ph-decline'), bHang = el.querySelector('.ph-hang'), rage = el.querySelector('.ph-rage');
+    const msg = $('#phoneMsg');
+    // ── Alien-Schrift: Striche im Kasten 10 x 14 (y nach unten); h.01 = Punkt (runde Linienenden) ──
+    const GLYPH = {
+      A: 'M1 13L5 2L9 13M5 9.6h.01', B: 'M2 2V12H8M2 7H6', C: 'M8 3A4.6 4.6 0 1 0 8 11M5.2 7h.01',
+      D: 'M5 1L8.6 5L5 9L1.4 5ZM5 9V13.5', E: 'M1 3H9L1 11H9', F: 'M5 13.5V7L1.5 2M5 7L8.5 2M5 7V1.5',
+      G: 'M1 7Q5 1 9 7Q5 13 1 7ZM5 7h.01', H: 'M2 13V6A3 3 0 0 1 8 6V13', I: 'M1 2L5 13L9 2',
+      J: 'M2 2H8M5 2V10Q5 13 2 12', K: 'M4 2L1 7L4 12M8.5 2L5.5 7L8.5 12', L: 'M5 12.5V2M2 5L5 2L8 5M2 12.5H8',
+      M: 'M5 1L9.2 11H.8ZM5 1V13.5', N: 'M1 7Q3 3 5 7T9 7M5 10.6h.01', O: 'M1 12L4.6 5.5V10L8.6 2.6M6.2 2.4H8.8V5',
+      P: 'M5 5.4V13M2.6 13H7.4M5 1A2.2 2.2 0 0 1 5 5.4A2.2 2.2 0 0 1 5 1', Q: 'M5 1A2.4 2.4 0 0 1 5 5.8A2.4 2.4 0 0 1 5 1M5 5.8V13M2 9.6H8',
+      R: 'M1 12V3H9V12M5 3V9', S: 'M1.4 2.5V8A3.6 3.6 0 0 0 8.6 8V2.5M5 1V12.5', T: 'M1 2H9L5 10ZM1 13H9',
+      U: 'M1.5 6A3.5 3.5 0 0 1 8.5 6ZM5 6V13', V: 'M2.5 2V12M7.5 2V12M2.5 7H7.5', W: 'M5 7A1.4 1.4 0 1 1 6.4 8.4A3 3 0 1 1 8.4 4.6',
+      X: 'M2 3H8V11H2ZM2 11L8 3', Y: 'M1.5 2L5 7L8.5 2M5 7V13M3 10.4H7', Z: 'M7 1L3 7H7L3 13',
+      '!': 'M5 1.5V9M5 12.6h.01', '?': 'M2.6 4A2.4 2.4 0 1 1 5 6.4V9M5 12.6h.01', ',': 'M3.4 11.6L2.4 13.6', '.': 'M2.8 12.6h.01',
+    };
+    const norm = (s) => s.toUpperCase().replace(/Ä/g, 'AE').replace(/Ö/g, 'OE').replace(/Ü/g, 'UE').replace(/ß/g, 'SS');
+    const NS = 'http://www.w3.org/2000/svg';
+    // ein Wort als SVG; die Striche schreiben sich nacheinander (CSS ph-write, Verzoegerung --i)
+    function glyphWord(word, delay = 0) {
+      const svg = document.createElementNS(NS, 'svg');
+      let x = 0, i = 0;
+      for (const ch of norm(word)) {
+        const d = GLYPH[ch];
+        if (!d) continue;
+        const narrow = ch < 'A', p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', d); p.setAttribute('pathLength', '1');
+        p.setAttribute('transform', `translate(${x - (narrow ? 1.5 : 0)} 0)`);
+        p.style.setProperty('--i', delay + i++);
+        svg.appendChild(p);
+        x += narrow ? 7 : 12;
+      }
+      svg.setAttribute('viewBox', `-1.5 -1.5 ${x + 1} 17`);
+      svg.style.width = ((x + 1) / 17 * 1.2).toFixed(3) + 'em';   // Hoehe 1.2em (CSS)
+      return svg;
+    }
+    const sylls = (w) => { const m = norm(w).match(/[AEIOUY]+/g); return m ? Math.min(4, m.length) : 1; };
+    // Beschimpfungen ('!' vorn = gebruellt, '~' = Knurren, '*n' = n-mal bellen); werden der Reihe nach benutzt
+    const RANTS = [
+      ['Na, Zip? Stehst du schon wieder nur rum?', '!Du faules Fellknäuel!', 'Deine Ohren sind viel zu groß!', 'Wir Alienhunde lachen über euch Katzen!', '!Miau, miau, du Milchschlürfer!', '~', '*2'],
+      ['Hier spricht Moopsi vom Hundeplaneten!', 'Deine Antenne empfängt nur Katzenmusik!', '!Dein Ufo ist ein fliegender Kratzbaum!', 'Und du riechst nach Thunfisch aus der Dose!', '~', '*3'],
+      ['Hallo, Glatzkatze!', 'Wo ist denn dein Fell? Verloren?', '!Mein Floh springt höher als du!', 'Bald gehört das Schloss uns Hunden!', '~', '*2'],
+      ['Ich sehe dich, Zip!', 'Du jagst ja sogar deinen eigenen Schwanz!', '!Peinlich! Total peinlich!', 'Die Galaxis gehört den Hunden!', '!Tschüss, Kratzbürste!', '*2'],
+    ];
+    const MSG_DECLINE = 'Feigling! Ich rufe wieder an!', MSG_HANG = 'Du legst einfach auf?! Unverschämt!', NAME = 'Moopsi';
+    function parse(lines) {
+      return lines.map((l) => {
+        if (l === '~') return { kind: 'growl', text: 'Grrrr!' };
+        if (l[0] === '*') { const n = +l.slice(1); return { kind: 'bark', n, text: Array(n).fill('Wuff!').join(' ') }; }
+        const shout = l[0] === '!', text = shout ? l.slice(1) : l;
+        return { kind: 'talk', shout, text, words: text.split(/\s+/).filter(Boolean).map((w) => ({ w, n: sylls(w) })) };
+      });
+    }
+
+    // ── Bild: laden, Schrift wegmalen, Maul/Brauen/Zornesader je Bild hineinrechnen ──
+    let img = null, fx = null;
+    function ensureImg() {
+      if (img) return;
+      Snd.phone.preload();   // Klingelton gleich mit
+      img = new Image(); img.decoding = 'async'; img.src = IMG; ringImg.src = IMG;
+      img.decode().then(() => {
+        try { fx = dogFx(img); msg.querySelector('.pm-av').style.background = `url(${fx.avatar}) center / cover`; }
+        catch (e) { console.warn('[glappa64] Hundebild:', e && e.message); }
+      }).catch(() => {});
+    }
+    function dogFx(im) {
+      const W = im.naturalWidth, H = im.naturalHeight, k = W / 479, S = (v) => Math.round(v * k);
+      const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+      const clean = mk(W, H), cx = clean.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(im, 0, 0);
+      // weisse Schrift des Anruf-Bildschirms weg: "calling...", Wecker + "Remind Me", Sprechblase + "Message"
+      for (const r of [[182, 138, 300, 172], [26, 348, 164, 448], [320, 348, 444, 448]]) inpaint(cx, r.map(S));
+      function inpaint(c, [x0, y0, x1, y1]) {
+        const w = x1 - x0, h = y1 - y0, id = c.getImageData(x0, y0, w, h), d = id.data, n = w * h;
+        let m = new Uint8Array(n);
+        for (let i = 0; i < n; i++) if (d[i * 4 + 2] > 108 && d[i * 4] > 118) m[i] = 1;   // weiss = viel Blau (das Fell hat kaum welches)
+        for (let it = 0; it < 3; it++) {   // die Kanten der Schrift mitnehmen
+          const m2 = m.slice();
+          for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (!m[i] && (m[i - 1] | m[i + 1] | m[i - w] | m[i + w])) m2[i] = 1; }
+          m = m2;
+        }
+        for (let x = 0; x < w; x++) { m[x] = 0; m[(h - 1) * w + x] = 0; }
+        for (let y = 0; y < h; y++) { m[y * w] = 0; m[y * w + w - 1] = 0; }
+        // von aussen nach innen zuwachsen lassen (Mittel der bekannten Nachbarn) + etwas Fellrauschen
+        let left = 0;
+        for (let i = 0; i < n; i++) left += m[i];
+        while (left > 0) {
+          const fill = [];
+          for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+            const i = y * w + x;
+            if (!m[i]) continue;
+            let r = 0, g = 0, b = 0, c2 = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+              const j = i + dy * w + dx;
+              if (m[j]) continue;
+              r += d[j * 4]; g += d[j * 4 + 1]; b += d[j * 4 + 2]; c2++;
+            }
+            if (c2 >= 2) fill.push(i, r / c2, g / c2, b / c2);
+          }
+          if (!fill.length) break;
+          for (let q = 0; q < fill.length; q += 4) {
+            const i = fill[q], nz = (Math.random() - 0.5) * 26;
+            d[i * 4] = fill[q + 1] + nz; d[i * 4 + 1] = fill[q + 2] + nz * 1.1; d[i * 4 + 2] = fill[q + 3] + nz * 0.6;
+            m[i] = 0; left--;
+          }
+        }
+        c.putImageData(id, x0, y0);
+      }
+      const work = mk(W, H), wx = work.getContext('2d', { willReadFrequently: true });
+      wx.drawImage(clean, 0, 0);
+      const FX = [S(96), S(70), S(312), S(318)];                     // Bereich, der sich je Bild aendert (aus clean zurueck)
+      const J = { x0: S(98), y0: S(184), w: S(130), h: S(122) };     // Maul-Ausschnitt
+      const jawSrc = cx.getImageData(J.x0, J.y0, J.w, J.h), jawDst = new ImageData(J.w, J.h);
+      const MA = [S(110), S(208)], MB = [S(214), S(214)], MC = [(MA[0] + MB[0]) / 2, (MA[1] + MB[1]) / 2];   // Mundlinie
+      const lineY = (x) => MA[1] + (MB[1] - MA[1]) * (x - MA[0]) / (MB[0] - MA[0]);
+      // o: open 0..1.3 (Maul), brow 0..1 (boese), anger 0..1 (Zornesader), fang 0..1 (Zaehne)
+      function render(o) {
+        wx.drawImage(clean, FX[0], FX[1], FX[2] - FX[0], FX[3] - FX[1], FX[0], FX[1], FX[2] - FX[0], FX[3] - FX[1]);
+        const open = Math.max(0, o.open || 0), lift = S(4) * open;
+        if (open > 0.01) {
+          const s = jawSrc.data, t = jawDst.data, RX = S(56), RY = S(70), drop = S(24) * open;
+          for (let y = 0; y < J.h; y++) {
+            for (let x = 0; x < J.w; x++) {
+              const X = J.x0 + x, Y = J.y0 + y, ly = lineY(X), i = (y * J.w + x) * 4;
+              const ex = (X - MC[0]) / RX, w0 = Math.max(0, 1 - ex * ex);
+              let sy = Y, inside = false;
+              if (Y >= ly) {   // Unterkiefer klappt runter, nach unten auslaufend
+                const ey = (Y - ly) / RY, dd = drop * w0 * w0 * Math.max(0, 1 - ey * ey);
+                sy = Y - dd; inside = sy < ly && dd > 0.5;
+              } else {         // Oberlippe hebt sich ein wenig
+                const ey = (ly - Y) / (RY * 0.45), dd = lift * w0 * Math.max(0, 1 - ey * ey);
+                sy = Y + dd; inside = sy > ly && dd > 0.5;
+              }
+              if (inside) {    // Maul innen dunkelrot, unten die Zunge
+                const depth = (Y - ly) / Math.max(1, drop * w0), tg = depth > 0.45 ? Math.min(1, (depth - 0.45) * 3) * w0 : 0;
+                t[i] = 46 + tg * 150; t[i + 1] = 6 + tg * 50; t[i + 2] = 12 + tg * 60; t[i + 3] = 255;
+                continue;
+              }
+              const yy = clamp(sy - J.y0, 0, J.h - 1.001), y0 = yy | 0, f = yy - y0, j0 = (y0 * J.w + x) * 4, j1 = j0 + J.w * 4;
+              t[i] = s[j0] + (s[j1] - s[j0]) * f; t[i + 1] = s[j0 + 1] + (s[j1 + 1] - s[j0 + 1]) * f;
+              t[i + 2] = s[j0 + 2] + (s[j1 + 2] - s[j0 + 2]) * f; t[i + 3] = 255;
+            }
+          }
+          wx.putImageData(jawDst, J.x0, J.y0);
+          if ((o.fang || 0) > 0.05) {   // Knurren: zwei Eckzaehne an der Oberlippe
+            wx.fillStyle = `rgba(250,248,235,${Math.min(1, o.fang)})`;
+            for (const u of [0.3, 0.7]) {
+              const X = MA[0] + (MB[0] - MA[0]) * u, Y = lineY(X) - lift * 0.6;
+              wx.beginPath(); wx.moveTo(X - S(5), Y); wx.lineTo(X + S(5), Y); wx.lineTo(X, Y + S(10) * Math.min(1, open * 1.4)); wx.closePath(); wx.fill();
+            }
+          }
+        }
+        // boese Brauen (V-Form, innen tief); je boeser, desto tiefer und schraeger
+        const br = o.brow ?? 0.6;
+        wx.lineCap = 'round'; wx.strokeStyle = 'rgba(22,34,10,.93)'; wx.lineWidth = S(6.5);
+        for (const [ax, ay, bx, by, sg] of [[127, 101, 159, 111, 1], [205, 111, 237, 101, -1]]) {
+          const inner = S(3) * br, outer = -S(2) * br;   // Innenende runter, Aussenende hoch
+          const yA = S(ay) + (sg > 0 ? outer : inner), yB = S(by) + (sg > 0 ? inner : outer);
+          wx.beginPath(); wx.moveTo(S(ax), yA); wx.quadraticCurveTo(S((ax + bx) / 2), (yA + yB) / 2 - S(3), S(bx), yB); wx.stroke();
+        }
+        if ((o.anger || 0) > 0.05) {   // Zornesader wie im Comic
+          const an = o.anger, r = S(9) * (0.8 + an * 0.35);
+          wx.save(); wx.translate(S(294), S(142)); wx.strokeStyle = `rgba(232,30,28,${Math.min(1, an * 1.4)})`; wx.lineWidth = S(3.2);
+          for (let q = 0; q < 4; q++) {
+            wx.rotate(Math.PI / 2);
+            wx.beginPath(); wx.moveTo(r * 0.35, r * 1.05); wx.quadraticCurveTo(r * 0.35, r * 0.35, r * 1.05, r * 0.35); wx.stroke();
+          }
+          wx.restore();
+        }
+        return work;
+      }
+      // rundes Profilbild fuers Banner: Gesicht aus dem bereinigten Bild
+      const av = mk(96, 96);
+      av.getContext('2d').drawImage(clean, S(90), S(105), S(170), S(170), 0, 0, 96, 96);
+      return { render, W, H, avatar: av.toDataURL('image/jpeg', 0.85) };
+    }
+
+    // ── Ablauf ──
+    // ph: off | ring | away (abgelehnt, ruft gleich wieder an) | connect | call | reply (Zip will antworten) | ended | out
+    let ph = 'off', tPh = 0, rant = Math.floor(Math.random() * RANTS.length), phrases = null, plan = null, declines = 0;
+    let urgent = false, nextRing = 0, buzzOff = 0, coolUntil = 0, callT0 = 0, reason = '', angryT = -1e9, duckT = 0;
+    let shownPi = -1, shownW = 0, zoomK = 0, face = { open: 0, brow: 0.5, anger: 0, fang: 0 }, shake = 0, punch = 0;
+    const poseS = { hold: 0, ear: 0 };
+    let camK = 0, camYaw = 0, camYaw0 = 0;   // Kamera-Schwenk (updateCamera): Gewicht, Ziel, Blick vorher
+    const now = () => performance.now();
+    const go = (p) => { ph = p; tPh = now(); };
+    const since = () => (now() - tPh) / 1000;
+    function cls(add, ...names) { for (const n of names) el.classList.toggle(n, add); }
+    function press(b) { b.classList.remove('pressed'); void b.offsetWidth; b.classList.add('pressed'); }
+    function enemyNear(r) {
+      return cur.enemies.some((e) => e.pos && e.state !== 'dead' && e.state !== 'squash' &&
+        Math.hypot(e.pos[0] - pl.pos[0], e.pos[2] - pl.pos[2]) < r && Math.abs(e.pos[1] - pl.pos[1]) < 6);
+    }
+    const canRing = () => CAT.id === 'sphinx' && mode === 'play' && !Dialog.open && !document.hidden && (pl.idleT || 0) >= RING_IDLE &&
+      now() > coolUntil && cur && !cur.trip && !pl.dead && pl.grounded && !pl.inWater && !pl.hold && !Cine.active && !enemyNear(11);
+    let gen = 0;   // zaehlt Anrufe: ein verspaetetes Ausblenden darf keinen neuen Anruf verstecken
+    function start(again) {
+      ensureImg();
+      gen++;
+      urgent = again;
+      el.hidden = false;
+      el.className = 'phone ph-in' + (again ? ' ph-urgent' : '');
+      void el.offsetWidth;
+      el.querySelector('.ph-clock').textContent = new Date().toTimeString().slice(0, 5);
+      timerEl.textContent = ''; subs.replaceChildren(); subs.className = 'ph-subs'; rage.style.opacity = 0;
+      zoomK = 0; shownPi = -1; shownW = 0; plan = null; reason = '';
+      // Kamera seitlich vor Zip auf die Handy-Seite (rechte Hand = +x der Figur liegt bei face + PI/2)
+      if (!again) { camYaw0 = cam.yaw; camYaw = pl.face + 0.95; }
+      nextRing = now() + 320;   // erst reinfedern, dann klingeln
+      go('ring');
+    }
+    function accept() {
+      if (ph !== 'ring') return;
+      press(bAcc);
+      Snd.phone.stop(0.03); Snd.phone.fx('accept');
+      cls(false, 'buzz');
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      video.width = Math.max(1, Math.round(video.clientWidth * dpr)); video.height = Math.max(1, Math.round(video.clientHeight * dpr));
+      callT0 = now();
+      setTimeout(() => { if (ph === 'connect') cls(true, 'ph-incall'); }, 160);   // erst den Knopf gedrueckt sehen
+      go('connect');
+    }
+    function decline(missed) {
+      if (ph !== 'ring') return;
+      if (!missed) press(bDec);
+      Snd.phone.stop(0.03);
+      if (!missed) Snd.phone.fx('decline');
+      cls(false, 'buzz');
+      declines++;
+      reason = declines >= 2 ? 'declined' : '';
+      setTimeout(() => cls(true, 'ph-out'), missed ? 0 : 170);
+      go(declines >= 2 ? 'out' : 'away');
+    }
+    function hangup() {
+      if (ph !== 'connect' && ph !== 'call') return;
+      press(bHang);
+      Snd.phone.stop(0.03); Snd.phone.fx('decline');
+      endCall('hang');
+    }
+    function endCall(why) {
+      reason = why;
+      timerEl.textContent = 'Anruf beendet';
+      cls(true, 'ph-ended'); cls(false, 'shout'); rage.style.opacity = 0;
+      face.open = 0;
+      go('ended');
+    }
+    // sofort vorbei, ohne Nachspiel (Gegner kommt, Treffer, Pause, Tab-Wechsel ...): die Figur ist gleich wieder frei,
+    // das Handy faehrt noch sichtbar weg
+    function abort() {
+      if (ph === 'off') return;
+      Snd.phone.stop(0.03); Snd.zipStop();
+      cls(false, 'buzz', 'shout', 'ph-in'); cls(true, 'ph-out');
+      const g = gen;
+      setTimeout(() => { if (gen === g && ph === 'off') { el.hidden = true; el.className = 'phone'; } }, 450);
+      coolUntil = now() + COOL * 1000;
+      go('off');
+    }
+    function finish() {
+      el.hidden = true; el.className = 'phone';
+      coolUntil = now() + COOL * 1000;
+      go('off');
+      if (reason === 'done') {   // Zip ist sauer: Faust schuetteln und hinterherschimpfen
+        angryT = now();
+        const v = catVoice(CAT.name, catIdx), hi = { hz: v.hz * 1.18 };
+        Snd.zipWord(hi); Snd.zipWord(hi); Snd.mouthHold(0.6);
+      } else if (reason === 'hang') setTimeout(() => banner(MSG_HANG), 900);
+      else if (reason === 'declined') setTimeout(() => banner(MSG_DECLINE), 500);
+    }
+    let msgT = 0;
+    function banner(text) {
+      if (mode === 'title' || mode === 'files') return;
+      Snd.phone.fx('ping'); setTimeout(() => Snd.phone.fx('growl'), 260);
+      msg.querySelector('.pm-name').replaceChildren(glyphWord(NAME));
+      const body = msg.querySelector('.pm-text');
+      body.replaceChildren(...text.split(/\s+/).map((w, i) => glyphWord(w, 4 + i * 3)));
+      msg.hidden = false; msg.className = 'phone-msg'; void msg.offsetWidth; msg.className = 'phone-msg in';
+      clearTimeout(msgT);
+      msgT = setTimeout(() => { msg.className = 'phone-msg out'; msgT = setTimeout(() => { msg.hidden = true; }, 380); }, 5200);
+    }
+    // Untertitel: neuer Satz = Kasten leeren; Woerter erscheinen mit ihrem ersten Laut
+    function showPhrase(pi, words) {
+      const p = phrases[pi];
+      if (pi !== shownPi) {
+        shownPi = pi; shownW = 0;
+        subs.replaceChildren();
+        subs.className = 'ph-subs' + (p.shout || p.kind !== 'talk' ? ' shout' : '');
+      }
+      const list = p.kind === 'talk' ? p.words.map((w) => w.w) : p.text.split(' ');
+      while (shownW < Math.min(words, list.length)) subs.appendChild(glyphWord(list[shownW++]));
+    }
+    // Gesicht und Untertitel zur Zeit tau (s seit Beginn der Rede)
+    function speak(tau) {
+      let open = 0, anger = 0, fang = 0, sh = 0, pu = 0;
+      for (const e of plan.ev) {
+        if (tau < e.t) break;
+        const p = phrases[e.pi];
+        if (e.kind === 'word') showPhrase(e.pi, e.wi + 1);
+        else if (e.kind === 'growl' || e.kind === 'bark') showPhrase(e.pi, e.kind === 'bark' ? e.i + 1 : 9);
+        const u = e.d > 0 ? (tau - e.t) / e.d : 2;
+        if (p.shout && tau - e.t < 0.6) { anger = 1; sh = Math.max(sh, 0.7); }
+        if (u >= 1) continue;
+        if (e.kind === 'syl') open = Math.max(open, Math.pow(Math.sin(u * Math.PI), 0.7) * (e.shout ? 1.15 : 0.85));
+        else if (e.kind === 'bark') { open = Math.max(open, Math.sin(u * Math.PI) * 1.3); pu = Math.max(pu, Math.sin(u * Math.PI)); sh = 1; anger = 1; }
+        else if (e.kind === 'growl') { open = Math.max(open, 0.38 + 0.08 * Math.sin(tau * 45)); fang = Math.min(1, u * 5, (1 - u) * 5); sh = Math.max(sh, 0.4); anger = 0.8; }
+      }
+      face.open = open; face.fang = fang; face.anger = anger;
+      face.brow = lerp(face.brow, anger > 0 ? 1 : 0.62, 0.2);
+      shake = lerp(shake, sh, 0.3); punch = lerp(punch, pu, 0.4);
+    }
+    // Videobild: vom ganzen Anrufbildschirm (wie das <img>) weich aufs Gesicht zoomen; Kopf wippt, beim Bruellen wackelt's
+    function drawVideo() {
+      const W = video.width, H = video.height, src = fx ? fx.render(face) : img;
+      if (!W || !src || !(fx || img.complete)) return;
+      const iw = fx ? fx.W : img.naturalWidth, ih = fx ? fx.H : img.naturalHeight;
+      const cover = Math.max(W / iw, H / ih), e = smooth(zoomK), mot = reduceMotion ? 0 : 1, tt = now() / 1000;
+      const z = cover * lerp(1, 1.3, e) * (1 + punch * 0.07 * mot);
+      const ax = lerp(iw * 0.5, iw * 0.4, e), ay = lerp(ih * 0.5, ih * 0.31, e);
+      const sx = W * 0.5 + (Math.sin(tt * 61) * 5 + Math.sin(tt * 37) * 3) * shake * mot * (W / 300);
+      const sy = H * lerp(0.5, 0.36, e) - face.open * 4 * (H / 400) * mot + Math.cos(tt * 53) * 4 * shake * mot * (W / 300);
+      const rot = (Math.sin(tt * 2.1) * 0.008 + Math.sin(tt * 47) * 0.01 * shake) * mot;
+      vx.setTransform(1, 0, 0, 1, 0, 0); vx.fillStyle = '#000'; vx.fillRect(0, 0, W, H);
+      vx.translate(sx, sy); vx.rotate(rot); vx.scale(z, z); vx.translate(-ax, -ay);
+      vx.imageSmoothingQuality = 'high';
+      vx.drawImage(src, 0, 0, iw, ih);
+    }
+    function hints() {
+      const dev = document.body.classList.contains('touch-ui') ? 'touch' : Input.st.device === 'keyboard' ? 'pc' : 'pad';
+      const k = ph === 'ring' ? 'ring' : ph === 'connect' || ph === 'call' ? 'call' : '', key = dev + k;
+      if (keysEl.dataset.k === key) return;
+      keysEl.dataset.k = key;
+      if (!k || dev === 'touch') { keysEl.replaceChildren(); return; }
+      const A = dev === 'pc' ? '<kbd>Leertaste</kbd>' : '<b class="pk pa">A</b>', B = dev === 'pc' ? '<kbd>Esc</kbd>' : '<b class="pk pb">B</b>';
+      keysEl.innerHTML = k === 'ring' ? `<span>${A} annehmen</span><span>${B} ablehnen</span>` : `<span>${B} auflegen</span>`;
+    }
+    function tick(dt) {
+      const t = now();
+      // Pose weich nachfuehren (auch nach dem Ende, damit das Handy sanft verschwindet)
+      const hT = ph === 'ring' ? 1 : ph === 'away' ? 0.6 : ph === 'ended' ? 0.5 : 0, eT = ph === 'connect' || ph === 'call' || ph === 'reply' ? 1 : 0;
+      const kk = Math.min(1, dt * 7);
+      poseS.hold += (hT - poseS.hold) * kk; poseS.ear += (eT - poseS.ear) * kk;
+      camK += ((ph !== 'off' && ph !== 'out' ? 1 : 0) - camK) * Math.min(1, dt * 2.2);
+      if (ph === 'off') {
+        if (CAT.id === 'sphinx' && (pl.idleT || 0) > 12) ensureImg();   // Bild vorab laden
+        if (canRing()) { declines = 0; phrases = parse(RANTS[rant]); rant = (rant + 1) % RANTS.length; start(false); }
+        return;
+      }
+      // Abbruch: getroffen, gestorben, gefallen, andere Figur, weg vom Spiel, ein Dialog geht auf (z. B. Wolki meldet sich)
+      // ... oder ein Gegner kommt zu nah: dann legt Zip selbst auf, bevor es knallt (am Handy steht er ja still)
+      if (pl.dead || pl.hurtT > 0 || pl.knock > 0 || !pl.grounded || CAT.id !== 'sphinx' || document.hidden || Dialog.open ||
+        (mode !== 'play' && mode !== 'pause') || (ph !== 'out' && enemyNear(5.5))) { abort(); return; }
+      hints();
+      if (t > duckT) { Snd.duckMusic(0.6); duckT = t + 250; }
+      if (ph === 'ring') {
+        // Klingelton-Aufnahme laeuft in Schleife; das Handy vibriert, solange sie klingt (ohne Aufnahme/Ton: im festen Takt)
+        if (t >= nextRing) { Snd.phone.ring(urgent); nextRing += RING_CYCLE * 1000 * (urgent ? 0.8 : 1); if (Snd.phone.ringLevel() == null) buzzOff = t + 560; }
+        const lv = Snd.phone.ringLevel();
+        if (lv != null && lv > 0.02) buzzOff = Math.max(buzzOff, t + 90);
+        cls(t < buzzOff, 'buzz');
+        if (since() > RING_MAX) decline(true);   // nicht rangegangen
+      } else if (ph === 'away') {
+        if (since() > 1.25) start(true);   // ruft sofort wieder an
+      } else if (ph === 'connect' || ph === 'call' || ph === 'reply' || ph === 'ended') {
+        if (ph !== 'ended') {
+          const s = Math.floor((t - callT0) / 1000);
+          timerEl.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+        }
+        zoomK = Math.min(1, zoomK + dt / 0.65);
+        if (ph === 'connect' && since() > 0.5) { plan = Snd.phone.talk(phrases); go('call'); }
+        if (ph === 'call') {
+          const tau = (t - plan.perf0) / 1000;
+          if (tau >= 0) speak(tau);
+          cls(face.anger > 0.5 && !reduceMotion, 'shout');
+          rage.style.opacity = (face.anger * 0.85).toFixed(2);
+          if (tau > plan.end) {   // fertig geschimpft - Zip will antworten ...
+            cls(false, 'shout'); rage.style.opacity = 0; face.open = 0; face.anger = 0; shake = 0;
+            const v = catVoice(CAT.name, catIdx);
+            Snd.zipWord(v); Snd.zipWord(v); Snd.mouthHold(0.42);
+            go('reply');
+          }
+        } else if (ph === 'reply' && since() > 0.4) {   // ... aber der Hund legt einfach auf
+          Snd.zipStop(); Snd.mouthHold(0);
+          Snd.phone.busy();
+          endCall('done');
+        } else if (ph === 'ended' && since() > (reason === 'done' ? 1.4 : 0.9)) {
+          Snd.phone.stop(0.25);
+          cls(true, 'ph-out');
+          go('out');
+        }
+        if (ph !== 'out') drawVideo();
+      } else if (ph === 'out' && since() > 0.64) finish();   // Wegfahren (ph-out, ggf. 0,17 s verzoegert) abwarten
+    }
+    function pad(inp) {
+      const yes = inp.jumpP || inp.startP || inp.talkP, no = inp.actionP || inp.pauseP;
+      if (ph === 'ring') { if (yes) accept(); else if (no) decline(false); }
+      else if (ph === 'connect' || ph === 'call') { if (no) hangup(); }
+      inp.jumpP = inp.actionP = inp.pauseP = inp.startP = inp.talkP = inp.zP = inp.lookP = false;   // nichts davon ans Spiel
+    }
+    // Pose fuer drawPlayer: hold = Handy vor sich, ear = am Ohr, angry = Faust schuetteln, buzz = vibriert gerade
+    function pose() {
+      const at = (now() - angryT) / 1000, angry = at < 1.7 ? clamp(Math.min(at / 0.15, (1.7 - at) / 0.3), 0, 1) : 0;
+      if (ph === 'off' && angry <= 0 && poseS.hold < 0.01 && poseS.ear < 0.01) return null;
+      return { hold: poseS.hold, ear: poseS.ear, angry, buzz: el.classList.contains('buzz'), show: Math.min(1, poseS.hold + poseS.ear) };
+    }
+    bAcc.addEventListener('click', accept);
+    bDec.addEventListener('click', () => decline(false));
+    bHang.addEventListener('click', hangup);
+    for (const b of [bAcc, bDec, bHang]) b.addEventListener('animationend', () => b.classList.remove('pressed'));
+    return {
+      tick, pad, pose, abort, banner, glyphWord,
+      get open() { return ph !== 'off'; }, get phase() { return ph; }, get camK() { return camK; }, get camYaw() { return camYaw; }, get camYaw0() { return camYaw0; },
+      // Testhilfe (?debug): sofort klingeln lassen (rant = welche Beschimpfung)
+      test(r) { if (ph !== 'off') abort(); declines = 0; if (r != null) rant = r % RANTS.length; phrases = parse(RANTS[rant]); rant = (rant + 1) % RANTS.length; coolUntil = 0; start(false); },
+      accept, decline: () => decline(false), hangup, get face() { return face; }, get plan() { return plan; },
+    };
   })();
 
   /* ═══════════ HUD + Power-Anzeige ═══════════ */
@@ -3552,6 +4152,9 @@ vec3 art(vec2 p) {
     box(g, M4.from(0, -0.26, 0), 0.52, 0.12, 0.06, C.white);
     box(g, M4.from(0, 0, 0, 0, 0, -0.78), 0.12, 0.66, 0.06, C.white);
   });
+  // Handy fuer den Anruf vom Alien-Hund (Phone): dunkles Brett, der Bildschirm (eigenes Mesh, leuchtet) zeigt nach +z
+  MESH.phone = build((g) => box(g, I4, 0.13, 0.26, 0.03, { top: hex('#454955'), side: hex('#262a33'), bottom: hex('#454955') }));
+  MESH.phoneScr = build((g) => { const x = 0.056, y = 0.116, z = 0.0155; g.quad([-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z], hex('#93dc6c')); });
   /* Waehlbar sind erstmal nur Zip (die Sphinx-Katze) und Kappi (Wunsch 2026-09-30). Knuddel, Astro-Katze und Neon
      bleiben als Modelle im Spiel - Bewohner (K.life.npc cat: n) und Mitspieler benutzen sie weiter -, stehen aber nicht
      mehr zur Wahl. Standard ist Kappi (ohne Modelldatei Zip); gewaehlt wird im Pausenmenue, gemerkt im Browser. */
@@ -12678,7 +13281,7 @@ void main() {
     });
     function unlock() { softLook = false; lockAfterEsc = false; if (locked() && document.exitPointerLock) document.exitPointerLock(); }
     document.addEventListener('mousemove', (e) => {
-      if (!locked() && !(softLook && mode === 'play' && !Dialog.open)) return;
+      if (!locked() && !(softLook && mode === 'play' && !Dialog.open && !Phone.open)) return;
       mdx += (e.movementX || 0) * 0.7; mdy += (e.movementY || 0) * 0.7;
     });
     let lockLostT = -1e9;
@@ -12688,7 +13291,7 @@ void main() {
       document.body.classList.toggle('mouse-locked', on);
       if (!on) {
         mouseHeld = false; lockLostT = performance.now();
-        if (mode === 'play' && !Dialog.open) openPause();   // ESC: Maus frei und Pause
+        if (mode === 'play' && !Dialog.open && !Phone.open) openPause();   // ESC: Maus frei und Pause (am Handy: ablehnen/auflegen)
         else if (mode === 'play') softLook = true;          // ESC im Dialog: danach dreht die freie Maus weiter
       }
     });
@@ -13183,7 +13786,7 @@ void main() {
     if (inp.zP && pl.grounded) pl.zDownT = time;
     // Leerlauf: wer lange nichts tut, dem wird langweilig (Umschauen, Strecken, ... Einschlafen)
     const busy = lock || moving || inp.jump || inp.action || inp.z || inp.look || !pl.grounded || pl.action !== 'ground' ||
-      pl.crouch || pl.hold || water || pl.punchT > 0 || Math.abs(pl.speed) > 0.3;
+      pl.crouch || pl.hold || water || pl.punchT > 0 || Math.abs(pl.speed) > 0.3 || Phone.open;   // Handy klingelt = wach
     if (busy && pl.idleT > IDLE_SLEEP) { Snd.blip(); pl.wakeT = time; pl.wakeLie = pl.idleT > IDLE_SLEEP + 7; }   // aufgewacht (mit Ruck, s. drawPlayer)
     pl.idleT = busy ? 0 : (pl.idleT || 0) + dt;
 
@@ -15329,8 +15932,14 @@ void main() {
       return;
     }
     const playing = mode === 'play';   // auch waehrend eines Dialogs frei drehbar
+    // Anruf (Phone): die Kamera schwenkt seitlich vor Zip (Handy-Seite), naeher und flacher - danach wieder zurueck
+    const phk = Phone.camK;
+    if (playing && phk > 0.001) {
+      if (Phone.open) cam.yaw += angDiff(cam.yaw, Phone.camYaw) * Math.min(1, dt * 2.4);
+      else if (cam.manual <= 0 && Math.abs(pl.speed) < 0.5) cam.yaw += angDiff(cam.yaw, Phone.camYaw0) * Math.min(1, dt * 2.4);
+    }
     if (playing) {
-      cam.yaw -= inp.cx * 2.8 * dt + inp.mdx * 0.006;
+      if (!Phone.open) cam.yaw -= inp.cx * 2.8 * dt + inp.mdx * 0.006;   // am Handy fuehrt der Anruf die Kamera
       // unter Wasser darf die Kamera unter die Figur (nach oben schauen = hochschwimmen), danach sanft zurueck
       const swimCam = pl.action === 'swim', pLo = swimCam ? -0.95 : -0.15;
       let pt = cam.pitch + inp.cy * 1.8 * dt + inp.mdy * 0.004;
@@ -15355,7 +15964,7 @@ void main() {
     if (cam.tgt[1] - want[1] > 3.5) cam.tgt[1] = want[1] + 3.5;
     if (want[1] - cam.tgt[1] > 5) cam.tgt[1] = want[1] - 5;
     cam.look += ((pl.looking ? 1 : 0) - cam.look) * Math.min(1, dt * 5);
-    const pitch = lerp(lerp(cam.pitch, -0.5, cam.look), 0.5, dk), dist = lerp(lerp(cam.dist, 3.2, cam.look), 5, dk);
+    const pitch = lerp(lerp(lerp(cam.pitch, 0.14, phk), -0.5, cam.look), 0.5, dk), dist = lerp(lerp(lerp(cam.dist, 6.4, phk), 3.2, cam.look), 5, dk);
     const cp = Math.cos(pitch);
     const dir = [Math.sin(cam.yaw) * cp, Math.sin(pitch), Math.cos(cam.yaw) * cp];
     const t = camReach(cam.tgt, dir, dist);
@@ -15805,6 +16414,7 @@ void main() {
   }
   function openPause() {
     if (mode !== 'play' || Dialog.open || pl.dead) return;
+    Phone.abort();
     mode = 'pause'; Input.unlock();
     Snd.pause();
     $('#pauseCourse').textContent = `${cur.name} · Datei ${(slot || 'a').toUpperCase()} · ★ ${starCount()} / ${STAR_TOTAL} · Münzen ${run.coins}`
@@ -15868,6 +16478,7 @@ void main() {
     if (mode === 'coursesel') { CourseSel.pad(inp); return; }
     if (mode === 'out') return;
     if (mode === 'files') { FileMenu.pad(inp); return; }
+    if (Phone.open && mode === 'play') { Phone.pad(inp); return; }   // Handy: annehmen / ablehnen / auflegen
     if (Dialog.open) {
       // das Spiel laeuft weiter: A (Leertaste) / Rechtsklick blaettern wie im Vorbild - dann springt A nicht -, ebenso
       // B / Klick / Enter (der Druck schlaegt dann nicht zu); Esc/Pause schliesst den Dialog
@@ -17105,6 +17716,21 @@ void main() {
       armR = lerp(armR, -2.2 - pump * 0.8, w); armOutR = lerp(armOutR ?? armOut, 0.3, w); armL = lerp(armL, -0.9, w); armOut = lerp(armOut, 0.8, w);
       dy += pump * 0.12 * w; headTilt -= 0.3 * w;
     }
+    // Anruf vom Alien-Hund (Phone): klingelt = Handy vor sich halten und draufschauen, im Gespraech ans Ohr,
+    // hinterher (der Hund hat einfach aufgelegt) mit der anderen Faust drohen
+    const php = Phone.pose();
+    let phRoll = 0;
+    if (php) {
+      const h = smooth(php.hold), e = smooth(php.ear), an = php.angry * (1 - clamp(run01 * 3, 0, 1));
+      // Ellbogen jeweils etwas nach aussen (wie man wirklich telefoniert) - so sieht man das Handy auch von hinten
+      if (h > 0.001) { armR = lerp(armR ?? 0, -1.35, h); armOutR = lerp(armOutR ?? armOut, 0.35, h); headTilt += 0.36 * h; headYawAdd += 0.35 * h; }
+      if (e > 0.001) { armR = lerp(armR ?? 0, -2.9, e); armOutR = lerp(armOutR ?? armOut, 0.2, e); headTilt = lerp(headTilt, 0.06, e); headYawAdd += 0.12 * e; phRoll = -0.16 * e; }
+      if (an > 0.001) {
+        const w = Math.sin(clock * 22);
+        armL = lerp(armL ?? 0, -2.65 + w * 0.3, an); armOut = lerp(armOut, 0.32, an); headTilt = lerp(headTilt, -0.15, an);
+        dy += Math.abs(Math.sin(clock * 11)) * 0.04 * an; tailRx = lerp(tailRx, -2.6, an); tailRz += w * 0.3 * an;
+      }
+    }
     if (pl.looking) headTilt = -0.55;
     // Szenen-Posen ueberschreiben alles davor: Sterben und aus dem Bild kommen (PaintOut)
     let scl = 1, lidOver = -1;
@@ -17184,9 +17810,21 @@ void main() {
       legL, legR, splL: cSplay + legSplay, splR: cSplay + legSplay + legOutR, legSYL: cLegSY * legSYL, legSYR: cLegSY * legSYR,
       bob, sink: cSink, breathe, ck, bodyYaw, tailRx, tailRz: tailRz + turn * 0.35,
       armL, armR, outL: armOut, outR: armOutR ?? armOut,
-      headTilt, headRoll: Math.sin(clock * 1.3) * 0.05 + twitch, headYaw, bl, m0, m1, m2, m3, m4,
+      headTilt, headRoll: Math.sin(clock * 1.3) * 0.05 + twitch + phRoll, headYaw, bl, m0, m1, m2, m3, m4,
     };
     const headM = drawPose(CAT, P, FIG);
+    // das Handy in der Hand (wie in drawPose gerechnet: Arm-Matrix, Hand 0,56 unter der Schulter); ploppt beim Rausholen auf
+    if (php && php.show > 0.02) {
+      const RG = CAT.rig, cyw = Math.cos(P.bodyYaw), syw = Math.sin(P.bodyYaw);
+      const base = M4.mul(M4.from(P.x, P.y + 1.1 + P.dy, P.z, P.yaw, P.rx, P.rz), M4.from(0, -1.1, 0, 0, 0, 0, P.sx, P.sy, P.sx));
+      const arm = M4.mul(base, M4.from(RG.armX * cyw, RG.armY + P.sink * 0.7 + P.bob, -RG.armX * syw, P.bodyYaw, P.armR, P.outR));
+      const hand = M4.point(arm, [0, -0.56, 0.03]), e = smooth(php.ear), jit = php.buzz ? Math.sin(clock * 95) * 0.012 : 0;
+      // vor sich: Bildschirm schraeg hoch zu den Augen; am Ohr: Bildschirm zum Kopf, oben nach hinten geneigt
+      const m = M4.from(hand[0] + jit, hand[1], hand[2], P.yaw + lerp(Math.PI + 1.0, Math.PI * 1.5, e), lerp(-0.8, 0, e), lerp(0, 0.5, e) + jit * 5,
+        smooth(clamp(php.show * 1.6, 0, 1)));
+      draw(MESH.phone, m, { lit: 0.85 });
+      draw(MESH.phoneScr, m, { lit: 0 });
+    }
     // Schlaf-Zs steigen aus dem Kopf auf
     if (sleeping && env > 0.6 && clock - zzzT > 1.3) { zzzT = clock; zzz.push({ t0: clock, p: M4.point(headM, [0.2, 0.35, 0]) }); }
     for (let i = zzz.length - 1; i >= 0; i--) {
@@ -18898,7 +19536,7 @@ void main() {
     // eingefroren. Wichtig auch fuer zwei Fenster an einem Rechner: das Fenster ohne Fokus verliert die Maus und pausiert.
     const live = () => mode === 'play' || (mode === 'pause' && Net.status === 'drin');   // Dialoge halten nichts an
     if (live()) {
-      const sIn = mode === 'pause' ? Object.assign({}, NO_INPUT) : inp;
+      const sIn = mode === 'pause' || Phone.open ? Object.assign({}, NO_INPUT) : inp;   // am Handy steht die Figur still
       // Tastendruecke festhalten, bis ein Physikschritt sie verarbeitet hat:
       // bei Bildschirmen ueber 120 Hz gibt es Frames ohne Schritt, dort ging
       // der Sprung frueher einfach verloren.
@@ -18915,6 +19553,7 @@ void main() {
       EDGES.forEach((k) => { pend[k] = false; });
     }
     Dialog.tick();   // weggelaufen? Dann endet das Gespraech
+    Phone.tick(dt);  // Anruf vom Alien-Hund (klingelt nach langem Herumstehen mit Zip)
     ambient(dt);
     updateCine(dt);
     PaintOut.tick(dt);
@@ -18930,7 +19569,7 @@ void main() {
     Net.tick(dt);
     render();
     if (mode === 'pause') CatPick.tick(dt);
-    updatePrompt(mode === 'play' && !Dialog.open ? interactable() : null);
+    updatePrompt(mode === 'play' && !Dialog.open && !Phone.open ? interactable() : null);
     document.body.classList.toggle('on-title', mode === 'title' || mode === 'files');
     if (manualDt == null) requestAnimationFrame(frame);
   }
@@ -19005,7 +19644,7 @@ void main() {
   $('#btnEndBack').addEventListener('click', closeEnding);
   $('#btnEndReset').addEventListener('click', resetGame);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { Snd.song(null); if (mode === 'play' && !Dialog.open) openPause(); }
+    if (document.hidden) { Snd.song(null); Phone.abort(); if (mode === 'play' && !Dialog.open) openPause(); }
   });
   addEventListener('pageshow', (e) => {
     if (!e.persisted) return;
@@ -19131,7 +19770,7 @@ void main() {
       ArtGen, CATS, setCat, get cat() { return CAT; }, Skybox, Post, FilterPick, get clock() { return clock; }, blinkAt,
       measure: measureMoves, MOVES, Snd, booted, FracVeil, tripSp, FileMenu, Input, get slot() { return slot; }, Net, hitByPlayer, Lobby, TitleHead,
       enterCourse, CourseSel, Flyby, COURSES, bbCache, get BB_CACHE() { return BB_CACHE; }, BB, bbPath, HField, render, exitCourse, dropLevel,
-      PaintOut, courseOf, leaveCourse, loseLife, collectStar, Iris, DoorSeq, useDoor,
+      PaintOut, courseOf, leaveCourse, loseLife, collectStar, Iris, DoorSeq, useDoor, Phone,
     };
   }
 })();
