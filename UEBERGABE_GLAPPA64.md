@@ -9,7 +9,7 @@
   Peer-to-Peer-Umbau (Mehrspieler ohne eigenen Server, siehe 1.8). `3b37241` (Raumserver `mpgate`) ist damit wieder
   rückgebaut: `_docker/mpgate/`, Compose-Dienst, Apache-Abschnitte und `launch.json`-Eintrag sind raus.
 - Live: https://home.glappa.de/secret/glappa64.html (VPS: `cd ~/glappa-site && git pull --ff-only`, DocumentRoot = Repo,
-  **kein root nötig**). Aktuell **JS `?v=177`** (2026-12-03), Modelle `?v=15` (`MODEL_BYTES = 230816`).
+  **kein root nötig**). Aktuell **JS `?v=178`** (2026-12-03), Modelle `?v=15` (`MODEL_BYTES = 230816`).
 
 **Nicht von dieser Arbeit, NICHT mit committen** (liegen offen im Baum, gehören dem User): der `/backup/`-Block und die
 `.py`-Sperre in `_docker/apache/home.glappa.de.conf`, `_docker/glappa-watchdog.sh`, `scripts/README.md`,
@@ -453,7 +453,7 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   127.0.0.1:9000) und `ctx.route` auf `vendor/peerjs-1.5.5.min.js`, das `window.Peer` mit `{ host, port, path: '/' }` umhuellt;
   Chromium mit `--disable-features=WebRtcHideLocalIpsWithMdns`. Zwei Seiten im selben Kontext, Frames abwechselnd treiben.
 
-### 1.29 Anruf vom Alien-Hund (2026-12-03, `?v=177`)
+### 1.29 Anruf vom Alien-Hund (2026-12-03, `?v=177`; Klingelton + „Ben?“ `?v=178`)
 - **Wunsch:** Wer mit Zip länger herumsteht, bekommt einen Anruf von einem Alien-Hund (Gegner der Alien-Katzen), der
   ihn komplett in Aliensprache beleidigt. Modul `Phone` (direkt hinter `Dialog`), Ton in `Snd.phone`, Pose in `drawPlayer`.
 - **Auslöser:** nur Figur Zip (`CAT.id === 'sphinx'`), `pl.idleT >= RING_IDLE` (28 s, Zip schläft dann schon), `mode ===
@@ -462,7 +462,9 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
 - **Ablauf:** Handy federt unten rechts herein (`ph-in`), Klingelton + Vibrieren, Zip schreckt hoch (gilt als `busy` →
   Aufwach-Ruck) und hält das Handy vor sich, die Kamera schwenkt seitlich vor ihn (`Phone.camK/camYaw` in
   `updateCamera`, danach zurück). **Annehmen** (A/Leertaste/Enter/Rechtsklick oder Klick auf Grün): Videoanruf – Bild
-  zoomt aufs Gesicht, Anrufleiste fährt hoch, Zip hält das Handy an die Wange, der Hund schimpft (Maul klappt je Silbe,
+  zoomt aufs Gesicht, Anrufleiste fährt hoch, Zip hält das Handy an die Wange. **Erst „Ben?“** wie in Talking Ben (Hörer-
+  Klick, kurze Pause, der Hund fragt „Ben?“ – Maul nach `BEN_ENV`, Brauen hoch, Kopf schief, Untertitel BEN?; Phase
+  `connect`, `BEN_LEN` 1,3 s), **dann** schimpft der Hund (Maul klappt je Silbe,
   böse Brauen, beim Brüllen Zornesader/Wackeln/roter Rand, beim Knurren Zähne), Untertitel schreiben sich Wort für Wort.
   Am Ende will Zip antworten („Zip zi-“), der Hund legt auf (Besetztzeichen), „Anruf beendet“, Handy fährt weg, Zip
   droht mit der Faust. **Ablehnen** (B/Esc/Linksklick oder Klick auf Rot): ruft sofort nochmal an (`ph-urgent`), beim
@@ -474,16 +476,22 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   rechnet Maul (Kiefer-Verzerrung im Ausschnitt), Brauen, Zornesader und Zähne je Bild hinein (Maße fürs 479×640-Original).
 - **Alien-Schrift** = Geheimschrift: `GLYPH` (ein Zeichen je Buchstabe, SVG-Striche, schreiben sich per CSS `ph-write`).
   Die Sätze sind echte (harmlose) deutsche Beleidigungen; der Name im Bild liest sich damit als **MOOPSI**.
-- **Ton:** Klingelton = **Aufnahme des Users** (`N:\Downloads\Aufzeichnung 2026-12-03 224125.mp3`, auf Wunsch): ab 1,29 s,
-  mono, +13,5 dB, 0,55 s Pause hinten → `secret/glappa64-klingel.mp3` (89 KB), läuft in Schleife, `RING_VOL` 0,7
-  (≈ 3 dB über den Zip-Stimmen); das Handy vibriert nach dem Pegel (`Snd.phone.ringLevel`). Ohne Datei: kleine eigene
-  Ersatzmelodie. Hundestimme = die Zip-Silben tiefer/abgehackt durch ein „Telefon“ (Bandpass 320–3300 Hz, leicht
+- **Ton:** Klingelton + „Ben?“ = **Clip des Users** im Stil von Talking Ben (`N:\Downloads\Video Project 3.m4a`, Clipchamp,
+  2,9 s; ersetzt seit `?v=178` die erste Aufnahme `Aufzeichnung 2026-12-03 224125.mp3`). Zwei Schnitte:
+  `secret/glappa64-klingel.mp3` (22 KB) = das Klingeln des alten Telefons (0,145–1,42 s, mono, +16,5 dB → −23,5 LUFS wie
+  vorher, auf 2,1 s aufgefüllt), läuft in Schleife, `RING_VOL` 0,7 (≈ 3 dB über den Zip-Stimmen), das Handy vibriert nach
+  dem Pegel (`Snd.phone.ringLevel`). `secret/glappa64-ben.mp3` (12 KB) = ab 1,76 s: Hörer-Klick, Pause, „Ben?“ bei
+  0,63–1,05 s (+18 dB, Limiter); spielt **nur nach dem Annehmen** (`Snd.phone.ben()`), unverfremdet, `BEN_VOL` 1,25 =
+  so laut wie der schimpfende Hund (−16,6 LUFS). Laden beide über `clip(c, url)` bei `Snd.phone.preload()`. Ohne Dateien:
+  kleine eigene Ersatzmelodie bzw. Annehm-Ton. Hundestimme = die Zip-Silben tiefer/abgehackt durch ein „Telefon“ (Bandpass 320–3300 Hz, leicht
   verzerrt), dazu synthetisches Knurren/Bellen/Besetztzeichen; alles an `call.master` → Auflegen = sofort still.
-  Hinweis wie bei 1.16: Meme-Bild und Aufnahme sind fremdes Material im öffentlichen Spiel (User wollte es so).
+  Hinweis wie bei 1.16: Meme-Bild und Clip sind fremdes Material im öffentlichen Spiel – das „Ben?“ und das Klingeln
+  stammen aus Talking Ben (Outfit7); der User wollte es so (kein Nintendo-/Disney-Material).
 - **Test:** `g64.Phone.test(n)` klingelt sofort (n = Beschimpfung), `g64.Phone.phase`, `.face`, `.plan`, `.accept()`,
   `.decline()`, `.hangup()`. Echter Auslöser: `g64.pl.idleT = 27.95` (vorher Wolkis Dialog schließen!). Headless geprüft:
   ganzer Ablauf, ohne Ton, Gegner nah, Pause beim Klingeln, Auflegen + Banner, Hochformat 390×844 (Handy dann unten mittig,
-  kleiner, damit Zip sichtbar bleibt).
+  kleiner, damit Zip sichtbar bleibt). `?v=178`: beim Klingeln läuft nur die 2,1-s-Schleife, „Ben?“ startet ~60 ms nach
+  dem Annehmen, Maul öffnet sich ~0,7 s danach (= Wort), Auflegen mitten im „Ben?“ und ohne Ton geprüft.
 
 ### 1.9 Handy: Hoch- und Querformat (2026-09-27)
 - Hochformat war kaum spielbar: fester senkrechter Blickwinkel 0,95 rad → bei 375×812 nur ~26° waagrecht. Jetzt `fovFor(aspect)`

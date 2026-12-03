@@ -1092,7 +1092,7 @@
       return oc.startRendering();
     };
     /* ── Anruf vom Alien-Hund (Wunsch 2026-12-03, siehe Phone) ──
-       Klingelton = eigene kleine Melodie (Marimba-artig) + Vibrieren. Die Stimme des Hundes sind dieselben Zip-Silben
+       Klingelton + "Ben?" beim Annehmen = Clip des Users (unten bei RING_URL). Die Stimme des Hundes sind dieselben Zip-Silben
        wie bei den Alien-Katzen, nur tiefer, abgehackt und durch ein "Telefon" (Bandpass ~320-3300 Hz, Mitten betont,
        leicht verzerrt). Dazu Knurren, Bellen und Besetztzeichen. Alles haengt an einem eigenen Regler (call.master),
        damit Auflegen sofort Stille macht. */
@@ -1155,22 +1155,30 @@
       o.start(t); o.stop(t + 0.25); keep(o);
       noise(t - c.currentTime, 0.05, { filter: 'bandpass', f: 1500, q: 1, vol: 0.3, bus: call.ph });
     }
-    /* Klingelton = Aufnahme des Users (Wunsch 2026-12-03, N:\Downloads\Aufzeichnung 2026-12-03 224125.mp3): Stille vorn
-       weg (ab 1,29 s), mono, +13,5 dB (war sehr leise), 0,55 s Pause hinten fuer die Schleife -> secret/glappa64-klingel.mp3.
-       Laeuft beim Klingeln in Schleife; ein Analyser misst den Pegel, danach vibriert das Handy (ringLevel). RING_VOL:
-       offline gemessen ~3 dB ueber den Zip-Stimmen. Ohne Datei: die kleine Melodie unten als Ersatz. */
-    const RING_URL = 'glappa64-klingel.mp3?v=1', RING_VOL = 0.7;
-    let ringBuf = null, ringLoad = null, ringSrc = null, ringAn = null, ringData = null;
-    function loadRing(c) {
-      if (ringLoad || !c) return ringLoad;
-      ringLoad = fetch(RING_URL).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-        .then((ab) => new Promise((res, rej) => c.decodeAudioData(ab, res, rej)))
-        .then((bf) => { ringBuf = bf; })
-        .catch((e) => { console.warn('[glappa64] Klingelton nicht geladen:', e && e.message); ringLoad = null; });
-      return ringLoad;
+    /* Klingelton + "Ben?" = Clip des Users im Stil von Talking Ben (Wunsch 2026-12-03, N:\Downloads\Video Project 3.m4a,
+       2,9 s: altes Telefon klingelt, Hoerer wird abgehoben, "Ben?"). Geschnitten in zwei Dateien:
+       - secret/glappa64-klingel.mp3: das Klingeln (0,145-1,42 s), mono, +16,5 dB (so laut wie der alte Klingelton,
+         -23,5 LUFS), Ausklang weich, auf 2,1 s mit Stille aufgefuellt -> laeuft beim Klingeln in Schleife. Ein Analyser
+         misst den Pegel, danach vibriert das Handy (ringLevel). RING_VOL: ~3 dB ueber den Zip-Stimmen.
+       - secret/glappa64-ben.mp3: ab 1,76 s, +18 dB (Limiter) - Klick (Hoerer ab) bei 0,05 s, Pause, "Ben?" 0,63-1,05 s.
+         Spielt NUR nach dem Annehmen (ben), wie in Talking Ben; das Maul dazu steht in Phone (BEN_ENV). BEN_VOL 1,25:
+         "Ben?" -16,6 LUFS = so laut wie der Hund beim Schimpfen (Silben durch die Telefon-Kette ~-16,8).
+       Ohne Klingel-Datei: die kleine Melodie unten als Ersatz; ohne Ben-Datei: der kleine Annehm-Ton. */
+    const RING_URL = 'glappa64-klingel.mp3?v=2', RING_VOL = 0.7, BEN_URL = 'glappa64-ben.mp3?v=1', BEN_VOL = 1.25;
+    let ringSrc = null, ringAn = null, ringData = null;
+    const clips = {};   // url -> { buf, load }: einmal laden und dekodieren, liefert den Puffer, sobald er da ist
+    function clip(c, url) {
+      const k = clips[url] || (clips[url] = { buf: null, load: null });
+      if (!k.buf && !k.load && c) {
+        k.load = fetch(url).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+          .then((ab) => new Promise((res, rej) => c.decodeAudioData(ab, res, rej)))
+          .then((bf) => { k.buf = bf; })
+          .catch((e) => { console.warn('[glappa64] Ton nicht geladen:', url, e && e.message); k.load = null; });
+      }
+      return k.buf;
     }
     api.phone = {
-      preload() { const c = ac(); if (c) loadRing(c); },
+      preload() { const c = ac(); if (c) { clip(c, RING_URL); clip(c, BEN_URL); } },
       // Pegel des laufenden Klingeltons 0..1 (null = keine Aufnahme laeuft) - danach vibriert das Handy
       ringLevel() {
         if (!ringSrc || !ringAn || !call || ringSrc.call !== call) return null;
@@ -1183,12 +1191,11 @@
       // Durchgang zweimal das Ersatz-Motiv + Brummen (urgent = Rueckruf: hoeher, schneller)
       ring(urgent) {
         const c = callCtx(); if (!c) return;
-        const q = callOpen(c);
-        if (!ringBuf) loadRing(c);
-        if (ringBuf) {
+        const q = callOpen(c), rb = clip(c, RING_URL);
+        if (rb) {
           if (ringSrc && ringSrc.call === q) return;
           const src = c.createBufferSource(), g = c.createGain();
-          src.buffer = ringBuf; src.loop = true; src.playbackRate.value = urgent ? 1.08 : 1; g.gain.value = RING_VOL;
+          src.buffer = rb; src.loop = true; src.playbackRate.value = urgent ? 1.08 : 1; g.gain.value = RING_VOL;
           if (!ringAn || ringAn.context !== c) { ringAn = c.createAnalyser(); ringAn.fftSize = 512; ringData = new Float32Array(ringAn.fftSize); }
           src.connect(g); g.connect(q.room); g.connect(ringAn);
           src.start(c.currentTime + 0.01); keep(src);
@@ -1206,7 +1213,19 @@
         noise(0, 0.5, { filter: 'bandpass', f: 175, q: 3, vol: 0.32, attack: 0.02, bus });   // Vibrieren
         tone(88, 0, 0.5, { type: 'square', vol: 0.022, bus });
       },
-      // kleine Geraeusche: annehmen, ablehnen, Nachricht
+      // Angenommen: Hoerer abheben, dann "Ben?" (Aufnahme, unverfremdet - soll man wiedererkennen). Liefert die Startzeit
+      // (performance.now) fuer das Maul in Phone; ohne Ton laeuft das Maul trotzdem ab jetzt.
+      ben() {
+        const c = callCtx(); if (!c) return performance.now();
+        const q = callOpen(c), bb = clip(c, BEN_URL);
+        if (!bb) { api.phone.fx('accept'); return performance.now(); }
+        const src = c.createBufferSource(), g = c.createGain(), t0 = c.currentTime + 0.02;
+        src.buffer = bb; g.gain.value = BEN_VOL;
+        src.connect(g); g.connect(q.room);
+        src.start(t0); keep(src);
+        return performance.now() + 20;
+      },
+      // kleine Geraeusche: annehmen (Ersatz ohne Ben-Datei), ablehnen, Nachricht
       fx(kind) {
         const c = callCtx(); if (!c) return;
         const bus = callOpen(c).room;
@@ -1662,7 +1681,12 @@
     // ph: off | ring | away (abgelehnt, ruft gleich wieder an) | connect | call | reply (Zip will antworten) | ended | out
     let ph = 'off', tPh = 0, rant = Math.floor(Math.random() * RANTS.length), phrases = null, plan = null, declines = 0;
     let urgent = false, nextRing = 0, buzzOff = 0, coolUntil = 0, callT0 = 0, reason = '', angryT = -1e9, duckT = 0;
-    let shownPi = -1, shownW = 0, zoomK = 0, face = { open: 0, brow: 0.5, anger: 0, fang: 0 }, shake = 0, punch = 0;
+    let shownPi = -1, shownW = 0, zoomK = 0, face = { open: 0, brow: 0.5, anger: 0, fang: 0 }, shake = 0, punch = 0, tilt = 0;
+    /* "Ben?" gleich nach dem Annehmen (Snd.phone.ben, wie in Talking Ben): Hoerer-Klick, Pause, ab BEN_AT s das Wort.
+       BEN_ENV = Maul je 30 ms, aus der Lautstaerke der Aufnahme gemessen (glappa64-ben.mp3: -37 dB -> 0, -20 dB -> 1).
+       Erst nach BEN_LEN s faengt der Hund an zu schimpfen. */
+    const BEN_AT = 0.63, BEN_LEN = 1.3, BEN_ENV = [0.15, 0.58, 0.83, 1, 1, 1, 0.96, 0.88, 0.73, 0.63, 0.54, 0.5, 0.29, 0.11, 0];
+    let benT0 = 0, benShown = false;
     const poseS = { hold: 0, ear: 0 };
     let camK = 0, camYaw = 0, camYaw0 = 0;   // Kamera-Schwenk (updateCamera): Gewicht, Ziel, Blick vorher
     const now = () => performance.now();
@@ -1686,7 +1710,7 @@
       void el.offsetWidth;
       el.querySelector('.ph-clock').textContent = new Date().toTimeString().slice(0, 5);
       timerEl.textContent = ''; subs.replaceChildren(); subs.className = 'ph-subs'; rage.style.opacity = 0;
-      zoomK = 0; shownPi = -1; shownW = 0; plan = null; reason = '';
+      zoomK = 0; shownPi = -1; shownW = 0; plan = null; reason = ''; tilt = 0; benShown = false;
       // Kamera seitlich vor Zip auf die Handy-Seite (rechte Hand = +x der Figur liegt bei face + PI/2)
       if (!again) { camYaw0 = cam.yaw; camYaw = pl.face + 0.95; }
       nextRing = now() + 320;   // erst reinfedern, dann klingeln
@@ -1695,7 +1719,7 @@
     function accept() {
       if (ph !== 'ring') return;
       press(bAcc);
-      Snd.phone.stop(0.03); Snd.phone.fx('accept');
+      Snd.phone.stop(0.03); benT0 = Snd.phone.ben();   // Klingeln aus, Hoerer ab, gleich "Ben?"
       cls(false, 'buzz');
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       video.width = Math.max(1, Math.round(video.clientWidth * dpr)); video.height = Math.max(1, Math.round(video.clientHeight * dpr));
@@ -1771,8 +1795,23 @@
       const list = p.kind === 'talk' ? p.words.map((w) => w.w) : p.text.split(' ');
       while (shownW < Math.min(words, list.length)) subs.appendChild(glyphWord(list[shownW++]));
     }
+    // "Ben?": Maul nach der Aufnahme, Brauen hoch, Kopf schief (fragend); als Untertitel BEN? in Alien-Schrift
+    function benFace(tau) {
+      const i = (tau - BEN_AT) / 0.03, k = Math.floor(i), f = i - k;
+      const a = BEN_ENV[k] || 0, b = BEN_ENV[k + 1] || 0;
+      face.open = k >= 0 ? (a + (b - a) * f) * 0.8 : 0;
+      face.anger = 0; face.fang = 0;
+      const ask = tau > BEN_AT - 0.2 && tau < BEN_AT + 0.75;
+      face.brow = lerp(face.brow, ask ? 0.12 : 0.55, 0.15);
+      tilt = lerp(tilt, ask ? 1 : 0, 0.1);
+      if (tau >= BEN_AT && !benShown) {
+        benShown = true;
+        subs.className = 'ph-subs'; subs.replaceChildren(glyphWord('Ben?'));
+      }
+    }
     // Gesicht und Untertitel zur Zeit tau (s seit Beginn der Rede)
     function speak(tau) {
+      tilt = lerp(tilt, 0, 0.1);
       let open = 0, anger = 0, fang = 0, sh = 0, pu = 0;
       for (const e of plan.ev) {
         if (tau < e.t) break;
@@ -1800,7 +1839,7 @@
       const ax = lerp(iw * 0.5, iw * 0.4, e), ay = lerp(ih * 0.5, ih * 0.31, e);
       const sx = W * 0.5 + (Math.sin(tt * 61) * 5 + Math.sin(tt * 37) * 3) * shake * mot * (W / 300);
       const sy = H * lerp(0.5, 0.36, e) - face.open * 4 * (H / 400) * mot + Math.cos(tt * 53) * 4 * shake * mot * (W / 300);
-      const rot = (Math.sin(tt * 2.1) * 0.008 + Math.sin(tt * 47) * 0.01 * shake) * mot;
+      const rot = (Math.sin(tt * 2.1) * 0.008 + Math.sin(tt * 47) * 0.01 * shake - smooth(tilt) * 0.07) * mot;
       vx.setTransform(1, 0, 0, 1, 0, 0); vx.fillStyle = '#000'; vx.fillRect(0, 0, W, H);
       vx.translate(sx, sy); vx.rotate(rot); vx.scale(z, z); vx.translate(-ax, -ay);
       vx.imageSmoothingQuality = 'high';
@@ -1848,7 +1887,11 @@
           timerEl.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
         }
         zoomK = Math.min(1, zoomK + dt / 0.65);
-        if (ph === 'connect' && since() > 0.5) { plan = Snd.phone.talk(phrases); go('call'); }
+        if (ph === 'connect') {   // erst "Ben?", dann geht's los
+          const tb = (t - benT0) / 1000;
+          benFace(tb);
+          if (tb > BEN_LEN) { plan = Snd.phone.talk(phrases); go('call'); }
+        }
         if (ph === 'call') {
           const tau = (t - plan.perf0) / 1000;
           if (tau >= 0) speak(tau);
