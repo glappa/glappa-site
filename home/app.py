@@ -53,8 +53,14 @@ except ImportError:
 context = None
 try:
     _ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    # fullchain.pem, NICHT cert.pem: cert.pem ist nur das eigene Zertifikat
+    # ohne Let's-Encrypt-Zwischenzertifikat. Browser flicken die Luecke oft
+    # selbst, strenge Programme nicht — curl, Python und manche Handys
+    # meldeten "unable to verify the first certificate" (gefunden
+    # 2026-12-10 von scripts/downloader-wache.py). Apache auf :443 schickte
+    # die volle Kette schon immer.
     _ctx.load_cert_chain(
-        '/etc/letsencrypt/live/home.glappa.de/cert.pem',
+        '/etc/letsencrypt/live/home.glappa.de/fullchain.pem',
         '/etc/letsencrypt/live/home.glappa.de/privkey.pem'
     )
     context = _ctx
@@ -659,6 +665,8 @@ async function startDownload() {{
   evtSrc.addEventListener('progress', e => {{
     const d = JSON.parse(e.data);
     if (d.title) document.getElementById('progTitle').textContent = d.title;
+    // note: Warte-Hinweis bei YouTubes Bot-Check ('' raeumt ihn wieder weg)
+    if (d.note !== undefined) setSt(d.note, '');
     setBar(d.percent||0, d.total||'', d.speed||'', d.eta||'');
   }});
 
@@ -847,8 +855,66 @@ def _yt_cookie_opts() -> dict:
 
 
 def _bot_error(msg: str) -> bool:
-    m = msg.lower()
-    return 'sign in to confirm' in m or "you're not a bot" in m or 'cookies' in m
+    """
+    Erkennt YouTubes Bot-Sperre. Die echte Meldung (Log vom 2026-12-10):
+        Sign in to confirm you’re not a bot. ... Use --cookies-from-browser
+        or --cookies for the authentication ...
+    YouTube schreibt dort einen typografischen Apostroph (’) — der alte Test
+    auf "you're not a bot" traf darum nie. Getroffen hat nur der Zusatz
+    'cookies', und der passte auf JEDE yt-dlp-Meldung, die irgendwo --cookies
+    empfiehlt (Altersgrenze, Mitgliedervideos ...): Die bekamen alle denselben
+    Bot-Check-Text, und der echte Grund verschwand. 'sign in to confirm'
+    allein waere auch falsch — so beginnt auch "Sign in to confirm your age".
+    """
+    return 'not a bot' in msg.lower()
+
+
+# Was ein Besucher bei der Bot-Sperre liest. Der alte Text ("Setze
+# YT_COOKIE_BROWSER=...") war eine Notiz fuer den Admin und half niemandem.
+BOT_MSG = ('YouTube blockt den Server gerade (Bot-Check). Das geht meist nach '
+           'ein paar Minuten vorbei — bitte gleich nochmal versuchen.')
+
+# ── Bot-Check: kurz warten und nochmal ────────────────────────────
+# Der VPS steht in einem Rechenzentrum, und solchen IPs misstraut YouTube.
+# Die Sperre kommt und geht in Minuten: Am 2026-12-10 kam um 20:38:23 (UTC)
+# noch ein Titel durch, fuenf Sekunden spaeter war die naechste Anfrage
+# gesperrt, um 20:42 lief wieder alles. Wer gleich aufgibt, zeigt dem
+# Besucher einen Fehler, den ein zweiter Versuch Sekunden spaeter nicht
+# mehr gehabt haette. Darum: Pausen zwischen den Versuchen (Sekunden).
+BOT_RETRY_WAITS  = (4, 10, 20)   # Download-Job (laeuft im Hintergrund)
+INFO_RETRY_WAITS = (2, 5)        # /info (der Besucher wartet direkt darauf)
+
+# ── Rohdaten aus /info fuer /start aufheben ───────────────────────
+# Die Seite fragt erst /info (Vorschau), dann /start. Bisher holte /start
+# die Rohdaten dabei ZWEIMAL neu (Titel, dann Download) — jede Anfrage eine
+# neue Gelegenheit fuer die Bot-Sperre. Genau so scheiterte der Ausfall vom
+# 2026-12-10: Der Titel kam noch, die zweite Anfrage war schon gesperrt.
+# Jetzt fragt ein Download YouTube genau einmal; kommt er kurz nach /info,
+# gar nicht mehr. Die Stream-Adressen darin gelten stundenlang, 5 Minuten
+# sind also weit auf der sicheren Seite.
+INFO_CACHE_TTL = 300
+INFO_CACHE_MAX = 20
+_INFO_CACHE: dict = {}                  # url -> (zeitpunkt, rohdaten)
+_INFO_CACHE_LOCK = threading.Lock()
+
+
+def _info_cache_put(url: str, meta: dict) -> None:
+    now = time.time()
+    with _INFO_CACHE_LOCK:
+        for k in [k for k, (t, _) in _INFO_CACHE.items() if now - t > INFO_CACHE_TTL]:
+            _INFO_CACHE.pop(k, None)
+        while len(_INFO_CACHE) >= INFO_CACHE_MAX:
+            _INFO_CACHE.pop(min(_INFO_CACHE, key=lambda k: _INFO_CACHE[k][0]), None)
+        _INFO_CACHE[url] = (now, meta)
+
+
+def _info_cache_take(url: str):
+    """Rohdaten EINMAL herausgeben: process_ie_result veraendert das Dict."""
+    with _INFO_CACHE_LOCK:
+        hit = _INFO_CACHE.pop(url, None)
+    if hit and time.time() - hit[0] <= INFO_CACHE_TTL:
+        return hit[1]
+    return None
 
 
 def _clean_url(url: str) -> str:
@@ -1092,22 +1158,29 @@ def info():
     if yt_dlp is None:
         return jsonify({'error': 'yt-dlp nicht installiert'}), 503
     url = _clean_url(url)
-    try:
-        # noplaylist: zusaetzliche Sicherheit falls die URL die Bereinigung umgeht
-        opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **_yt_cookie_opts()}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(url, download=False, process=False)
-        return jsonify({
-            'title':    data.get('title') or '',
-            'thumb':    data.get('thumbnail') or '',
-            'duration': data.get('duration') or 0,
-            'channel':  data.get('uploader') or data.get('channel') or '',
-        })
-    except Exception as e:
-        msg = str(e)
-        if _bot_error(msg):
-            return jsonify({'error': 'YouTube Bot-Check. Setze YT_COOKIE_BROWSER=firefox oder YT_COOKIE_FILE=<pfad>.'}), 503
-        return jsonify({'error': msg}), 500
+    # noplaylist: zusaetzliche Sicherheit falls die URL die Bereinigung umgeht
+    opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **_yt_cookie_opts()}
+    for versuch in range(len(INFO_RETRY_WAITS) + 1):
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                data = ydl.extract_info(url, download=False, process=False)
+            break
+        except Exception as e:
+            msg = str(e)
+            if _bot_error(msg) and versuch < len(INFO_RETRY_WAITS):
+                print(f'[yt] Bot-Check bei /info, Versuch {versuch + 1}: {url}', flush=True)
+                time.sleep(INFO_RETRY_WAITS[versuch])
+                continue
+            if _bot_error(msg):
+                return jsonify({'error': BOT_MSG}), 503
+            return jsonify({'error': msg}), 500
+    _info_cache_put(url, data)
+    return jsonify({
+        'title':    data.get('title') or '',
+        'thumb':    data.get('thumbnail') or '',
+        'duration': data.get('duration') or 0,
+        'channel':  data.get('uploader') or data.get('channel') or '',
+    })
 
 
 @Downloader.route('/start', methods=['POST'])
@@ -1145,14 +1218,6 @@ def start():
             if yt_dlp is None:
                 raise RuntimeError('yt-dlp nicht installiert')
             cookie_opts = _yt_cookie_opts()
-
-            # Erst Metadaten holen, damit wir den Title sofort melden koennen
-            with yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True, 'noplaylist': True, **cookie_opts}) as _y:
-                meta = _y.extract_info(url, download=False, process=False)
-            raw_title = meta.get('title') or url
-            title     = safe_title(raw_title)
-            q.put({'type':'progress','percent':0,'title':raw_title,
-                   'total':'','speed':'','eta':''})
 
             # Progress-Hook -> queue (laeuft im Worker-Thread)
             def hook(d):
@@ -1216,8 +1281,47 @@ def start():
                 opts['merge_output_format'] = 'mp4'
                 target_ext = 'mp4'
 
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
+            # EIN YoutubeDL fuer Titel UND Download: erst die Rohdaten
+            # (process=False), Titel sofort an die Seite melden, dann mit
+            # genau diesen Rohdaten herunterladen. Das ist dieselbe Arbeit,
+            # die extract_info(download=True) intern tut — nur in zwei
+            # Schritten, damit der Titel vor dem Download da ist, ohne dass
+            # YouTube ein zweites Mal gefragt wird. Kommen die Rohdaten
+            # frisch aus /info (_info_cache_take), wird YouTube fuer die
+            # Metadaten gar nicht mehr gefragt.
+            meta       = _info_cache_take(url)
+            title      = None
+            hinweis_an = False
+            for versuch in range(len(BOT_RETRY_WAITS) + 1):
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        if meta is None:
+                            meta = ydl.extract_info(url, download=False, process=False)
+                        if title is None or hinweis_an:
+                            raw_title = meta.get('title') or url
+                            title     = safe_title(raw_title)
+                            # note '' raeumt einen Warte-Hinweis wieder weg
+                            q.put({'type':'progress','percent':0,'title':raw_title,
+                                   'total':'','speed':'','eta':'','note':''})
+                            hinweis_an = False
+                        ydl.process_ie_result(meta, download=True)
+                    break
+                except Exception as e:
+                    # Rohdaten nicht wiederverwenden: der naechste Versuch
+                    # holt sie frisch (process_ie_result hat sie veraendert).
+                    meta = None
+                    if not _bot_error(str(e)) or versuch >= len(BOT_RETRY_WAITS):
+                        raise
+                    pause = BOT_RETRY_WAITS[versuch]
+                    print(f'[yt] Bot-Check beim Download, Versuch {versuch + 1}/'
+                          f'{len(BOT_RETRY_WAITS) + 1}, neuer Anlauf in {pause} s: {url}',
+                          flush=True)
+                    q.put({'type':'progress','percent':0,'title':'',
+                           'total':'','speed':'','eta':'',
+                           'note': f'YouTube bremst gerade — neuer Versuch '
+                                   f'{versuch + 2}/{len(BOT_RETRY_WAITS) + 1} in {pause} s …'})
+                    hinweis_an = True
+                    time.sleep(pause)
 
             # Output finden (Extension haengt vom Postprocessor / merge ab)
             out_path = os.path.join(DOWNLOAD_DIR, f'{file_id}.{target_ext}')
@@ -1237,8 +1341,11 @@ def start():
 
         except Exception as e:
             msg = str(e)
+            # Den echten Grund IMMER ins Container-Log — auf der Seite steht
+            # bei der Bot-Sperre nur der freundliche Text.
+            print(f'[yt] Download fehlgeschlagen: {url}: {msg[:300]}', flush=True)
             if _bot_error(msg):
-                msg = 'YouTube Bot-Check. Setze YT_COOKIE_BROWSER=firefox oder YT_COOKIE_FILE=<pfad>.'
+                msg = BOT_MSG
             q.put({'type':'done','error':msg})
 
     threading.Thread(target=run, daemon=True).start()
