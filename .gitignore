@@ -27,3 +27,9 @@ _docker/.env
 **/_combo_preview.png
 **/_spiney_*.png
 img/mario-bingus.no-spiney.gif
+
+# Lokale Werte des Users — das Repo ist oeffentlich (Zugaenge, Pfade, Adressen)
+CLAUDE.local.md
+vps.local.ps1
+*.local.ps1
+.claude/launch.json

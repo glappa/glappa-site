@@ -55,7 +55,7 @@ Diese Dateien/Ordner sind auf glappa.de und gehören dahin — überschreib sie 
 
 ## Workflow im FileZilla / WinSCP / Web-Filemanager
 
-1. Öffne `C:\Users\user\glappa-site\` im File-Explorer
+1. Öffne `%USERPROFILE%\glappa-site\` im File-Explorer
 2. Wähle alles aus **außer** `_docker/`  (Strg+A, dann Strg+Klick auf `_docker`)
 3. Drag nach `glappa.de/` (Webserver-Root)
 4. Confirm Überschreiben

@@ -8,12 +8,28 @@
 param(
     [switch]$NoBuild,
     [switch]$OnlyApp,
-    [string]$VPS = "glappa@VPS-IP",
-    [string]$Key = "$env:USERPROFILE\.ssh\vps-key"
+    [string]$VPS = $env:GLAPPA_VPS,
+    [string]$Key = $env:GLAPPA_VPS_KEY
 )
 
+# Zugang steht NICHT im Repo (es ist oeffentlich). Reihenfolge: Parameter,
+# Umgebungsvariablen GLAPPA_VPS / GLAPPA_VPS_KEY, sonst die lokale,
+# gitignorierte Datei vps.local.ps1 im Projektordner mit zwei Zeilen:
+#     $VPS = "benutzer@server"
+#     $Key = "$env:USERPROFILE\.ssh\schluesseldatei"
+$Local = Split-Path -Parent $PSScriptRoot
+$lokal = Join-Path $Local "vps.local.ps1"
+if ((-not $VPS -or -not $Key) -and (Test-Path $lokal)) {
+    $vorVPS = $VPS; $vorKey = $Key
+    . $lokal
+    if ($vorVPS) { $VPS = $vorVPS }
+    if ($vorKey) { $Key = $vorKey }
+}
+if (-not $VPS -or -not $Key) {
+    throw "VPS-Zugang fehlt: -VPS/-Key angeben, GLAPPA_VPS/GLAPPA_VPS_KEY setzen oder $lokal anlegen."
+}
+
 $ErrorActionPreference = "Stop"
-$Local = "C:\Users\user\glappa-site"
 $Remote = "~/glappa-site"
 
 Write-Host ""

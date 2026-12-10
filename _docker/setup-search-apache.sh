@@ -28,7 +28,9 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 PROJECT="$(pwd)"
 DOMAIN="search.glappa.de"
-EMAIL="lex@glappa.de"
+# Kontakt fuer Letsencrypt: aus der Umgebung (CERTBOT_EMAIL=...), nicht aus
+# dem oeffentlichen Repo. Ohne Adresse registriert certbot ohne Mail.
+EMAIL="${CERTBOT_EMAIL:-}"
 SEARXNG_HOST_PORT="127.0.0.1:8888"
 COMPOSE_FILE="docker-compose.vps.yml"
 
@@ -274,7 +276,7 @@ else
     sudo certbot certonly --webroot -w /var/www/html \
         -d "$DOMAIN" \
         --non-interactive --agree-tos \
-        --email "$EMAIL" \
+        $( [ -n "$EMAIL" ] && echo "--email $EMAIL" || echo "--register-unsafely-without-email" ) \
         --keep-until-expiring
     ok "Cert geholt"
 fi

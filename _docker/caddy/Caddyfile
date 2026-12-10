@@ -10,8 +10,9 @@
 # laesst das in Ruhe — wir lauschen hier nur fuer search.glappa.de.
 
 {
-	# E-Mail fuer Letsencrypt-Account-Recovery
-	email lex@glappa.de
+	# E-Mail fuer Letsencrypt-Account-Recovery ist optional und gehoert
+	# nicht ins (oeffentliche) Repo — bei Bedarf lokal ergaenzen:
+	#   email deine@adresse
 }
 
 search.glappa.de {

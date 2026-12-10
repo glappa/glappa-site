@@ -1,4 +1,4 @@
-# .htaccess — gehoert in den Webroot von glappa.de (Webhoster / Webhoster).
+# .htaccess — gehoert in den Webroot von glappa.de (beim Webhoster).
 #
 # Leitet ALLE Aufrufe von glappa.de und www.glappa.de dauerhaft (301) auf
 # home.glappa.de weiter — inklusive Pfad und Query-String. Also:

@@ -50,7 +50,8 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
     : # wir laufen in WSL, kein Sync noetig
 elif command -v wsl.exe >/dev/null 2>&1 || command -v wsl >/dev/null 2>&1; then
     echo "→ sync nach WSL ~/glappa-site/cookies/ ..."
-    wsl -d Ubuntu -e bash -c "cp /mnt/c/Users/user/glappa-site/cookies/youtube.txt ~/glappa-site/cookies/ && echo '  ✓ synced'"
+    SRC_WIN="$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))"
+    wsl -d Ubuntu -e bash -c "cp \"\$(wslpath '$SRC_WIN')/cookies/youtube.txt\" ~/glappa-site/cookies/ && echo '  ✓ synced'"
 fi
 
 echo "Fertig. yt-dlp im Container greift die neue Datei sofort beim naechsten Request."

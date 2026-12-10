@@ -12,10 +12,10 @@ set -e
 cd "$(dirname "$(readlink -f "$0")")/.."
 
 # Aktives Firefox-Profil suchen (jenes mit der neuesten cookies.sqlite mtime)
-PROFILE_DIR=$(ls -dt /mnt/c/Users/user/AppData/Roaming/Mozilla/Firefox/Profiles/*.default-release 2>/dev/null | head -1)
+PROFILE_DIR=$(ls -dt /mnt/c/Users/${WIN_USER:-*}/AppData/Roaming/Mozilla/Firefox/Profiles/*.default-release 2>/dev/null | head -1)
 if [ -z "$PROFILE_DIR" ]; then
     # Fallback: irgendein Profil mit cookies.sqlite, neueste mtime
-    PROFILE_DIR=$(ls -dt /mnt/c/Users/user/AppData/Roaming/Mozilla/Firefox/Profiles/*/ 2>/dev/null | \
+    PROFILE_DIR=$(ls -dt /mnt/c/Users/${WIN_USER:-*}/AppData/Roaming/Mozilla/Firefox/Profiles/*/ 2>/dev/null | \
                   while read -r d; do
                     [ -f "$d/cookies.sqlite" ] && echo "$(stat -c %Y "$d/cookies.sqlite") $d"
                   done | sort -rn | head -1 | awk '{print $2}')
