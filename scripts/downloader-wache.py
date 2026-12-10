@@ -35,11 +35,11 @@ Stehen in ~/.config/glappa-wache.env (legt --setup an, Rechte 600) —
 ABSICHTLICH ausserhalb des Repos: das Repo ist oeffentlich, Adresse und
 Passwort gehoeren nie auf GitHub. Umgebungsvariablen gehen vor (zum Testen).
 
-  WACHE_MAIL_TO       Empfaenger
-  WACHE_SMTP_HOST     smtp.gmail.com
+  WACHE_MAIL_TO       Empfaenger, mehrere mit Komma (z. B. ich@example.org)
+  WACHE_SMTP_HOST     eigener Mailserver (z. B. mail.example.org) oder smtp.gmail.com
   WACHE_SMTP_PORT     587 (STARTTLS) oder 465 (SSL)
-  WACHE_SMTP_USER     Absender-Konto
-  WACHE_SMTP_PASS     bei Gmail ein App-Passwort, NICHT das Kontopasswort
+  WACHE_SMTP_USER     Absender-Postfach = Login (z. B. wache@example.org)
+  WACHE_SMTP_PASS     Passwort dieses Postfachs (Gmail: App-Passwort)
   WACHE_MAIL_FROM     Vorgabe: WACHE_SMTP_USER
   WACHE_URL           https://127.0.0.1:8080  (Funktionstest, lokal)
   WACHE_PUBLIC_URL    https://home.glappa.de:8080  (Erreichbarkeit + Zertifikat)
@@ -50,6 +50,7 @@ Passwort gehoeren nie auf GitHub. Umgebungsvariablen gehen vor (zum Testen).
 
 Nur Python-Bordmittel — auf dem VPS muss nichts installiert werden.
 """
+import base64
 import json
 import os
 import re
@@ -120,7 +121,17 @@ def load_conf() -> dict:
                     continue
                 k, v = line.split('=', 1)
                 v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+                # --setup schreibt jeden Wert als JSON-String ("..."), damit ein
+                # Passwort mit Leerzeichen, #, = oder Anfuehrungszeichen exakt
+                # so zurueckkommt. Von Hand geschriebene Werte ohne JSON gehen
+                # weiter (aeltere Dateien sahen so aus).
+                if v.startswith('"'):
+                    try:
+                        v = json.loads(v)
+                    except ValueError:
+                        if len(v) >= 2 and v.endswith('"'):
+                            v = v[1:-1]
+                elif len(v) >= 2 and v[0] == v[-1] == "'":
                     v = v[1:-1]
                 conf[k.strip()] = v
     except FileNotFoundError:
@@ -360,16 +371,33 @@ def mail_bereit(conf: dict) -> bool:
                                  'WACHE_SMTP_PASS'))
 
 
-def sende_mail(conf: dict, betreff: str, text: str) -> None:
-    msg = EmailMessage()
-    msg['Subject'] = betreff
-    msg['From'] = conf['WACHE_MAIL_FROM'] or conf['WACHE_SMTP_USER']
-    msg['To'] = conf['WACHE_MAIL_TO']
-    msg['Date'] = formatdate(localtime=True)
-    msg['Message-ID'] = make_msgid(domain='glappa-wache.local')
-    # quoted-printable: kommt auch durch Mailserver ohne 8BITMIME heil an
-    msg.set_content(text + '\n\n-- \nglappa-wache auf ' + socket.gethostname()
-                    + ' (scripts/downloader-wache.py)\n', cte='quoted-printable')
+def smtp_login(s, user: str, pw: str) -> None:
+    """Wie s.login(), aber auch mit Umlauten im Passwort. smtplib schickt
+    Anmeldedaten nur als ASCII und bricht bei 'ö' mit UnicodeEncodeError ab
+    (im Test 2026-12-10 gefunden). AUTH PLAIN/LOGIN sind laut RFC 4616 UTF-8 —
+    also in dem Fall von Hand."""
+    try:
+        s.login(user, pw)
+        return
+    except UnicodeEncodeError:
+        pass
+    b64 = lambda t: base64.b64encode(t.encode('utf-8')).decode('ascii')
+    verfahren = (s.esmtp_features.get('auth') or '').upper().split()
+    if 'PLAIN' in verfahren:
+        code, antwort = s.docmd('AUTH', 'PLAIN ' + b64(f'\0{user}\0{pw}'))
+    elif 'LOGIN' in verfahren:
+        code, antwort = s.docmd('AUTH', 'LOGIN ' + b64(user))
+        if code == 334:
+            code, antwort = s.docmd(b64(pw))
+    else:
+        raise smtplib.SMTPException('Server bietet weder AUTH PLAIN noch LOGIN an')
+    if code != 235:
+        raise smtplib.SMTPAuthenticationError(code, antwort)
+
+
+def smtp_verbinden(conf: dict):
+    """Verbinden, verschluesseln, anmelden — gibt die offene Verbindung zurueck.
+    Port 465 = TLS von Anfang an, sonst (587/25) STARTTLS."""
     host, port = conf['WACHE_SMTP_HOST'], int(conf['WACHE_SMTP_PORT'] or 587)
     ctx = ssl.create_default_context()
     if port == 465:
@@ -378,17 +406,75 @@ def sende_mail(conf: dict, betreff: str, text: str) -> None:
         s = smtplib.SMTP(host, port, timeout=30)
     try:
         s.ehlo()
+        # WACHE_SMTP_PLAIN=1 nur fuer den Test gegen ein lokales Postfach ohne TLS
         if port != 465 and os.environ.get('WACHE_SMTP_PLAIN') != '1':
             s.starttls(context=ctx)
             s.ehlo()
-        if conf['WACHE_SMTP_PASS'] and os.environ.get('WACHE_SMTP_PLAIN') != '1':
-            s.login(conf['WACHE_SMTP_USER'], conf['WACHE_SMTP_PASS'])
+        if conf['WACHE_SMTP_PASS']:
+            smtp_login(s, conf['WACHE_SMTP_USER'], conf['WACHE_SMTP_PASS'])
+    except Exception:
+        try:
+            s.close()
+        except Exception:
+            pass
+        raise
+    return s
+
+
+def empfaenger(conf: dict) -> list:
+    return [a.strip() for a in conf['WACHE_MAIL_TO'].replace(';', ',').split(',') if a.strip()]
+
+
+def sende_mail(conf: dict, betreff: str, text: str) -> None:
+    msg = EmailMessage()
+    msg['Subject'] = betreff
+    msg['From'] = conf['WACHE_MAIL_FROM'] or conf['WACHE_SMTP_USER']
+    msg['To'] = ', '.join(empfaenger(conf))
+    msg['Date'] = formatdate(localtime=True)
+    msg['Message-ID'] = make_msgid(domain='glappa-wache.local')
+    # quoted-printable: kommt auch durch Mailserver ohne 8BITMIME heil an
+    msg.set_content(text + '\n\n-- \nglappa-wache auf ' + socket.gethostname()
+                    + ' (scripts/downloader-wache.py)\n', cte='quoted-printable')
+    s = smtp_verbinden(conf)
+    try:
         s.send_message(msg)
     finally:
         try:
             s.quit()
         except Exception:
             pass
+
+
+def smtp_hinweis(e: Exception, conf: dict) -> str:
+    """Was ein SMTP-Fehler im Klartext bedeutet und was zu pruefen ist."""
+    host, port = conf['WACHE_SMTP_HOST'], conf['WACHE_SMTP_PORT']
+    pw = conf.get('WACHE_SMTP_PASS') or ''
+    if isinstance(e, smtplib.SMTPAuthenticationError):
+        h = ['Der Mailserver lehnt Benutzer oder Passwort ab. Pruefen:',
+             f'  - Login ist die volle Adresse (jetzt: {conf["WACHE_SMTP_USER"]})',
+             '  - Passwort exakt (Gross/Klein, Sonderzeichen) — am sichersten: im',
+             '    Webmail mit genau diesem Passwort anmelden',
+             '  - manche Anbieter muessen SMTP/"externe Programme" fuer ein neues',
+             '    Postfach erst freischalten']
+        if pw != pw.strip():
+            h.append('  - dein Passwort beginnt oder endet mit einem Leerzeichen —'
+                     ' beim Einfuegen mitkopiert?')
+        if 'gmail' in host or 'google' in host:
+            h.append('  - Gmail: App-Passwort noetig, nicht das Kontopasswort')
+        return '\n'.join(h)
+    if isinstance(e, smtplib.SMTPSenderRefused):
+        return ('Der Server nimmt den Absender nicht an — der Absender muss das'
+                ' Postfach sein, mit dem du dich anmeldest.')
+    if isinstance(e, smtplib.SMTPRecipientsRefused):
+        return 'Der Server lehnt einen Empfaenger ab — Adresse(n) pruefen.'
+    if isinstance(e, ssl.SSLError):
+        return (f'TLS-Fehler auf Port {port}. 465 = verschluesselt von Anfang an,'
+                ' 587 = STARTTLS. Den anderen Port probieren.')
+    # SMTPException erbt von OSError — die Antwort-Fehler des Servers sind
+    # aber kein Verbindungsproblem.
+    if isinstance(e, OSError) and not isinstance(e, smtplib.SMTPResponseException):
+        return f'Keine Verbindung zu {host}:{port} — Servername und Port pruefen.'
+    return ''
 
 
 def versuche_mail(conf: dict, st: dict, betreff: str, text: str) -> bool:
@@ -468,44 +554,108 @@ def wachgang(conf: dict) -> int:
 
 
 # ── Einrichtung ────────────────────────────────────────────────────
+MAX_LOGIN_VERSUCHE = 3   # mehr nicht: viele Fehlversuche koennen die VPS-IP beim
+                         # Mailanbieter sperren lassen (fail2ban & Co.)
+
+
 def setup() -> int:
+    """Fragt Absender-Postfach, Passwort und Empfaenger ab, prueft die Anmeldung
+    SOFORT (ohne Mail) und speichert erst dann. Abbruch (Strg+C) aendert nichts.
+
+    Frueher war das auf Gmail zugeschnitten und loeschte u. a. alle Leerzeichen
+    aus dem Passwort (Gmail-App-Passwoerter werden mit Leerzeichen angezeigt) —
+    bei einem eigenen Mailserver machte das ein richtiges Passwort falsch."""
     import getpass
     conf = load_conf()
-    print('Mail-Zugang fuer die Downloader-Wache. Enter = Wert in [Klammern].')
-    print('Gmail: Konto braucht 2-Faktor-Anmeldung, dann ein App-Passwort anlegen unter')
-    print('       https://myaccount.google.com/apppasswords  (16 Zeichen, Leerzeichen egal)\n')
+    aus_datei = os.path.exists(CONF_FILE)
 
-    def frage(k, text, geheim=False):
-        alt = conf.get(k, '')
-        zeig = ('*' * 8 if alt else '') if geheim else alt
-        prompt = f'{text} [{zeig}]: '
-        v = getpass.getpass(prompt) if geheim else input(prompt)
-        v = v.strip()
-        if geheim:
-            v = v.replace(' ', '')
+    def frage(text, alt=''):
+        v = input(f'{text} [{alt}]: ' if alt else f'{text}: ').strip()
         return v or alt
 
-    conf['WACHE_MAIL_TO'] = frage('WACHE_MAIL_TO', 'Benachrichtigung an (Mail-Adresse)')
-    conf['WACHE_SMTP_HOST'] = frage('WACHE_SMTP_HOST', 'SMTP-Server')
-    conf['WACHE_SMTP_PORT'] = frage('WACHE_SMTP_PORT', 'SMTP-Port (587 oder 465)')
-    if not conf.get('WACHE_SMTP_USER'):
-        conf['WACHE_SMTP_USER'] = conf['WACHE_MAIL_TO']
-    conf['WACHE_SMTP_USER'] = frage('WACHE_SMTP_USER', 'Absender-Konto (Login)')
-    conf['WACHE_SMTP_PASS'] = frage('WACHE_SMTP_PASS', 'Passwort / App-Passwort', geheim=True)
-    conf['WACHE_MAIL_FROM'] = conf['WACHE_SMTP_USER']
+    print('Mail-Zugang fuer die Downloader-Wache. Enter = Wert in [Klammern] behalten.\n')
+
+    print('1) ABSENDER — das Postfach, ueber das die Wache verschickt')
+    while True:
+        user = frage('   Adresse / Login', conf['WACHE_SMTP_USER'])
+        if '@' in user and ' ' not in user:
+            break
+        print('   Bitte eine Mail-Adresse wie wache@example.org eingeben.')
+    domain = user.rsplit('@', 1)[1].lower()
+    host_alt = conf['WACHE_SMTP_HOST'] if aus_datei else (
+        'smtp.gmail.com' if domain in ('gmail.com', 'googlemail.com') else '')
+    host = ''
+    while not host:
+        host = frage('   SMTP-Server (z. B. mail.example.org)', host_alt)
+    port = ''
+    while not (port.isdigit() and 0 < int(port) < 65536):
+        port = frage('   Port (465 = SSL, 587 = STARTTLS)',
+                     conf['WACHE_SMTP_PORT'] if aus_datei else '465')
+    gmail = 'gmail' in host or 'google' in host
+    if gmail:
+        print('   Gmail: hier ein App-Passwort eintragen (myaccount.google.com/apppasswords),'
+              ' nicht das Kontopasswort.')
+
+    pw_alt = conf['WACHE_SMTP_PASS'] if aus_datei and user == conf['WACHE_SMTP_USER'] else ''
+    test = dict(conf, WACHE_SMTP_USER=user, WACHE_MAIL_FROM=user,
+                WACHE_SMTP_HOST=host, WACHE_SMTP_PORT=port)
+    ok = False
+    for versuch in range(1, MAX_LOGIN_VERSUCHE + 1):
+        zusatz = ' — Enter = gespeichertes behalten' if pw_alt else ''
+        pw = getpass.getpass(f'   Passwort fuer {user} (unsichtbar{zusatz}): ')
+        if not pw and pw_alt:
+            pw = pw_alt
+        if gmail:
+            pw = pw.replace(' ', '')      # nur Gmail zeigt App-Passwoerter mit Leerzeichen
+        if not pw:
+            print('   Kein Passwort eingegeben.')
+            continue
+        test['WACHE_SMTP_PASS'] = pw
+        print(f'   Pruefe Anmeldung bei {host}:{port} ...', end=' ', flush=True)
+        try:
+            smtp_verbinden(test).quit()
+            print('ok.')
+            ok = True
+            break
+        except Exception as e:
+            print(f'FEHLER: {kurz(e)}')
+            h = smtp_hinweis(e, test)
+            if h:
+                print('   ' + h.replace('\n', '\n   '))
+            if not isinstance(e, smtplib.SMTPAuthenticationError):
+                break                     # Server/Port falsch: Passwort-Raten hilft nicht
+            if versuch < MAX_LOGIN_VERSUCHE:
+                print(f'   Noch {MAX_LOGIN_VERSUCHE - versuch} Versuch(e).')
+    if not ok:
+        antwort = input('\n   Anmeldung klappt nicht. Trotzdem speichern? [j/N]: ').strip().lower()
+        if antwort not in ('j', 'ja', 'y', 'yes'):
+            print('Nichts gespeichert.')
+            return 1
+
+    print('\n2) EMPFAENGER — wer die Warnungen bekommt (mehrere mit Komma)')
+    to_alt = conf['WACHE_MAIL_TO'] if aus_datei and conf['WACHE_MAIL_TO'] != user else ''
+    while True:
+        to = frage('   An', to_alt)
+        liste = [a.strip() for a in to.replace(';', ',').split(',') if a.strip()]
+        if liste and all('@' in a and ' ' not in a for a in liste):
+            break
+        print('   Bitte Adresse(n) wie ich@example.org eingeben.')
+    test['WACHE_MAIL_TO'] = ', '.join(liste)
 
     os.makedirs(os.path.dirname(CONF_FILE), exist_ok=True)
     alt_umask = os.umask(0o077)
     try:
         with open(CONF_FILE, 'w', encoding='utf-8') as f:
-            f.write('# glappa-wache — NICHT ins Repo kopieren (enthaelt das Mail-Passwort)\n')
-            for k in ('WACHE_MAIL_TO', 'WACHE_SMTP_HOST', 'WACHE_SMTP_PORT',
-                      'WACHE_SMTP_USER', 'WACHE_SMTP_PASS', 'WACHE_MAIL_FROM'):
-                f.write(f'{k}={conf[k]}\n')
+            f.write('# glappa-wache — NICHT ins Repo kopieren (enthaelt das Mail-Passwort).\n'
+                    '# Werte stehen als JSON-String in "..." (so bleibt jedes Zeichen erhalten).\n')
+            for k in ('WACHE_SMTP_USER', 'WACHE_SMTP_PASS', 'WACHE_SMTP_HOST',
+                      'WACHE_SMTP_PORT', 'WACHE_MAIL_FROM', 'WACHE_MAIL_TO'):
+                f.write(f'{k}={json.dumps(test[k], ensure_ascii=False)}\n')
     finally:
         os.umask(alt_umask)
     os.chmod(CONF_FILE, 0o600)
     print(f'\nGespeichert in {CONF_FILE} (nur fuer dich lesbar).')
+    print(f'   Absender: {user}  ->  Empfaenger: {test["WACHE_MAIL_TO"]}\n')
     return test_mail()
 
 
@@ -517,12 +667,14 @@ def test_mail() -> int:
     try:
         sende_mail(conf, '[glappa] Testmail der Downloader-Wache',
                    'Wenn du das liest, kommen Stoerungsmeldungen des Downloaders an.\n')
-        print(f'Testmail an {conf["WACHE_MAIL_TO"]} verschickt — Posteingang (und Spam) pruefen.')
+        print(f'Testmail von {conf["WACHE_MAIL_FROM"] or conf["WACHE_SMTP_USER"]} an '
+              f'{", ".join(empfaenger(conf))} verschickt — Posteingang (und Spam) pruefen.')
         return 0
     except Exception as e:
         print(f'Testmail ging NICHT raus: {kurz(e)}')
-        if 'gmail' in conf['WACHE_SMTP_HOST'] and 'auth' in str(e).lower() + kurz(e).lower():
-            print('Bei Gmail heisst das fast immer: App-Passwort statt Kontopasswort verwenden.')
+        h = smtp_hinweis(e, conf)
+        if h:
+            print(h)
         return 1
 
 
@@ -572,7 +724,11 @@ def status() -> int:
         print(f'letzte Mail:     {zeit(st["last_mail"])}')
     if st.get('mail_pending'):
         print(f'Mail ausstehend: {st["mail_pending"]}')
-    print(f'Mail-Zugang:  {"eingerichtet → " + conf["WACHE_MAIL_TO"] if mail_bereit(conf) else "FEHLT (--setup)"}')
+    if mail_bereit(conf):
+        print(f'Mail:         {conf["WACHE_SMTP_USER"]} -> {", ".join(empfaenger(conf))}'
+              f'  (ueber {conf["WACHE_SMTP_HOST"]}:{conf["WACHE_SMTP_PORT"]})')
+    else:
+        print('Mail:         FEHLT (--setup)')
     cron = [z for z in crontab_lesen() if CRON_TAG in z]
     print(f'cron:         {" ".join(cron[0].split()[:5]) if cron else "nicht eingetragen (--install)"}')
     print(f'Log:          {LOG_FILE}')
@@ -583,7 +739,11 @@ def main() -> int:
     global QUIET
     args = sys.argv[1:]
     if '--setup' in args:
-        return setup()
+        try:
+            return setup()
+        except (KeyboardInterrupt, EOFError):
+            print('\nAbgebrochen — nichts geaendert.')
+            return 130
     if '--test-mail' in args:
         return test_mail()
     if '--install' in args:
