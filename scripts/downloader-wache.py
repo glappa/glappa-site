@@ -377,10 +377,10 @@ def smtp_login(s, user: str, pw: str) -> None:
     * s.login() probiert der Reihe nach CRAM-MD5, PLAIN, LOGIN. Bietet der
       Server CRAM-MD5 an, kann das aber nicht pruefen (z. B. weil Passwoerter
       gehasht liegen), gibt es bei JEDEM Versand erst eine Fehlanmeldung —
-      und viele Mailserver sperren per fail2ban die
-      ganze IP nach ein paar davon. Mail-Autokonfigurationen nennen meist
-      ausdruecklich password-cleartext, also PLAIN/LOGIN; die Leitung ist da
-      schon verschluesselt (465 = SSL, sonst STARTTLS).
+      und viele Mailserver sperren per fail2ban die ganze IP nach ein paar
+      davon. Mail-Autokonfigurationen nennen meist password-cleartext, also
+      PLAIN/LOGIN; die Leitung ist da schon verschluesselt (465 = SSL, sonst
+      STARTTLS).
     * smtplib schickt Anmeldedaten nur als ASCII und bricht bei 'ö' mit
       UnicodeEncodeError ab. PLAIN/LOGIN sind laut RFC 4616 UTF-8."""
     s.ehlo_or_helo_if_needed()
@@ -403,10 +403,10 @@ def autokonfig(domain: str):
     """Postausgangsserver aus der Mail-Autokonfiguration der Domain (das
     Thunderbird-Format, das viele Hoster ausliefern). Gibt (host, port) oder None.
 
-    Am 2026-12-10 stand im Setup erst ein Server, auf dem das Postfach gar
-    nicht liegt — jede Anmeldung endete mit "535 authentication failed",
-    obwohl das Passwort stimmt. Die Domain sagt unter
-    /.well-known/autoconfig/mail/config-v1.1.xml selbst, wohin es gehoert."""
+    Steht im Setup ein Server, auf dem das Postfach gar nicht liegt, endet
+    jede Anmeldung mit "535 authentication failed" — obwohl das Passwort
+    stimmt. Die Domain sagt unter /.well-known/autoconfig/mail/config-v1.1.xml
+    meist selbst, wohin ihr Postausgang gehoert."""
     import xml.etree.ElementTree as ET
     for url in (f'https://autoconfig.{domain}/mail/config-v1.1.xml',
                 f'https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml'):
