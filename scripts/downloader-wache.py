@@ -372,15 +372,18 @@ def mail_bereit(conf: dict) -> bool:
 
 
 def smtp_login(s, user: str, pw: str) -> None:
-    """Wie s.login(), aber auch mit Umlauten im Passwort. smtplib schickt
-    Anmeldedaten nur als ASCII und bricht bei 'ö' mit UnicodeEncodeError ab
-    (im Test 2026-12-10 gefunden). AUTH PLAIN/LOGIN sind laut RFC 4616 UTF-8 —
-    also in dem Fall von Hand."""
-    try:
-        s.login(user, pw)
-        return
-    except UnicodeEncodeError:
-        pass
+    """Anmelden per AUTH PLAIN (sonst LOGIN) — von Hand statt s.login():
+
+    * s.login() probiert der Reihe nach CRAM-MD5, PLAIN, LOGIN. Bietet der
+      Server CRAM-MD5 an, kann das aber nicht pruefen (z. B. weil Passwoerter
+      gehasht liegen), gibt es bei JEDEM Versand erst eine Fehlanmeldung —
+      und viele Mailserver sperren per fail2ban die
+      ganze IP nach ein paar davon. Mail-Autokonfigurationen nennen meist
+      ausdruecklich password-cleartext, also PLAIN/LOGIN; die Leitung ist da
+      schon verschluesselt (465 = SSL, sonst STARTTLS).
+    * smtplib schickt Anmeldedaten nur als ASCII und bricht bei 'ö' mit
+      UnicodeEncodeError ab. PLAIN/LOGIN sind laut RFC 4616 UTF-8."""
+    s.ehlo_or_helo_if_needed()
     b64 = lambda t: base64.b64encode(t.encode('utf-8')).decode('ascii')
     verfahren = (s.esmtp_features.get('auth') or '').upper().split()
     if 'PLAIN' in verfahren:
@@ -390,9 +393,37 @@ def smtp_login(s, user: str, pw: str) -> None:
         if code == 334:
             code, antwort = s.docmd(b64(pw))
     else:
-        raise smtplib.SMTPException('Server bietet weder AUTH PLAIN noch LOGIN an')
+        s.login(user, pw)        # nur andere Verfahren im Angebot
+        return
     if code != 235:
         raise smtplib.SMTPAuthenticationError(code, antwort)
+
+
+def autokonfig(domain: str):
+    """Postausgangsserver aus der Mail-Autokonfiguration der Domain (das
+    Thunderbird-Format, das viele Hoster ausliefern). Gibt (host, port) oder None.
+
+    Am 2026-12-10 stand im Setup erst ein Server, auf dem das Postfach gar
+    nicht liegt — jede Anmeldung endete mit "535 authentication failed",
+    obwohl das Passwort stimmt. Die Domain sagt unter
+    /.well-known/autoconfig/mail/config-v1.1.xml selbst, wohin es gehoert."""
+    import xml.etree.ElementTree as ET
+    for url in (f'https://autoconfig.{domain}/mail/config-v1.1.xml',
+                f'https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml'):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'glappa-wache/1'})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                root = ET.fromstring(r.read(200_000))
+        except Exception:
+            continue
+        for out in root.iter('outgoingServer'):
+            if out.get('type') != 'smtp':
+                continue
+            host = (out.findtext('hostname') or '').strip().replace('%EMAILDOMAIN%', domain)
+            port = (out.findtext('port') or '').strip()
+            if host and port.isdigit():
+                return host, port
+    return None
 
 
 def smtp_verbinden(conf: dict):
@@ -451,6 +482,8 @@ def smtp_hinweis(e: Exception, conf: dict) -> str:
     pw = conf.get('WACHE_SMTP_PASS') or ''
     if isinstance(e, smtplib.SMTPAuthenticationError):
         h = ['Der Mailserver lehnt Benutzer oder Passwort ab. Pruefen:',
+             f'  - richtiger Server? {host} muss der sein, auf dem das Postfach liegt',
+             '    (ein fremder Server sagt bei richtigem Passwort genau dasselbe)',
              f'  - Login ist die volle Adresse (jetzt: {conf["WACHE_SMTP_USER"]})',
              '  - Passwort exakt (Gross/Klein, Sonderzeichen) — am sichersten: im',
              '    Webmail mit genau diesem Passwort anmelden',
@@ -584,13 +617,22 @@ def setup() -> int:
     domain = user.rsplit('@', 1)[1].lower()
     host_alt = conf['WACHE_SMTP_HOST'] if aus_datei else (
         'smtp.gmail.com' if domain in ('gmail.com', 'googlemail.com') else '')
+    port_alt = conf['WACHE_SMTP_PORT'] if aus_datei else '465'
+    print(f'   Frage die Mail-Autokonfiguration von {domain} ...', end=' ', flush=True)
+    ak = autokonfig(domain)
+    if ak:
+        print(f'Postausgang ist {ak[0]}, Port {ak[1]}.')
+        if aus_datei and host_alt and host_alt != ak[0]:
+            print(f'   Gespeichert war {host_alt} — Enter nimmt den Vorschlag.')
+        host_alt, port_alt = ak
+    else:
+        print('keine gefunden.')
     host = ''
     while not host:
         host = frage('   SMTP-Server (z. B. mail.example.org)', host_alt)
     port = ''
     while not (port.isdigit() and 0 < int(port) < 65536):
-        port = frage('   Port (465 = SSL, 587 = STARTTLS)',
-                     conf['WACHE_SMTP_PORT'] if aus_datei else '465')
+        port = frage('   Port (465 = SSL, 587 = STARTTLS)', port_alt)
     gmail = 'gmail' in host or 'google' in host
     if gmail:
         print('   Gmail: hier ein App-Passwort eintragen (myaccount.google.com/apppasswords),'
