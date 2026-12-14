@@ -6,14 +6,13 @@
  *   o.flaeche()          Element, in dem es liegt          o.lage()   wo es liegt: { x, y, w, h }, ohne Titelleiste
  *   o.start(art)         es geht los: "zug" oder die Seite, an der man zieht (n, so, w ...)
  *   o.live(r, art)       unterwegs                         o.ende(r, art, rand)   losgelassen; r null: fiel auf die Leiste
- *   o.gross()            Doppelklick und Knopf             o.zu(), o.rast()       Knoepfe, gibt es nur, wenn gegeben
+ *   o.gross()            Doppelklick und Knopf             o.zu(), o.rast(), o.klein()   Knoepfe, gibt es nur, wenn gegeben
  *   o.vorher()           Groesse vor dem Andocken, falls angedockt        o.menue(e)   Rechtsklick
- *   o.vorn()             auf die Leiste gedrueckt: nach vorn holen
- *   o.fest               Groesse nicht aendern (Tor Browser) */
+ *   o.vorn()             auf die Leiste gedrueckt: nach vorn holen */
 export const TITEL = 24;
 const ANDOCKEN = 14, ECKE = 90, KLEIN = [220, 90], GREIFBAR = 80, el = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
 /* Die Zeichen auf den Knoepfen, als Linien in 12 x 12 */
-const ZEICHEN = { rast: "M1.5 2.5h4v7h-4zM7.5 2.5h3v3h-3zM7.5 6.5h3v3h-3z", gross: "M2 2.5h8v7H2zM2 4.5h8", zu: "M2.5 2.5l7 7M9.5 2.5l-7 7" };
+const ZEICHEN = { rast: "M1.5 2.5h4v7h-4zM7.5 2.5h3v3h-3zM7.5 6.5h3v3h-3z", klein: "M2.5 9.5h7", gross: "M2 2.5h8v7H2zM2 4.5h8", zu: "M2.5 2.5l7 7M9.5 2.5l-7 7" };
 const knopf = (art, titel, fn) => {
 	const b = Object.assign(document.createElement("button"), { type: "button", className: art, title: titel, ariaLabel: titel, tabIndex: -1, onclick: e => { e.stopPropagation(); fn(); } });
 	b.innerHTML = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="${ZEICHEN[art]}"/></svg>`;
@@ -35,9 +34,11 @@ const NACH = {
 	lo: { rechts: "ro", unten: "links", oben: "oben" }, lu: { rechts: "ru", oben: "links" },
 	ro: { links: "lo", unten: "rechts", oben: "oben" }, ru: { links: "lu", oben: "rechts" },
 };
+/* An welcher Seite klebt es (NACH), "" an keiner */
+export const klebt = (r, W, H, g) => Object.keys(NACH).find(k => { if (!k) return false; const p = platz(k, W, H, g); return Math.abs(p.x - r.x) + Math.abs(p.y - r.y) + Math.abs(p.w - r.w) + Math.abs(p.h - r.h) < 12; }) || "";
 /* r: wo es liegt, vor: wie es vorher war. Liefert { r, vor } (vor: was man sich jetzt merkt) oder null, wenn sich nichts tut. */
 export function kante(pfeil, r, vor, W, H, g) {
-	const war = Object.keys(NACH).find(k => { if (!k) return false; const p = platz(k, W, H, g); return Math.abs(p.x - r.x) + Math.abs(p.y - r.y) + Math.abs(p.w - r.w) + Math.abs(p.h - r.h) < 12; }) || "";
+	const war = klebt(r, W, H, g);
 	const ziel = NACH[war][pfeil];
 	if (!ziel || ziel === "zurueck" && !vor) return null;
 	if (ziel === "zurueck") return { r: vor, vor: null };
@@ -62,12 +63,13 @@ export function rahmen(o, luecke = () => 0) {
 	const box = el("fr"), leiste = el("fr-titel"), name = el("fr-name");
 	leiste.append(name);
 	if (o.rast) leiste.append(knopf("rast", "Einrasten (kacheln) · Alt+↓", o.rast));
-	if (!o.fest) leiste.append(knopf("gross", "Groß und zurück · Alt+↑", o.gross));
+	if (o.klein) leiste.append(knopf("klein", "Minimieren, das Schild oben holt es zurück · Alt+Umschalt+N", o.klein));
+	leiste.append(knopf("gross", "Groß und zurück · Alt+↑", o.gross));
 	if (o.zu) leiste.append(knopf("zu", "Schließen", o.zu));
 	box.append(leiste);
-	if (!o.fest) for (const s of ["n", "s", "w", "o", "nw", "no", "sw", "so"]) { const g = el("fr-griff " + s); g.onpointerdown = e => zieh(e, s); box.append(g); }
+	for (const s of ["n", "s", "w", "o", "nw", "no", "sw", "so"]) { const g = el("fr-griff " + s); g.onpointerdown = e => zieh(e, s); box.append(g); }
 	leiste.onpointerdown = e => { o.vorn?.(); zieh(e, "zug"); };   /* ein Klick auf die Leiste holt es nach vorn, wie bei Windows */
-	leiste.ondblclick = () => o.fest || o.gross();
+	leiste.ondblclick = () => o.gross();
 	leiste.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); o.menue?.(e); };
 	let vor = null;
 	const vorschau = r => {
@@ -100,7 +102,7 @@ export function rahmen(o, luecke = () => 0) {
 				Object.assign(r, rein(r, W, H));       /* die Leiste bleibt immer zu greifen */
 				/* am Rand: halbe Seite, oben ganz gross. In einer Ecke (an einem der beiden Raender dort): ein Viertel */
 				const li = px < ANDOCKEN, re = px > W - ANDOCKEN, ob = py < ANDOCKEN, un = py > H - ANDOCKEN, hoch = py < ECKE ? "o" : py > H - ECKE ? "u" : "";
-				rand = o.fest || py < 0 ? "" : hoch && (li || (ob || un) && px < ECKE) ? "l" + hoch : hoch && (re || (ob || un) && px > W - ECKE) ? "r" + hoch
+				rand = py < 0 ? "" : hoch && (li || (ob || un) && px < ECKE) ? "l" + hoch : hoch && (re || (ob || un) && px > W - ECKE) ? "r" + hoch
 					: ob ? "oben" : li ? "links" : re ? "rechts" : "";
 				vorschau(rand && platz(rand, W, H, luecke()));
 			} else {

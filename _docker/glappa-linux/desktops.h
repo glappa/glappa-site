@@ -2,13 +2,15 @@
  * auf dem Tag, den man gerade ansieht. Nur die Leiste sitzt aussen: die Tags hier sind dort die
  * Desktops ab 2. Was wo liegt, geht als Zeile an die Webseite (term/vm.js), im Browser ueber
  * ttyS0, in Glappa-Linux (64-Bit) ueber DRAHT (/etc/glappa/draht):
- *   desk TAG FENSTER ANORDNUNG <Tab> FENSTER TAG ART TITEL <Tab> ...     (ART ~: schwebt, -: gekachelt)
- * Befehle kommen als Zeilen ueber eine FIFO (aussehen.h, laufen), im Browser-Linux ueber den Namen des
- * Wurzelfensters, den liest updatestatus():
+ *   desk TAG FENSTER ANORDNUNG 1 <Tab> FENSTER TAG ART TITEL <Tab> ...   (ART ~: schwebt, -: gekachelt, dahinter _:
+ *                 minimiert. Die 1 sagt: dieses dwm kann das)
+ * Befehle kommen als Zeilen ueber eine FIFO (aussehen.h, laufen) oder ueber den Namen des Wurzelfensters
+ * (xsetroot -name), den liest updatestatus():
  *   tag N            Tag N zeigen
  *   nach N FENSTER   auf Tag N legen (dort gekachelt)     fokus 0 FENSTER   nach vorn holen
  *   zu 0 FENSTER     freundlich schliessen                kill 0 FENSTER    Verbindung kappen
  *   setz 0 FENSTER X Y B H   frei hinsetzen               rast 0 FENSTER    wieder in die Kacheln
+ *   mini 0 FENSTER   minimieren: es liegt auf keinem Tag mehr, fokus und nach holen es wieder
  *   voll 0 FENSTER   schweben an/aus                      lay N            Anordnung: kacheln, frei, eins
  *   melde 0          alles noch einmal sagen (die Seite hat sich neu verbunden)
  * Eingebaut wird es im Dockerfile. */
@@ -28,10 +30,10 @@ report(Monitor *m)
 	int fd;
 
 	for (cur = 0; cur < LENGTH(tags) && !(m->tagset[m->seltags] & 1 << cur); cur++);
-	n = snprintf(buf, sizeof buf, "desk %u %lu %d", cur, m->sel ? m->sel->win : 0, (int)(m->lt[m->sellt] - layouts));
+	n = snprintf(buf, sizeof buf, "desk %u %lu %d 1", cur, m->sel ? m->sel->win : 0, (int)(m->lt[m->sellt] - layouts));
 	for (c = m->clients; c && n < sizeof buf - 120; c = c->next) {
-		for (i = 0; i < LENGTH(tags) && !(c->tags & 1 << i); i++);
-		n += snprintf(buf + n, 110, "\t%lu %u %c %.60s", c->win, i, c->isfloating ? '~' : '-', c->name);
+		for (i = 0; i < LENGTH(tags) && !((c->tags | c->mini) & 1 << i); i++);
+		n += snprintf(buf + n, 110, "\t%lu %u %c%s %.60s", c->win, i, c->isfloating ? '~' : '-', c->mini ? "_" : "", c->name);
 	}
 	if (!strcmp(buf, last))
 		return;
@@ -85,6 +87,15 @@ command(const char *s)
 		setz(c, s);
 		return;
 	}
+	if (!strcmp(w, "mini")) {
+		if (!c->mini) {
+			c->mini = c->tags;
+			c->tags = 0;
+		}
+		focus(NULL);
+		arrange(m);
+		return;
+	}
 	if (!strcmp(w, "rast")) {
 		c->isfloating = c->isfixed;
 		arrange(m);
@@ -100,10 +111,16 @@ command(const char *s)
 		XSetErrorHandler(xerror);
 	} else if (!strcmp(w, "nach")) {
 		c->tags = 1 << n;
+		c->mini = 0;
 		c->isfloating = c->isfixed;
 		focus(NULL);
 		arrange(m);
 	} else if (!strcmp(w, "fokus")) {
+		if (c->mini) {
+			c->tags = c->mini;
+			c->mini = 0;
+			arrange(m);
+		}
 		if (!ISVISIBLE(c))
 			view(&(Arg){ .ui = c->tags });
 		focus(c);

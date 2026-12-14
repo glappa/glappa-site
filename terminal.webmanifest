@@ -1,0 +1,26 @@
+{
+ "name": "Glappa Terminal",
+ "short_name": "Terminal",
+ "description": "Deine Rechner im Browser",
+ "start_url": "terminal.html",
+ "scope": "terminal.html",
+ "id": "/terminal.html",
+ "display": "standalone",
+ "background_color": "#000000",
+ "theme_color": "#000000",
+ "lang": "de",
+ "icons": [
+  {
+   "src": "term/app-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "term/app-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  }
+ ]
+}

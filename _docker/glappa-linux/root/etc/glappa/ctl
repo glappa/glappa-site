@@ -11,6 +11,7 @@
 stty -F /dev/ttyS0 raw -echo 2>/dev/null
 exec < /dev/ttyS0 > /dev/ttyS0
 bb=$(command -v busybox || echo /usr/local/lib/glappa/busybox)
+[ -e /etc/alpine-release ] && { mkfifo -m 600 /run/wm; chown user /run/wm; exec 3<>/run/wm; }     # hier hoert unser dwm zu (aussehen.h). Offen halten: so wartet, was kommt, bevor es laeuft
 echo ready
 # Der Desktop laeuft von Anfang an. Erst die Shell, dann X: so steht der Prompt sofort.
 ( sleep 2; /usr/local/bin/startx auto ) >/dev/null 2>&1 </dev/null &
@@ -26,7 +27,7 @@ while read -r c rest; do case "$c" in
 	lan)  echo "$rest" > /run/lan ;;
 	prog) ( { /usr/local/bin/startx still && su user -c "cd; . /etc/glappa/umgebung; $rest"; } >/dev/null 2>/tmp/prog.log ||
 		echo "fehler $(tail -n 1 /tmp/prog.log)" > /dev/ttyS0 ) & ;;
-	wm)   DISPLAY=:0 xsetroot -name "$rest" 2>/dev/null ;;
+	wm)   if [ -p /run/wm ]; then echo "$rest" >&3; else DISPLAY=:0 xsetroot -name "$rest" 2>/dev/null; fi ;;
 	shell) ( $bb getty -n -l /etc/glappa/shell 0 "hvc$rest" xterm-256color & echo $! > "/run/shell$rest"; wait; echo "ende $rest" > /dev/ttyS0 ) & ;;
 	aus)  kill -HUP "$(cat "/run/shell$rest")" ;;
 	sync) sync; echo synced ;;

@@ -36,7 +36,7 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .hintergrund > video { object-fit: var(--videofit, cover); }
 #screen.eigen .hintergrund::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, var(--dunkel, 0)); }
 /* Eine VM, deren dwm hier mitmacht: man sieht und klickt zwischen ihren Fenstern hindurch (vm.js, ausschnitt) */
-.win.frei, .win.frei .vnc, .win.frei .vnc > div { background: none !important; pointer-events: none; }
+.win.frei, .win.frei :is(.vnc, .vga), .win.frei .vnc > div { background: none !important; pointer-events: none; }
 .win.frei { border-color: transparent; border-radius: 0; opacity: 1; }
 .win.frei canvas { pointer-events: auto; opacity: var(--deck, 1); }
 .win.frei .neuerung { pointer-events: auto; }
@@ -51,6 +51,9 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .fr.mit > .fr-titel { display: flex; }
 .fr.an > .fr-titel { color: var(--neon-green); background: color-mix(in srgb, var(--neon-green) 7%, var(--grund)); border-color: var(--neon-pink); border-bottom-color: color-mix(in srgb, var(--neon-pink) 40%, transparent); }
 .fr.an .fr-name { text-shadow: 0 0 6px color-mix(in srgb, var(--neon-green) 55%, transparent); }
+/* Ist gerade ein Fenster der Seite vorn, sieht das vorderste einer VM nicht auch noch aktiv aus */
+.win.frei:not(.sel) .fr.an { border-color: var(--g5); }
+.win.frei:not(.sel) .fr.an > .fr-titel { color: var(--matt); background: color-mix(in srgb, var(--grund) 86%, transparent); border-color: var(--g5); }
 .fr.zieht > .fr-titel { cursor: grabbing; }
 .fr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
 .fr-titel button { flex: none; display: grid; place-items: center; width: 26px; height: 18px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.1s, background 0.1s; }
@@ -122,6 +125,7 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .blase { position: absolute; z-index: 890; padding: 6px 12px; font-size: 14px; line-height: 1.5; white-space: pre; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); pointer-events: none; max-width: calc(100% - 16px); }
 .blase div { display: flex; justify-content: space-between; gap: 18px; }
 .blase .wert { color: var(--neon-cyan); }
+#bar .name.mini { opacity: 0.6; font-style: italic; }
 #bar .name { cursor: grab; touch-action: none; border-right: 1px solid var(--g5); flex: 1 1 110px; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 #bar input { flex: 0 0 180px; min-width: 0; padding: 0 9px; border: 0; outline: 0; font: inherit; color: #fff; background: #222; }
 #bar .items { flex: 1; min-width: 0; padding: 0; overflow: hidden; }
@@ -163,7 +167,7 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 /* ── Fenster ── */
 .win { font-size: var(--font); position: absolute; box-sizing: border-box; overflow: hidden; background: var(--flaeche); border: max(1px, var(--dicke, 1px) + 1px) solid var(--g5); border-radius: var(--ecken, 0); opacity: var(--deck, 1); }
 .win.sel { border-color: var(--neon-pink); }
-#wm:not(.ohneleuchten) :is(.win.sel:not(.frei), .fr.an) { box-shadow: 0 0 16px color-mix(in srgb, var(--neon-pink) 65%, transparent); }
+#wm:not(.ohneleuchten) :is(.win.sel:not(.frei), .win.sel .fr.an, #screen > .fr.an) { box-shadow: 0 0 16px color-mix(in srgb, var(--neon-pink) 65%, transparent); }
 .win .xterm { height: 100%; padding: 4px 0 4px 6px; }
 .win .xterm-viewport { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
 /* VGA-Schirm der VM. Den Mauszeiger zeigt der Browser, sonst hinkt er der Hand hinterher.

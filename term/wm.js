@@ -36,6 +36,7 @@ const keys = [
 	[ALT,           "KeyM",     setlayout,      2],
 	[ALT | SHIFT,   "Space",    togglefloating],
 	[ALT | SHIFT,   "KeyM",     togglemax],
+	[ALT | SHIFT,   "KeyN",     minimieren],
 	[ALT | SHIFT,   "KeyF",     fullscreen],
 	[ALT,           "ArrowLeft",  andocken,     "links"],
 	[ALT,           "ArrowRight", andocken,     "rechts"],
@@ -90,7 +91,8 @@ let chips = [];                               /* die Fenster-Schilder in der Lei
 let clients = [], stack = [], tagset = [1, 1], seltags = 0;
 let lt = [layouts[0], layouts[1]], sellt = +(localStorage.getItem("glappaAnordnung") === "1"), mfact = 0.5, nmaster = 1, menu = null;
 
-const visible = c => c.tags & tagset[seltags];
+const hier = c => c.tags & tagset[seltags];    /* liegt auf diesem Desktop, vielleicht minimiert */
+const visible = c => !c.mini && hier(c);
 const layout = () => innerWidth < narrow ? layouts[2] : lt[sellt];
 const tiled = () => clients.filter(c => visible(c) && !c.floating);
 
@@ -108,9 +110,9 @@ function el(cls, text, parent) {
  * Der Desktop einer VM ist EIN Client, der auf vielen Tags liegt und darin selbst Fenster
  * hat. Dafuer kann ein Client zusaetzlich mitbringen:
  *   where(clients)  auf welchen Tags er gerade liegt     on(tag), off()  zu sehen / nicht mehr
- *   wins(i)         seine Fenster auf Tag i: [{ id, title, floating, active }]
+ *   wins(i)         seine Fenster auf Tag i: [{ id, title, floating, active, mini }]
  *   selbst          zoomt selbst (Strg+Mausrad geht hinein)
- *   zu(id)          eins davon schliessen
+ *   zu(id)          eins davon schliessen               klein(id)     eins minimieren, ohne id das vorderste
  *   pick(id)        Fenster nach vorn      move(id, tag)  dorthin legen     options(win)  Menue */
 export function manage(c, keepfocus) {
 	const r = rules[c.name];
@@ -137,9 +139,9 @@ export function unmanage(c) {
 	focus(sel);
 }
 
-/* Alle Fenster auf einem Tag, auch die im Desktop der VM: [{ c, id, title, floating, active }] */
+/* Alle Fenster auf einem Tag, auch die im Desktop der VM: [{ c, id, title, floating, active, mini }] */
 const windows = i => clients.filter(c => c.tags & 1 << i).flatMap(c =>
-	c.wins ? c.wins(i).map(w => ({ c, ...w })) : [{ c, title: c.title, floating: c.floating, active: true }]);
+	c.wins ? c.wins(i).map(w => ({ c, ...w })) : [{ c, title: c.title, floating: c.floating, active: true, mini: c.mini }]);
 /* Der leere Desktop, den man gerade ansieht, sonst der erste leere */
 export function freetag(from = 0) {
 	const empty = tags.map((t, i) => 1 << i).filter((t, i) => i >= from && !names[i] && !windows(i).length);
@@ -152,9 +154,17 @@ export const seen = () => tagset[seltags];
 export function nametag(i, name, picture) { names[i] = name && { name, picture }; drawbar(); }
 
 export const find = name => clients.find(c => c.name === name);
-export function raise(c) { if (!visible(c)) view(c.tags); focus(c); }
+/* Minimiert: weg vom Bildschirm, nur sein Schild in der Leiste bleibt. Ein Klick darauf holt es zurueck. */
+function auf(c) { if (c.mini) { c.mini = false; arrange(); } }
+function minimieren() {
+	if (!sel) return;
+	if (sel.klein || sel.durchsichtig) return sel.klein?.();
+	klein(sel);
+}
+function klein(c) { c.mini = true; arrange(); focus(null); }
+export function raise(c) { auf(c); if (!visible(c)) view(c.tags); focus(c); }
 /* Aus dem Menue gerufen und schon offen, aber woanders: es kommt hierher, statt dass man dorthin springt */
-export function hierher(c) { if (!visible(c)) { c.tags = tagset[seltags]; arrange(); } focus(c); }
+export function hierher(c) { auf(c); if (!visible(c)) { c.tags = tagset[seltags]; arrange(); } focus(c); }
 
 /* Mit Strg+Alt+G freigegeben: dieses Fenster holt sich die Tasten nicht von selbst zurueck, nur weil
  * die Maus noch darueber liegt. Erst ein Klick, ein anderer Tag oder ein anderes Fenster aendert das. */
@@ -185,6 +195,7 @@ function raender() {
 				live: (r, art) => { setz(r); if (held && art === "zug") held.w = { c }; },
 				ende: (r, art, rand) => { if (!r) return; const v = lage(); setz(r); if (rand) c.vor = c.vorzug || v; c.vorzug = null; },
 				gross: () => { if (c.vor) { const v = c.vor; c.vor = null; setz(v); } else { c.vor = lage(); const g = aussehen.luecke; setz({ x: g, y: TITEL + g, w: screen.clientWidth - 2 * g, h: screen.clientHeight - TITEL - 2 * g }); } focus(c); },
+				klein: () => klein(c),
 				rast: c.oben ? null : () => { c.floating = false; if (!layout()[1]) setlayout(0); arrange(); focus(c); },
 				zu: () => (c.weg || c.kill)(), menue: e => context({ c, title: c.title }, e) }, () => aussehen.luecke);
 			screen.append(c.fr.el);
@@ -218,7 +229,7 @@ function arrange() {
 	drawbar();
 	for (const c of clients) if (c.on) visible(c) ? c.on(tagset[seltags] & c.tags) : c.off();
 	const i = Math.log2(tagset[seltags]);
-	leer.hidden = windows(i).length > 0;
+	leer.hidden = windows(i).some(w => !w.mini);
 	leer.classList.toggle("over", clients.some(visible));
 	if (!leer.hidden && leer.fill) leer.fill(i);
 }
@@ -341,8 +352,8 @@ function drawbar() {
 	el("layout", layout() === layouts[2] && n ? `[${n}]` : layout()[0], bar);
 	/* Jedes Fenster dieses Desktops bekommt sein Schild: Klick holt es nach vorn,
 	 * Rechtsklick oeffnet das Menue, und man kann es auf einen anderen Desktop ziehen. */
-	chips = now & now - 1 ? clients.filter(visible).map(c => ({ c, title: c.title, active: true })) : windows(i);
-	chips.forEach((w, k) => el("name" + (w.c === sel && w.active ? " on" : ""), (w.floating ? "□ " : "") + w.title, bar).dataset.k = k);
+	chips = now & now - 1 ? clients.filter(hier).map(c => ({ c, title: c.title, active: true, mini: c.mini })) : windows(i);
+	chips.forEach((w, k) => el("name" + (w.mini ? " mini" : w.c === sel && w.active ? " on" : ""), (w.mini ? "▁ " : w.floating ? "□ " : "") + w.title, bar).dataset.k = k);
 	if (!chips.length) el("name", "", bar);
 	const { uhr, werte, netz, ...rest } = texts, da = (uhr + "|" + (werte || "")).split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false), oben = aussehen.symbole ? da.filter(t => t === uhr) : da;
 	el("status", [...Object.values(rest), !aussehen.symbole && netz, ...(aussehen.anzeige === "oben" ? oben : [])].filter(Boolean).join(" | "), bar);
@@ -384,7 +395,7 @@ function send({ c, id }, ui) {
 	arrange();
 	focus(null);
 }
-function pick(w) { if (!w) return focusstack(+1); if (w.c.pick) w.c.pick(w.id); focus(w.c); }
+function pick(w) { if (!w) return focusstack(+1); auf(w.c); if (w.c.pick) w.c.pick(w.id); focus(w.c); }
 function focusstack(d) {
 	const cs = clients.filter(visible);
 	if (cs.length) focus(cs[(cs.indexOf(sel) + d + cs.length) % cs.length]);
@@ -459,9 +470,40 @@ export function raus() {
 	p.ende();
 	focus(p.c || sel);
 }
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) raus(); });
+document.addEventListener("fullscreenchange", () => {
+	if (document.fullscreenElement) return;
+	raus();
+	if (document.body.classList.contains("wmfull")) fullscreen();   /* mit Esc hinaus */
+});
 function togglebar() { bar.hidden = !bar.hidden; arrange(); }
-function fullscreen() { if (pc) return raus(); document.body.classList.toggle("wmfull"); arrange(); }
+/* Vollbild: das echte, und darin gehoeren alle Tasten der VM, auch Strg+W, Strg+T, Alt+Tab und die Windows-Taste (Chrome
+ * und Edge, navigator.keyboard.lock). Esc gedrueckt halten geht immer hinaus. */
+function fullscreen() {
+	if (pc) return raus();
+	const an = document.body.classList.toggle("wmfull");
+	if (an) document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => navigator.keyboard?.lock?.()).catch(() => {});   /* sonst wenigstens das ganze Browserfenster */
+	else { navigator.keyboard?.unlock?.(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+	arrange();
+}
+/* ── Strg+W ──
+ * In einem gewoehnlichen Tab gehoert es dem Browser, die Seite bekommt es nie zu sehen. Damit es nicht aus Versehen alles
+ * schliesst, waehrend man in einer VM tippt, fragt der Browser dann nach. Bleibt man, bekommt die VM ihr Strg+W
+ * (c.strgw), und wir sagen, wie es ohne Nachfrage geht: im Vollbild oder als App. */
+let strg = false, app = null;
+for (const t of ["keydown", "keyup"]) addEventListener(t, e => strg = e.key === "Control" ? t === "keydown" : e.ctrlKey, true);
+addEventListener("blur", () => strg = false);
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); app = e; apps["als-app"] = installieren; });
+addEventListener("appinstalled", () => { app = null; delete apps["als-app"]; });
+async function installieren() { const a = app; app = null; delete apps["als-app"]; await a.prompt(); }
+addEventListener("beforeunload", e => {
+	const c = sel;
+	if (!strg || !c?.strgw || !c.el.contains(document.activeElement)) return;
+	e.preventDefault();
+	setTimeout(() => {                        /* laeuft nur, wenn man geblieben ist */
+		c.strgw();
+		hinweis("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.", ["Vollbild", () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [["Als App", installieren]] : []));
+	}, 400);
+});
 function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); } }
 /* Alt+Pfeil (rahmen.js kante): an die Seite, ganz gross, zurueck. Ein Fenster aus den Kacheln schwebt dafuer,
  * Alt+Pfeil runter legt es wieder hinein. Eine VM gibt es an ihr Fenster weiter, das gerade vorn ist. */
@@ -473,7 +515,7 @@ function andocken(pfeil) {
 	const k = kante(pfeil, r, kachel ? null : c.vor, screen.clientWidth, screen.clientHeight, aussehen.luecke);
 	if (k) { Object.assign(c, k.r, { vor: kachel ? null : k.vor, max: false, floating: c.floating || !!kachel }); }
 	else if (pfeil === "unten" && c.floating && layout()[1] && !c.oben) c.floating = false;
-	else return;
+	else return pfeil === "unten" && schwebt(c) && klein(c);   /* noch weiter nach unten: weg, wie bei Windows */
 	arrange();
 	focus(c);
 }
@@ -545,7 +587,8 @@ function context(on, e) {
 		...(typeof on === "number" ? all.filter(x => x !== w).map(x => ["→ " + x.title, () => { view(here); pick(x); }]) : []),
 		...(c ? [
 			...(c.options ? c.options(w, act) : []),
-			...(c.lay ? [] : [[c.max ? "Wiederherstellen" : "Maximieren", act(togglemax)], [c.floating ? "Einrasten (kacheln)" : "Schweben lassen", act(togglefloating)]]),
+			...(c.klein || c.durchsichtig ? [] : [c.mini ? ["Wiederherstellen", () => pick(w)] : ["Minimieren", () => klein(c)]]),
+			...(c.lay ? [] : [[c.max ? "Nicht mehr maximieren" : "Maximieren", act(togglemax)], [c.floating ? "Einrasten (kacheln)" : "Schweben lassen", act(togglefloating)]]),
 			...(c.selbst ? [] : [["Größer", act(() => zoomwin(c, 2))], ["Kleiner", act(() => zoomwin(c, -2))], ["Normale Größe", act(() => zoomwin(c, 0))]]),
 			...(typeof on === "number" && all.length > 1 && all.every(x => x.c.zu) ? [["Alle hier schließen", () => all.forEach((x, k) => setTimeout(() => x.c.zu(x.id), k * 200))]] : []),
 			["Auf leeren Desktop legen", () => { const to = freetag(); send(w, to); view(to); }],
@@ -722,8 +765,8 @@ for (const t of ["keydown", "keyup"]) addEventListener(t, e => { if (e.key === "
 addEventListener("keydown", e => {
 	if (popup) return;
 	/* Alt+1 bis 9 und Alt+P (ein Menue fuer Seite und VMs) gehoeren immer der Leiste. Macht das dwm der VM hier mit,
-	 * auch Alt+B, Alt+Pfeile und die Schriftgroesse. */
-	const unsere = e.altKey && !e.ctrlKey && (/^Digit[1-9]$/.test(e.code) || !e.shiftKey && e.code === "KeyP" || sel?.lay && !e.shiftKey && (e.code === "KeyB" || /^[+-]$/.test(e.key) || /^Arrow/.test(e.code)));
+	 * auch Alt+B, Alt+Pfeile, Alt+Umschalt+N und die Schriftgroesse. */
+	const unsere = e.altKey && !e.ctrlKey && (/^Digit[1-9]$/.test(e.code) || !e.shiftKey && e.code === "KeyP" || e.shiftKey && e.code === "KeyN" && !!sel?.lay || sel?.lay && !e.shiftKey && (e.code === "KeyB" || /^[+-]$/.test(e.key) || /^Arrow/.test(e.code)));
 	/* An die VM gehen die Tasten nur, wenn man wirklich in ihr ist (sie hat den Fokus). Sonst gehoeren sie der
 	 * Seite, auch wenn die VM zuletzt gewaehlt war: Alt+P soll dann das Menue hier oeffnen, nicht Firefox' eigenes. */
 	const drin = sel?.el.contains(document.activeElement);
@@ -796,7 +839,8 @@ function deskmenu(e) {
 		["Schrift größer (Alt++)", () => setfont(+1)],
 		["Schrift kleiner (Alt+-)", () => setfont(-1)],
 		[bar.hidden ? "Leiste zeigen (Alt+B)" : "Leiste ausblenden (Alt+B)", togglebar],
-		[pc || document.body.classList.contains("wmfull") ? "Vollbild beenden" : "Vollbild", fullscreen],
+		[pc || document.body.classList.contains("wmfull") ? "Vollbild beenden" : "Vollbild (alle Tasten an die VM)", fullscreen],
+		...(app ? [["Als App installieren (Strg+W geht dann an die VM)", installieren]] : []),
 	], e);
 }
 /* Strg+Mausrad (auf dem Touchpad: zwei Finger spreizen) vergroessert das Fenster unter der Maus */

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Startet das mitgelieferte QEMU mit den mitgelieferten Bibliotheken. Als Verweis mit dem Namen qemu-img: den.
+#   GLAPPA_HZ=240        so oft in der Sekunde kommt das Bild (vnc-enc-h264.c)
+#   GLAPPA_GPU=NVIDIA    in WSL: welche Karte zeichnet, ein Teil ihres Namens
+d=$(dirname "$(readlink -f "$0")")
+p=$(basename "$0"); [ "$p" = qemu ] && p=qemu-system-x86_64
+# Mesa kann AMD, Intel und Nouveau, es liegt hier dabei. Der NVIDIA-Treiber bringt sein eigenes OpenGL mit, das liegt im System.
+export __EGL_VENDOR_LIBRARY_DIRS=/etc/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d:$d/lib GBM_BACKENDS_PATH=$d/lib/gbm:/usr/lib/x86_64-linux-gnu/gbm:/usr/lib64/gbm:/usr/lib/gbm
+# In WSL gibt es nur einen Weg zur Karte, fuer alle Hersteller denselben: Mesa zeichnet ueber Windows (D3D12)
+if [ -e /dev/dxg ]; then
+	export __EGL_VENDOR_LIBRARY_FILENAMES=$d/lib/50_mesa.json GALLIUM_DRIVER=d3d12
+	[ "$GLAPPA_GPU" ] && export MESA_D3D12_DEFAULT_ADAPTER_NAME="$GLAPPA_GPU"
+fi
+# Hinter den eigenen Bibliotheken die des Systems: nur dort liegt, was zum Treiber gehoert (libcuda, libnvidia-encode, libd3d12)
+l=$d/lib:/usr/lib/wsl/lib:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib
+[ $p = qemu-system-x86_64 ] && set -- -L "$d/bios" "$@"
+exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$l" "$d/$p" "$@"

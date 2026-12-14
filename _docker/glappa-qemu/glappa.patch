@@ -1,0 +1,349 @@
+diff -ruN a/hw/display/edid-generate.c b/hw/display/edid-generate.c
+--- a/hw/display/edid-generate.c
++++ b/hw/display/edid-generate.c
+@@ -387,7 +387,7 @@
+     uint8_t *dta = NULL;
+     uint8_t *did = NULL;
+     uint32_t width_mm, height_mm;
+-    uint32_t refresh_rate = info->refresh_rate ? info->refresh_rate : 75000;
++    uint32_t refresh_rate = info->refresh_rate ? info->refresh_rate : getenv("GLAPPA_HZ") ? MAX(30, atoi(getenv("GLAPPA_HZ"))) * 1000 : 75000;
+     uint32_t dpi = 100; /* if no width_mm/height_mm */
+     uint32_t large_screen = 0;
+ 
+diff -ruN a/ui/egl-helpers.c b/ui/egl-helpers.c
+--- a/ui/egl-helpers.c
++++ b/ui/egl-helpers.c
+@@ -230,6 +230,8 @@
+ int qemu_egl_rn_fd;
+ struct gbm_device *qemu_egl_rn_gbm_dev;
+ 
++static int qemu_egl_init_dpy(EGLNativeDisplayType dpy, EGLenum platform, DisplayGLMode mode);
++
+ int egl_rendernode_init(const char *rendernode, DisplayGLMode mode)
+ {
+     qemu_egl_rn_fd = -1;
+@@ -237,8 +239,16 @@
+ 
+     qemu_egl_rn_fd = qemu_drm_rendernode_open(rendernode);
+     if (qemu_egl_rn_fd == -1) {
+-        error_report("egl: no drm render node available");
+-        goto err;
++        /* Glappa: WSL hat keinen Renderknoten, zeichnet aber ueber D3D12 auf der Grafikkarte. Dafuer reicht EGL ganz ohne Geraet. */
++        if (qemu_egl_init_dpy(EGL_DEFAULT_DISPLAY, EGL_PLATFORM_SURFACELESS_MESA, mode) == 0) {
++            qemu_egl_rn_ctx = qemu_egl_init_ctx();
++        }
++        if (!qemu_egl_rn_ctx) {
++            error_report("egl: no drm render node available");
++            goto err;
++        }
++        info_report("egl: %s", (const char *)glGetString(GL_RENDERER));
++        return 0;
+     }
+ 
+     qemu_egl_rn_gbm_dev = gbm_create_device(qemu_egl_rn_fd);
+@@ -543,8 +553,8 @@
+                              EGLenum platform,
+                              DisplayGLMode mode)
+ {
+-    static const EGLint conf_att_core[] = {
+-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
++    const EGLint conf_att_core[] = {
++        EGL_SURFACE_TYPE, platform == EGL_PLATFORM_SURFACELESS_MESA ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT,
+         EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+         EGL_RED_SIZE,   5,
+         EGL_GREEN_SIZE, 5,
+@@ -552,8 +562,8 @@
+         EGL_ALPHA_SIZE, 0,
+         EGL_NONE,
+     };
+-    static const EGLint conf_att_gles[] = {
+-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
++    const EGLint conf_att_gles[] = {
++        EGL_SURFACE_TYPE, platform == EGL_PLATFORM_SURFACELESS_MESA ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT,
+         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+         EGL_RED_SIZE,   5,
+         EGL_GREEN_SIZE, 5,
+diff -ruN a/ui/meson.build b/ui/meson.build
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -78,6 +78,7 @@
+   'vnc-enc-zlib.c',
+   'vnc-enc-hextile.c',
+   'vnc-enc-tight.c',
++  'vnc-enc-h264.c',
+   'vnc-palette.c',
+   'vnc-enc-zrle.c',
+   'vnc-auth-vencrypt.c',
+@@ -85,7 +86,7 @@
+   'vnc-jobs.c',
+   'vnc-clipboard.c',
+ ))
+-vnc_ss.add(zlib, jpeg, png)
++vnc_ss.add(zlib, jpeg, png, dependency('libavcodec'), dependency('libavutil'), dependency('libswscale'))
+ vnc_ss.add(when: sasl, if_true: files('vnc-auth-sasl.c'))
+ system_ss.add_all(when: [vnc, pixman], if_true: vnc_ss)
+ system_ss.add(when: vnc, if_true: files('vnc-system.c'), if_false: files('vnc-stubs.c'))
+diff -ruN a/ui/vnc-jobs.c b/ui/vnc-jobs.c
+--- a/ui/vnc-jobs.c
++++ b/ui/vnc-jobs.c
+@@ -289,6 +289,9 @@
+     vnc_write_u16(&vs, 0);
+ 
+     vnc_lock_display(job->vs->vd);
++    if (job->h264 == 1 || job->h264 == 2) {
++        n_rectangles = MAX(0, vnc_h264_send(&vs, &vc->worker, job->h264 == 2));
++    }
+     QLIST_FOREACH_SAFE(entry, &job->rectangles, next, tmp) {
+         int n;
+ 
+@@ -311,6 +314,9 @@
+         QLIST_REMOVE(entry, next);
+         g_free(entry);
+     }
++    if (job->h264 == 3) {
++        n_rectangles += vnc_h264_ende(&vs);
++    }
+     trace_vnc_job_nrects(&vs, job, n_rectangles);
+     vnc_unlock_display(job->vs->vd);
+ 
+diff -ruN a/ui/vnc.c b/ui/vnc.c
+--- a/ui/vnc.c
++++ b/ui/vnc.c
+@@ -58,7 +58,7 @@
+ #include "io/dns-resolver.h"
+ #include "monitor/monitor.h"
+ 
+-#define VNC_REFRESH_INTERVAL_BASE GUI_REFRESH_INTERVAL_DEFAULT
++#define VNC_REFRESH_INTERVAL_BASE MAX(2, 500 / vnc_glappa_hz())   /* doppelt so oft nachsehen, wie Bilder gezeigt werden */
+ #define VNC_REFRESH_INTERVAL_INC  50
+ #define VNC_REFRESH_INTERVAL_MAX  GUI_REFRESH_INTERVAL_IDLE
+ static const struct timeval VNC_REFRESH_STATS = { 0, 500000 };
+@@ -1130,6 +1130,45 @@
+     return false;
+ }
+ 
++/*
++ * Lohnt sich gerade ein Video? Wenn sich ein paarmal kurz hintereinander mehr als ein Achtel des Bildes geaendert hat. Ist
++ * eine Weile Ruhe, ist es zu Ende, und alles kommt einmal verlustfrei. Liefert, was mit diesem Bild zu tun ist
++ * (VncJob.h264), und leert die Liste der Aenderungen, wenn es ein Videobild wird.
++ */
++static int vnc_h264_lohnt(VncState *vs, int width, int height)
++{
++    int64_t jetzt = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++    long felder = 0;
++    bool war = vs->h264;
++    int y;
++
++    if (!vnc_h264_geht(&container_of(vs, VncConnection, vs)->worker)) {
++        vs->h264 = false;
++        vs->features &= ~(1 << VNC_FEATURE_H264);
++        vnc_set_area_dirty(vs->dirty, vs->vd, 0, 0, width, height);
++        return 0;
++    }
++    for (y = 0; y < height; y++) {
++        felder += bitmap_count_one(vs->dirty[y], VNC_DIRTY_BPL(vs));
++    }
++    if (felder * VNC_DIRTY_PIXELS_PER_BIT * 8 > (long)width * height) {
++        vs->h264_grosse = jetzt - vs->h264_zuletzt > 250 ? 1 : vs->h264_grosse + 1;
++        vs->h264_zuletzt = jetzt;
++    }
++    if (war && jetzt - vs->h264_zuletzt > 350) {
++        vs->h264 = false;
++        vs->h264_grosse = 0;
++        vnc_set_area_dirty(vs->dirty, vs->vd, 0, 0, width, height);
++        return 3;
++    }
++    if (!war && vs->h264_grosse < 4) {
++        return 0;
++    }
++    vs->h264 = true;
++    bitmap_zero((unsigned long *)vs->dirty, height * VNC_DIRTY_BPL(vs));
++    return war ? 1 : 2;
++}
++
+ static int vnc_update_client(VncState *vs, int has_dirty)
+ {
+     VncDisplay *vd = vs->vd;
+@@ -1148,7 +1187,8 @@
+         return 0;
+     }
+ 
+-    if (!vs->has_dirty && vs->update != VNC_STATE_UPDATE_FORCE) {
++    if (!vs->has_dirty && vs->update != VNC_STATE_UPDATE_FORCE &&
++        !(vs->h264 && qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - vs->h264_zuletzt > 350)) {
+         return 0;
+     }
+ 
+@@ -1163,6 +1203,14 @@
+     height = pixman_image_get_height(vd->server);
+     width = pixman_image_get_width(vd->server);
+ 
++    if (vnc_has_feature(vs, VNC_FEATURE_H264)) {
++        job->h264 = vnc_h264_lohnt(vs, width, height);
++        n = !!job->h264;
++        if (job->h264 == 1 || job->h264 == 2) {
++            n = vnc_job_add_rect(job, 0, 0, 0, 0);
++        }
++    }
++
+     y = 0;
+     for (;;) {
+         int x, h;
+@@ -1194,7 +1242,10 @@
+     }
+ 
+     vs->job_update = vs->update;
+-    vs->update = VNC_STATE_UPDATE_NONE;
++    if (vs->update == VNC_STATE_UPDATE_INCREMENTAL && vs->anfragen > 0) {
++        vs->anfragen--;
++    }
++    vs->update = vs->anfragen > 0 ? VNC_STATE_UPDATE_INCREMENTAL : VNC_STATE_UPDATE_NONE;
+     vnc_job_push(job);
+     vs->has_dirty = 0;
+     return n;
+@@ -1310,6 +1361,7 @@
+ 
+     vnc_zlib_clear(&vc->worker);
+     vnc_tight_clear(&vc->worker);
++    vnc_h264_free(&vc->worker.h264);
+     vnc_zrle_clear(&vc->worker);
+ 
+ #ifdef CONFIG_VNC_SASL
+@@ -2044,6 +2096,9 @@
+                                        uint16_t w, uint16_t h)
+ {
+     if (incremental) {
++        if (vnc_has_feature(vs, VNC_FEATURE_H264)) {
++            vs->anfragen = MIN(vs->anfragen + 1, 4);
++        }
+         if (vs->update != VNC_STATE_UPDATE_FORCE) {
+             vs->update = VNC_STATE_UPDATE_INCREMENTAL;
+         }
+@@ -2102,6 +2157,8 @@
+     unsigned int enc = 0;
+ 
+     vs->features = 0;
++    vs->h264 = false;
++    vs->anfragen = 0;
+     vs->vnc_encoding = 0;
+     vc->worker.tight.compression = 9;
+     vc->worker.tight.quality = -1; /* Lossless by default */
+@@ -2169,6 +2226,9 @@
+         case VNC_ENCODING_EXT_KEY_EVENT:
+             send_ext_key_event_ack(vs);
+             break;
++        case VNC_ENCODING_H264:
++            vnc_set_feature(vs, VNC_FEATURE_H264);
++            break;
+         case VNC_ENCODING_AUDIO:
+             if (vs->vd->audio_be) {
+                 vnc_set_feature(vs, VNC_FEATURE_AUDIO);
+@@ -2638,7 +2698,7 @@
+ 
+         trace_vnc_msg_client_set_desktop_size(vs, vs->ioc, w, h, screens);
+         if (qemu_console_ui_info_supported(vs->vd->dcl.con)) {
+-            QemuUIInfo info = { .width = w, .height = h };
++            QemuUIInfo info = { .width = w, .height = h, .refresh_rate = vnc_glappa_hz() * 1000 };
+             qemu_console_set_ui_info(vs->vd->dcl.con, &info, false);
+             vnc_desktop_resize_ext(vs, 4 /* Request forwarded */);
+         } else {
+@@ -3250,6 +3310,7 @@
+     VncDisplay *vd = container_of(dcl, VncDisplay, dcl);
+     VncState *vs, *vn;
+     int has_dirty, rects = 0;
++    bool video = false;
+ 
+     if (QTAILQ_EMPTY(&vd->clients)) {
+         qemu_console_listener_set_refresh(&vd->dcl, VNC_REFRESH_INTERVAL_MAX);
+@@ -3267,17 +3328,22 @@
+     vnc_unlock_display(vd);
+ 
+     QTAILQ_FOREACH_SAFE(vs, &vd->clients, next, vn) {
++        video |= vs->h264;
+         rects += vnc_update_client(vs, has_dirty);
+         /* vs might be free()ed here */
+     }
+ 
+-    if (has_dirty && rects) {
++    if (video) {
++        vd->dcl.update_interval = VNC_REFRESH_INTERVAL_BASE;
++    } else if (has_dirty && rects) {
+         vd->dcl.update_interval /= 2;
+         if (vd->dcl.update_interval < VNC_REFRESH_INTERVAL_BASE) {
+             vd->dcl.update_interval = VNC_REFRESH_INTERVAL_BASE;
+         }
+     } else {
+-        vd->dcl.update_interval += VNC_REFRESH_INTERVAL_INC;
++        /* Glappa: bei 240 Hz kommt oft ein Durchgang ohne Neues zwischen zwei Bildern. Dann nur ein wenig laenger warten,
++         * nicht gleich 50 ms (das liess nur gut 40 Bilder je Sekunde durch); erst nach einer Weile Ruhe wird es so langsam. */
++        vd->dcl.update_interval += MIN(VNC_REFRESH_INTERVAL_INC, MAX(VNC_REFRESH_INTERVAL_BASE, vd->dcl.update_interval / 4));
+         if (vd->dcl.update_interval > VNC_REFRESH_INTERVAL_MAX) {
+             vd->dcl.update_interval = VNC_REFRESH_INTERVAL_MAX;
+         }
+diff -ruN a/ui/vnc.h b/ui/vnc.h
+--- a/ui/vnc.h
++++ b/ui/vnc.h
+@@ -243,6 +243,7 @@
+ struct VncJob
+ {
+     VncState *vs;
++    int h264;                           /* 1: ein Videobild, 2: das erste, 3: danach ist das Video zu Ende */
+ 
+     QLIST_HEAD(, VncRectEntry) rectangles;
+     QTAILQ_ENTRY(VncJob) next;
+@@ -270,6 +271,10 @@
+     VncStateUpdate update; /* Most recent pending request from client */
+     VncStateUpdate job_update; /* Currently processed by job thread */
+     int has_dirty;
++    int anfragen;                       /* so viele Bilder will die Seite noch, sie bestellt ein paar im Voraus */
++    bool h264;                          /* gerade als Video (vnc-enc-h264.c) */
++    int h264_grosse;                    /* so viele grosse Aenderungen kurz hintereinander */
++    int64_t h264_zuletzt;               /* wann die letzte war */
+     uint32_t features;
+     int absolute;
+     int last_x;
+@@ -344,12 +349,15 @@
+     QTAILQ_ENTRY(VncState) next;
+ };
+ 
++typedef struct VncH264 VncH264;
++
+ typedef struct VncWorker {
+     uint8_t lossy_rect[VNC_STAT_ROWS][VNC_STAT_COLS];
+ 
+     VncTight tight;
+     VncZlib zlib;
+     VncZrle zrle;
++    VncH264 *h264;
+ } VncWorker;
+ 
+ typedef struct VncConnection {
+@@ -403,6 +411,7 @@
+ #define VNC_ENCODING_HEXTILE              0x00000005
+ #define VNC_ENCODING_ZLIB                 0x00000006
+ #define VNC_ENCODING_TIGHT                0x00000007
++#define VNC_ENCODING_H264                 0x00000032
+ #define VNC_ENCODING_ZLIBHEX              0x00000008
+ #define VNC_ENCODING_TRLE                 0x0000000f
+ #define VNC_ENCODING_ZRLE                 0x00000010
+@@ -467,6 +476,7 @@
+     VNC_FEATURE_XVP,
+     VNC_FEATURE_CLIPBOARD_EXT,
+     VNC_FEATURE_AUDIO,
++    VNC_FEATURE_H264,
+ };
+ 
+ 
+@@ -608,6 +618,12 @@
+ void vnc_sent_lossy_rect(VncWorker *worker, int x, int y, int w, int h);
+ 
+ /* Encodings */
++int vnc_glappa_hz(void);
++int vnc_h264_send(VncState *vs, VncWorker *worker, bool anfang);
++int vnc_h264_ende(VncState *vs);
++bool vnc_h264_geht(VncWorker *worker);
++void vnc_h264_free(VncH264 **e);
++
+ int vnc_send_framebuffer_update(VncState *vs, VncWorker *worker,
+                                 int x, int y, int w, int h);
+ 

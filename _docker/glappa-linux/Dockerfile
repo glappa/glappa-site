@@ -9,7 +9,7 @@
 FROM i386/alpine:3.22 AS suckless
 RUN apk add -q build-base libx11-dev libxft-dev libxinerama-dev fontconfig-dev freetype-dev ncurses
 WORKDIR /src
-COPY desktops.h .
+COPY desktops.h aussehen.h einbau.sh ./
 RUN set -e; \
     wget -q https://dl.suckless.org/dwm/dwm-6.6.tar.gz https://dl.suckless.org/st/st-0.9.3.tar.gz https://dl.suckless.org/tools/dmenu-5.4.tar.gz; \
     for f in *.tar.gz; do tar xzf "$f"; done; \
@@ -25,12 +25,7 @@ RUN set -e; \
         -e 's/col_cyan\[\] *= .*/col_cyan[] = "#00ff00";/' \
         -e 's/{ col_gray4, col_cyan, *col_cyan *}/{ col_gray4, col_cyan, "#ff00ff" }/' \
         -e 's/{ "Gimp".*/{ "Gimp", NULL, NULL, 0, 1, -1 },/; /"Firefox"/d' config.h; \
-    cat ../desktops.h >> config.h; \
-    sed -i -e '/^drawbar(Monitor \*m)$/,/^}/s/^\tif (!m->showbar)$/\treport(m);\n&/' \
-        -e '/^updatestatus(void)$/,/^}/s/^\tdrawbar(selmon);$/\telse\n\t\tcommand(stext);\n&/' \
-        -e 's/^\tif (c->isfloating)$/\tif (c->isfloating \&\& !c->x \&\& !c->y) {\n\t\tc->x = (c->mon->ww - WIDTH(c)) \/ 2;\n\t\tc->y = (c->mon->wh - HEIGHT(c)) \/ 2;\n\t}\n&/' dwm.c; \
-    [ "$(grep -c 'report(m);\|command(stext);\|c->mon->ww - WIDTH(c)) / 2;' dwm.c)" = 3 ]; \
-    grep -n 'ff00ff' config.h; \
+    sh /src/einbau.sh /src /dev/ttyS0 /run/wm; \
     cd /src/st-0.9.3; cp config.def.h config.h; \
     sed -i -e 's/^static char \*font = .*/static char *font = "DejaVu Sans Mono:pixelsize=15:antialias=true:autohint=true";/' \
         -e 's/"red3"/"#ff4444"/; s/"green3"/"#00ff00"/; s/"yellow3"/"#ffff00"/; s/"blue2"/"#6a9bff"/; s/"magenta3"/"#ff00ff"/; s/"cyan3"/"#00ffff"/' \

@@ -45,8 +45,10 @@ WIN = sys.platform == 'win32'
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
-FERTIG = {'glappa64': ('2bb6ea602226', '7fe0a330e3132b88371f86b8a68890499c85b2987076f2a147b620c32d912d1f', 382),
-          'privat64': ('2764087f2476', 'cda0b78b59ba9c99bb541efefe68e6d492a65b5cc43153b71b7f0dffd966f132', 443)}
+FERTIG = {'glappa64': ('338e6fc6722c', 'd3853efca54d684ad761e13f691d7c18d246d5af461c36e3ccefa20728033a0f', 418),
+          'privat64': ('1a076dbbf72d', 'db8482935389982babdabc405cabb061eef617415870c56ea97ef814686461c4', 444),
+          # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
+          'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
 ORDNER = 'glappa-vms'
 TLS = ssl.create_default_context()
 if WIN:                                  # nur die Wurzeln von Windows: daneben liegen oft abgelaufene
@@ -291,6 +293,58 @@ class Tuer:
 
 
 class Turbo:
+    def eigenes(self):
+        """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
+        240 Bilder in der Sekunde. Nur fuer Linux und WSL, sonst das, was installiert ist."""
+        w = self.wirt
+        if not w or w.accel != 'kvm':
+            return None
+        try:
+            v = open(w.p('qemu.aktuell')).read().strip()
+        except OSError:
+            return None
+        return w.q(f'qemu-{v}', 'qemu') if re.fullmatch(r'[0-9a-f]{12}', v) and os.path.exists(w.p(f'qemu-{v}', 'qemu')) else None
+
+    def karte(self):
+        """Welche Grafikkarte zeichnet fuer die VMs, und klappt es hier ueberhaupt? Jeder PC ist anders, darum probiert es unser
+        QEMU einmal aus, statt zu raten: {name, wahl (fuer GLAPPA_GPU), knoten} oder {} (dann rechnet der Prozessor die Bilder).
+        Mehrere Karten: die staerkste zuerst, die eingebaute des Prozessors zuletzt. Gemerkt, solange sich nichts aendert."""
+        eigen, w = self.eigenes(), self.wirt
+        if not eigen:
+            return {}
+        if getattr(self, '_karte', (None,))[0] == eigen:
+            return self._karte[1]
+        rang = lambda n: next((i for i, m in enumerate((r'nvidia|geforce|quadro|rtx', r'radeon (rx|pro)|instinct', r'\barc\b', r'amd|radeon|ati ', r'intel')) if re.search(m, n.lower())), 9)
+        proben = [({}, [])]
+        if w.wsl:                                # Windows fragen, was im PC steckt. Mesa nimmt in WSL sonst die erstbeste.
+            r = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            namen = sorted((n.strip() for n in (r.stdout or '').splitlines() if n.strip()), key=rang)
+            proben = [({'wahl': n}, []) for n in namen if rang(n) < 9] + proben
+        else:                                    # Linux: jede Karte hat ihren Renderknoten
+            hersteller = {'0x10de': 'nvidia', '0x1002': 'radeon rx', '0x8086': 'intel'}
+            knoten = []
+            for k in sorted(os.listdir('/dev/dri')) if os.path.isdir('/dev/dri') else []:
+                try:
+                    if k.startswith('renderD'):
+                        knoten.append((rang(hersteller.get(open(f'/sys/class/drm/{k}/device/vendor').read().strip(), '')), '/dev/dri/' + k))
+                except OSError:
+                    pass
+            proben = [({'knoten': k}, [f'rendernode={k}']) for _, k in sorted(knoten)] + proben
+        gefunden = {}
+        for p, extra in proben:
+            try:
+                r = lauf(w.cmd(['env', *([f'GLAPPA_GPU={p["wahl"]}'] if 'wahl' in p else []), 'timeout', '15', eigen, '-M', 'none', '-nodefaults', '-display', ','.join(['egl-headless', *extra]),
+                                '-monitor', 'stdio']), input='quit\n', timeout=20)
+            except subprocess.TimeoutExpired:
+                continue
+            m = re.search(r'egl: (.+)', r.stderr or '')
+            if r.returncode == 0 and m and not re.search(r'llvmpipe|softpipe|swrast|not |failed|no ', m[1]):
+                name = re.sub(r'^D3D12 \((.*)\)$', r'\1', m[1]).split('/')[0].strip()
+                gefunden = {**p, 'name': name}
+                break
+        self._karte = (eigen, gefunden)
+        return gefunden
+
     def __init__(self):
         self.wirt, self.vms, self.laden, self.lock = None, {}, {}, threading.Lock()
 
@@ -310,7 +364,7 @@ class Turbo:
         for z in (r.stdout or '').splitlines():
             m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
             if m and m[1] not in self.vms:
-                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z}
+                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z}
                 if any(f'/basis/{b}-' in z for b in FLUECHTIG):
                     vm['privat'] = True
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
@@ -346,8 +400,8 @@ class Turbo:
         w, out = self.wirt, {}
         if not w or not w.qemu or not self.vms or not (w.wsl or sys.platform.startswith('linux')):
             return out
-        r = lauf(w.cmd(['sh', '-c', 'for p in $(pgrep -f "^[^ ]*qemu-system-x86_64 -name glappa-"); do '
-                        'echo "$(cut -d. -f1 /proc/uptime) $(cut -d" " -f14,15,22,24 /proc/$p/stat) $(tr "\\0" " " < /proc/$p/cmdline | cut -c1-400)"; done 2>/dev/null']), timeout=10)
+        r = lauf(w.cmd(['sh', '-c', 'for p in $(pgrep -f "^[^ ]*(qemu-system-x86_64|ld-linux-x86-64.so.2) .*-name glappa-"); do '
+                        'echo "$(cut -d. -f1 /proc/uptime) $(cut -d" " -f14,15,22,24 /proc/$p/stat) $(tr "\\0" " " < /proc/$p/cmdline | cut -c1-1500)"; done 2>/dev/null']), timeout=10)
         for z in (r.stdout or '').splitlines():
             m = re.match(r'(\d+) (\d+) (\d+) (\d+) (\d+) .*?-name glappa-([a-z0-9]+) .*-smp (\d+)\S* -m (\d+)', z)
             vm = m and self.vms.get(m[6])
@@ -367,10 +421,11 @@ class Turbo:
                 del self.vms[i]
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
-                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True)} for i, vm in self.vms.items()}, 'laden': self.laden, 'isos': isos,
+                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu'))} for i, vm in self.vms.items()}, 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
-                'ladbar': {n: mb for n, (_, _, mb) in FERTIG.items() if not self.fassung(n)} if w.qemu else {},
+                'ladbar': {n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))} if w.qemu else {},
+                'schnell': bool(self.eigenes()), 'karte': self.karte().get('name', ''),
                 'fassungen': {f[:-6]: open(w.p(f[:-6] + '.stand') if os.path.exists(w.p(f[:-6] + '.stand')) else w.p(f)).read().strip()
                               for f in os.listdir(w.ordner) if f.endswith('.basis')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'draht': [d.split('-')[1] for d in (os.listdir(w.p('basis')) if w.qemu and os.path.isdir(w.p('basis')) else [])
@@ -420,9 +475,9 @@ class Turbo:
         z = self.laden[art]
         try:
             url, sha, name = quelle(art)
-            ziel = self.wirt.p('basis' if art in FERTIG else 'iso', name)
+            ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
-            if os.path.exists(ziel) or art in FERTIG and self.fassung(art):
+            if os.path.exists(ziel) or (self.fassung(art) if art in BASEN else art in FERTIG and self.eigenes()):
                 z.update(teil=None, fertig=name)
                 return
             h, teil = hashlib.sha256(), ziel + '.teil'
@@ -446,6 +501,15 @@ class Turbo:
     def auspacken(self, name, archiv):
         """Eine Grundplatte an ihren Platz legen. Nur einfache Dateien, und erst ganz zum Schluss gilt sie (NAME.aktuell)"""
         v = FERTIG[name][0]
+        if name == 'qemu':                       # viele Dateien mit Rechten: das packt Linux selbst aus
+            ziel = self.wirt.q(f'qemu-{v}')
+            r = lauf(self.wirt.cmd(['sh', '-c', 'rm -rf "$1.neu" && mkdir "$1.neu" && tar -xf "$2" -C "$1.neu" && rm -rf "$1" && mv "$1.neu" "$1" && "$1/qemu" --version', 'sh', ziel, self.wirt.q(os.path.basename(archiv))]), timeout=300)
+            os.remove(archiv)
+            if r.returncode:
+                raise ValueError('läuft hier nicht: ' + (r.stderr or r.stdout)[-150:])
+            with open(self.wirt.p('qemu.aktuell'), 'w') as f:
+                f.write(v)
+            return
         ordner = self.wirt.p('basis', f'{name}-{v}')
         os.makedirs(ordner, exist_ok=True)
         with tarfile.open(archiv) as t:
@@ -548,6 +612,8 @@ class Turbo:
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
             hw = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
                   'tcg': ['-accel', 'tcg,thread=multi', '-cpu', 'max']}[w.accel]
+            eigen = self.eigenes()
+            gpu = self.karte() if eigen and d.get('gpu') and not weg and not alt and d.get('profil') != 'kompatibel' else {}
             # Linux kennt virtio und ist damit am schnellsten. Windows bringt dafuer keine Treiber mit:
             # dort SATA, eine Intel-Netzkarte und eine VGA-Karte, wie in einem gewoehnlichen PC.
             if geheim:
@@ -563,6 +629,8 @@ class Turbo:
                     karte = f'virtio-vga,xres={bw},yres={bh}'
                 except (TypeError, ValueError):
                     karte = 'virtio-vga'
+                if gpu:                     # 3D: die VM zeichnet auf der Grafikkarte dieses PCs (virgl)
+                    karte = karte.replace('virtio-vga', 'virtio-vga-gl')
                 eigene = ['-drive', f'file={platte},if=virtio,format=qcow2,discard=unmap,cache=writeback']
                 geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else []),
                            '-device', karte, '-nic', 'user,id=netz,model=virtio-net-pci']
@@ -573,7 +641,9 @@ class Turbo:
             # Die anonyme VM bekommt keine: je weniger sie ueber ihre Hardware verraet, desto besser.
             if not weg:
                 geraete += ['-audiodev', 'none,id=ton', *(['-device', 'AC97,audiodev=ton'] if alt else ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off'])]
-            argv = [w.qemu, '-name', f'glappa-{i}', '-machine', 'pc' if alt else 'q35', *hw, '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
+            hz = max(30, min(int(d.get('hz') or 60), 500))
+            argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen else [w.qemu]),
+                    *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', 'pc' if alt else 'q35', *hw, '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     *(['-usb'] if alt else ['-device', 'qemu-xhci']), '-device', 'usb-tablet', '-rtc', 'base=localtime' if d.get('profil') == 'kompatibel' or d.get('uhr') == 'ort' else 'base=utc',
                     '-vnc', f'127.0.0.1:{n}' + ('' if weg else ',audiodev=ton'), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off']
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
@@ -601,7 +671,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': not weg}
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': not weg, 'gpu': bool(gpu)}
             if weg:
                 self.vms[i]['privat'] = True
                 self.zuschauen(self.vms[i], sanft=daten)
@@ -612,6 +682,8 @@ class Turbo:
                 grund = 'startet nicht' if weg and not daten else open(w.p(f'{i}.log')).read()[-300:]
                 if re.search(r'keyslot|key-secret|password', grund, re.I):
                     return {'fehler': 'Das Passwort der Platte stimmt nicht.' if geheim else 'Die Platte ist verschlüsselt.', 'passwort': True}
+                if gpu:                      # ohne 3D geht es auf jeden Fall
+                    return self.anlaufen({**d, 'gpu': False}, i)
                 return {'fehler': 'QEMU: ' + grund}
             if not frei(5900 + n):
                 return {'ok': 'gestartet', 'ton': not weg}

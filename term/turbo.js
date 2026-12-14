@@ -156,8 +156,73 @@ function richte(RFB) {
 	};
 	m.extendedClipboardProvide.qemu = true;
 	const kann = m.clientEncodings;
-	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON] : encs);
+	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON, ...(filme.get(sock)?.geht ? [VIDEO] : [])] : encs);
+	const naechstes = m.fbUpdateRequest;
+	m.fbUpdateRequest = (sock, nur, ...a) => { const f = filme.get(sock); if (nur && f?.voll()) f.gestaut = () => naechstes(sock, nur, ...a); else naechstes(sock, nur, ...a); };
 }
+/* Video: bewegt sich viel, schickt unser QEMU (_docker/glappa-qemu) das ganze Bild als H.264, statt jedes einzeln und
+ * verlustfrei. Das entschluesselt die Grafikkarte (WebCodecs), gezeichnet wird auf eine eigene Flaeche genau ueber der von
+ * noVNC. Ist das Video zu Ende, steht darunter schon wieder das scharfe Bild, und die Flaeche verschwindet.
+ * voll(): der Entschluessler kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. */
+const VIDEO = 50, filme = new WeakMap();
+let h264 = null;
+const kannvideo = () => h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
+function videoweg(r, RFB, geht) {
+	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
+	const ctx = flaeche.getContext("2d", { alpha: false, desynchronized: true });
+	let dec = null, lauf = 0;
+	const f = { geht, bilder: 0, voll: () => dec?.decodeQueueSize > 2 };
+	const weiter = () => { const g = f.gestaut; if (g && !f.voll()) { f.gestaut = null; g(); } };
+	const aus = () => { flaeche.hidden = true; if (dec && dec.state !== "closed") dec.close(); dec = null; weiter(); };
+	/* Klappt es hier doch nicht, ohne Video weiter */
+	const kaputt = e => { console.warn("Video:", e); aus(); f.geht = false; r._sendEncodings(); RFB.messages.fbUpdateRequest(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); };
+	/* genau ueber das Bild von noVNC (das liegt mittig, wenn die Form nicht passt) */
+	const unten = r._canvas;
+	f.lege = () => Object.assign(flaeche.style, { left: unten.offsetLeft + "px", top: unten.offsetTop + "px", width: unten.offsetWidth + "px", height: unten.offsetHeight + "px", clipPath: unten.style.clipPath });
+	unten.after(flaeche);
+	new ResizeObserver(f.lege).observe(unten);
+	function bild(b, neu, w, h) {
+		if (neu) {
+			lauf++;
+			if (dec && dec.state !== "closed") dec.close();
+			let i = 0;
+			while (i < b.length - 8 && !(b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 31) === 7)) i++;   /* Profil und Stufe stehen im SPS */
+			const codec = "avc1." + [b[i + 4], b[i + 5], b[i + 6]].map(x => x.toString(16).padStart(2, "0")).join("");
+			dec = new VideoDecoder({ error: kaputt, output(v) {
+				if (flaeche.width !== v.displayWidth || flaeche.height !== v.displayHeight) { flaeche.width = v.displayWidth; flaeche.height = v.displayHeight; }
+				ctx.drawImage(v, 0, 0);
+				v.close();
+				f.bilder++;
+				if (flaeche.hidden) { flaeche.hidden = false; f.lege(); }
+				weiter();
+			} });
+			dec.configure({ codec, codedWidth: w, codedHeight: h, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+		}
+		if (dec?.state === "configured") dec.decode(new EncodedVideoChunk({ type: neu ? "key" : "delta", timestamp: performance.now() * 1000, data: b }));
+	}
+	r._handleRect = function () {
+		if (this._FBU.encoding !== VIDEO) return rechteck.call(this);
+		const q = this._sock;
+		if (q.rQwait("Video", 8)) return false;
+		const n = q.rQshift32(), neu = q.rQshift32() & 1;
+		if (n && q.rQwait("Video", n, 8)) return false;
+		if (n) { try { bild(q.rQshiftBytes(n), neu, this._FBU.width, this._FBU.height); } catch (e) { kaputt(e); } return true; }
+		const diese = ++lauf;                 /* zu Ende: weg damit, sobald alles davor gezeichnet ist */
+		(function schau() { if (diese === lauf) r._display.pending() ? requestAnimationFrame(schau) : aus(); })();
+		return true;
+	};
+	/* Ein paar Bilder im Voraus bestellen, sonst wartet QEMU jedes Mal auf den Weg hin und zurueck */
+	r.addEventListener("connect", () => { for (let i = 0; i < 3; i++) RFB.messages.fbUpdateRequest(r._sock, true, 0, 0, r._fbWidth, r._fbHeight); });
+	filme.set(r._sock, f);
+	r.video = f;
+}
+/* Wie oft der Monitor sein Bild zeigt: so oft soll es auch aus der VM kommen. Gemessen, der Browser sagt es nicht. */
+export const hertz = () => new Promise(ok => {
+	const t = [];
+	const zaehl = z => { t.push(z); if (t.length < 24) return requestAnimationFrame(zaehl); const d = t.slice(1).map((x, i) => x - t[i]).sort((a, b) => a - b); ok(Math.round(1000 / d[11])); };
+	requestAnimationFrame(zaehl);
+	setTimeout(ok, 1500, 60);                 /* im Hintergrund zeichnet er nicht */
+});
 /* Ton: QEMU schickt ihn auf derselben Leitung wie das Bild, sobald man ihn bestellt (Nachricht 255, RFB-Erweiterung "QEMU
  * Audio"). noVNC kennt sie nicht, also lesen wir sie hier, bevor es sie zu sehen bekommt. r.ton = { an(rein), aus() },
  * sobald feststeht, dass diese VM eine Soundkarte hat, dazu das Ereignis "ton". */
@@ -242,17 +307,17 @@ function ablage(box, r) {
 	r.addEventListener("disconnect", () => removeEventListener("blur", weg));
 }
 /* Privat surfen: der Bildschirm hat die Form des Fensters, ist aber mindestens so gross, dass der Tor Browser darin
- * 1400 x 900 zeigen kann (Leisten oben dazu). Auf genau diese Flaeche legt er die Webseiten fest (Letterboxing, die
- * Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine Leisten und ein Rand. Ist das
- * Fenster kleiner, zeigt noVNC das Bild verkleinert. */
-export const privatgroesse = (w, h) => { const f = Math.max(1, 1410 / w, 1040 / h); return [Math.min(3840, Math.round(w * f)), Math.min(2160, Math.round(h * f))]; };
+ * 1400 x 900 zeigen kann (seine Leisten, die Titelleiste und rand drumherum dazu). Auf genau diese Flaeche legt er die
+ * Webseiten fest (Letterboxing, die Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine
+ * Leisten und ein Rand. Ist das Fenster kleiner, zeigt noVNC das Bild verkleinert. */
+export const privatgroesse = (w, h, rand) => { const f = Math.max(1, 1410 / (w - rand), 1040 / (h - 24 - rand)); return [Math.min(3840, Math.round(w * f)), Math.min(2160, Math.round(h * f))]; };
 /* Bildschirm der VM in box. on: { an(), weg(), mass(breite, hoehe), ruhe }. mass: wie viele Punkte ihr Bildschirm haben soll,
  * wenn hier so viel Platz ist (r.passend() fragt nochmal). ruhe: so viele ms meldet die Seite der VM keine neue
  * Groesse. Beim Booten kann die Textkonsole nicht wachsen und fiele auf 1024 x 768 zurueck, der Desktop kann es. Gibt das RFB-Objekt von noVNC.
  * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU */
 export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, true);
 export async function schirm(box, url, on, qemu) {
-	const { default: RFB } = await import("../novnc/core/rfb.js");
+	const [{ default: RFB }, geht] = await Promise.all([import("../novnc/core/rfb.js"), qemu && kannvideo()]);
 	const r = new RFB(box, url, { shared: true });
 	/* Passt immer ins Fenster, und wird das groesser oder kleiner, bekommt die VM das gesagt. Nur solange
 	 * man sie sieht: auf einem anderen Tag ist der Platz 0 x 0, das merkt sich noVNC sonst als Massstab,
@@ -290,7 +355,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht); }
 	ablage(box, r);
 	r.addEventListener("connect", () => on.an?.());
 	r.addEventListener("disconnect", e => on.weg?.(e.detail?.clean));

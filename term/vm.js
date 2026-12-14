@@ -17,7 +17,7 @@
  * v86 kann nur 32 Bit. Linux 64 Bit (engine: "qemu") laeuft deshalb in QEMU als WebAssembly,
  * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl.
  */
-import { TITEL, rahmen, reste, platz, rein, kante } from "./rahmen.js";
+import { TITEL, rahmen, reste, platz, rein, kante, klebt } from "./rahmen.js";
 import { sel, alspc, raus, apps, anordnen, anordnung, aussehen, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
 import { plug } from "./netz.js";
 import { st, load } from "./st.js";
@@ -129,7 +129,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu"];
 async function pcfrag() {
 	const i = await turbo.frag();
 	let neu = false;
@@ -164,7 +164,7 @@ function say(m, text) {
 const turbine = c => systems[c.os].engine === "turbo";
 const fern = c => c.os === "server";
 const wirt = c => fern(c) ? server : turbo;   /* wo Bild, Draht und Dateien herkommen */
-const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts, zeigt jedes Fenster gross */
+const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts */
 const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist er zu, geht sie aus */
 /* Welche Hardware eine schnelle VM bekommt (vmturbo.py): neue Linux virtio, Windows SATA und e1000, alles mit 32 Bit einen
  * alten PC mit IDE */
@@ -244,7 +244,10 @@ function show(id, quiet) {
 	if (ziel && fast(ziel)) {
 		if (win) show(null, true);
 		setcur(ziel.c);
-		return quiet || view(1 << ziel.home);
+		if (quiet) return true;
+		view(1 << ziel.home);
+		if (ziel.desk?.el.client === ziel.desk) raise(ziel.desk);   /* aus der Uebersicht geoeffnet: vor die Uebersicht, nicht dahinter */
+		return;
 	}
 	page = id;
 	bau();
@@ -349,6 +352,7 @@ function open(c, at) {
 	if (!on.has(c.id)) herholen();            /* eine Shell im Browser ist ein Reiter in diesem Fenster */
 	const m = start(c, at);
 	setcur(c);
+	m.vorn = Date.now();                      /* man hat sie gerade selbst geoeffnet: ihr Bildschirm kommt nach vorn, sobald er da ist (opendesk) */
 	if (c.os === "eigenes") view(1 << m.home); else show(c.id);
 	if (later && c.os !== "eigenes") { enter(m, later, ""); later = ""; }
 	return m;
@@ -486,7 +490,8 @@ async function editfast(c) {
 	const nachher = m ? klein(" gilt ab dem nächsten Einschalten") : "";
 	const ports = Object.assign(make("input", ""), { value: (c.ports || []).join(", "), placeholder: "keine, z. B. 22, 8000", maxLength: 60, ariaLabel: "Im lokalen Netz offene Ports" });
 	const [lanip, ...offen] = (m?.lanline || "").split(" ");
-	const art = profil(c), kompatibel = art !== "linux";
+	const art = profil(c), kompatibel = art !== "linux", gpukann = !kompatibel && !privat(c) && (i.schnell || i.ladbar?.qemu);
+	const gpu = Object.assign(make("input", ""), { type: "checkbox", checked: c.gpu !== false });
 	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.filter(Boolean).flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
 	const box = make("div", "vmdaten",
 		...teil("Allgemein",
@@ -507,7 +512,8 @@ async function editfast(c) {
 			sys.basis ? ["Grundplatte", `${sys.basis}, Fassung ${i.fassungen?.[c.id] || i.basen?.[sys.basis] || "?"}`, klein((privat(c) ? " nur lesbar, bei jedem Start frisch." : " geteilt, die eigene Platte liegt darüber und hält nur, was sich ändert.") +
 				(i.fassungen?.[c.id] && i.basen?.[sys.basis] && i.fassungen[c.id] !== i.basen[sys.basis] ? " Es gibt eine neuere, beim nächsten Einschalten wird die VM aktualisiert." : ""))]
 				: ["CD", c.iso || "keine", klein(" bleibt drin: Ist auf der Platte ein System, startet das, sonst die CD. Esc beim Start: Auswahl.")],
-			["Grafik", kompatibel ? "VGA (Standard)" : "virtio-vga", klein(kompatibel ? " Bild per VNC in diesem Reiter" : sys.basis ? " folgt der Größe des Fensters, Bild per VNC in diesem Reiter" : " so groß wie das Fenster beim Einschalten, Bild per VNC in diesem Reiter")],
+			...(gpukann ? [["Grafikkarte", make("label", "", gpu, " Die Karte dieses PCs zeichnet mit"), klein(" (OpenGL, für Desktops mit Effekten, Spiele, Videos). Macht ein System damit Ärger, abschalten."), nachher]] : []),
+			["Grafik", kompatibel ? "VGA (Standard)" : i.laufen[c.id]?.gpu ? "virtio-vga mit 3D" : "virtio-vga", klein(kompatibel ? " Bild per VNC in diesem Reiter" : sys.basis ? " folgt der Größe des Fensters, Bild per VNC in diesem Reiter" : " so groß wie das Fenster beim Einschalten, Bild per VNC in diesem Reiter")],
 			["Eingabe", "USB-Tablet (Maus ohne Einfangen), Tastatur"],
 			["Zwischenablage", ...(kompatibel || !i.ablage ? ["getrennt", klein(kompatibel ? " (dafür fehlt dem System ein Treiber)" : " (dieses QEMU kann es nicht, ab 6.1 geht es)")]
 				: sys.basis ? ["gemeinsam mit dem PC", klein(" Strg+C und Strg+V, im Terminal mit Umschalt. Die VM bekommt deinen Text nur, wenn du einfügst.")]
@@ -528,7 +534,7 @@ async function editfast(c) {
 			!c.fluechtig && ["Protokoll", make("code", "", i.ordner + sep + c.id + ".log")]));
 	const speichern = () => {
 		if (!setname(c, name.value)) return name.focus();
-		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value });
+		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked });
 		if (!privat(c)) { c.ports = ports.value.split(/[^0-9]+/).map(Number); oeffne(m, c); }
 		keep(c);
 		draw();
@@ -945,11 +951,19 @@ async function startturbo(m) {
 	const schirm = m.el.parentNode, platz = m.el.clientWidth ? [m.el.clientWidth, m.el.clientHeight] : [schirm.clientWidth - 4, schirm.clientHeight - 4];
 	const bild = schirmgroesse(m, ...platz);
 	/* Kann die Leiste hier das dwm in der VM steuern? Das haengt an der Grundplatte, auf der sie liegt. */
+	/* Unser eigenes QEMU: zeichnet auf der Grafikkarte und schickt das Bild so oft, wie der Monitor es zeigt. Ohne es geht
+	 * auch das gewoehnliche, nur langsamer. */
+	if (info.ladbar?.qemu) {
+		await turbo.hole("qemu", p => card(m, `Lade die schnelle Grafik, nur dieses eine Mal … ${p}`), gone).catch(e => note("Die schnelle Grafik ließ sich nicht laden, es geht ohne: " + e.message));
+		if (gone()) return;
+		card(m, "Startet …");
+	}
+	const hz = await turbo.hertz();
 	let r;
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, "Startet …"); }
 		r = await turbo.schick("start", { id: c.id, mem: c.mem || turbo.speicher(info), cpus: c.cpus || turbo.kerne(info),
-			platte: (c.disk || 65536) >> 10, iso, profil: profil(c), bild, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
+			platte: (c.disk || 65536) >> 10, iso, profil: profil(c), bild, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
@@ -1025,6 +1039,7 @@ async function startserver(m) {
 function makefast(m) {
 	const d = m.desk = { name: "vm-desktop", title: m.c.name, m, el: m.el, box: m.el, grab: false, selbst: true, list: [], active: 0, now: 0, want: null,
 		refit() {},
+		strgw() { const r = m.rfb; if (!r) return; r.sendKey(0xFFE3, "ControlLeft", true); r.sendKey(0x77, "KeyW"); r.sendKey(0xFFE3, "ControlLeft", false); },
 		kill: () => stop(m),
 		focus() {
 			setcur(m.c);
@@ -1043,7 +1058,7 @@ function griff(m) { m.desk.grab = m.rfb ? (systems[m.os].basis && !m.kann ? "all
  * das bleibt gut lesbar. Als PC so viele, wie der Monitor wirklich hat: dann ist es so scharf wie ein echter. Ab 200 %
  * Vergroesserung waere alles winzig, da bekommt jeder Punkt der VM mehrere ganze. */
 function schirmgroesse(m, w, h) {
-	if (privat(m.c)) return turbo.privatgroesse(w, h);
+	if (privat(m.c)) return turbo.privatgroesse(w, h, 2 * (aussehen.dicke + aussehen.luecke));
 	const d = devicePixelRatio, f = m.pc && d > 1 ? d / Math.floor(d >= 2 ? d : 1) : 1;
 	return [Math.min(7680, Math.floor(w * f)), Math.min(4320, Math.floor(h * f))];
 }
@@ -1152,30 +1167,34 @@ function veraltet(m) {
 /* Vom Bild der VM bleiben nur ihre Fenster ("lage BREITE HOEHE *X,Y,B,H,NR,FREI ..." aus aussehen.h, das
  * unterste zuerst). Dazwischen ist sie ausgeschnitten: man sieht den Hintergrund dieser Seite, und Klicks
  * dort gehoeren ihr. Schwebt ein Fenster, bekommt es hier seine Titelleiste (rahmen.js). */
+const leinwand = m => m.emu ? m.desk.box.lastChild : m.el.querySelector(".vnc canvas");
 function ausschnitt(m) {
-	const c = m.el.querySelector(".vnc canvas"), d = m.desk;
+	const c = leinwand(m), d = m.desk, feld = d.el;
 	if (!c || !d.lage) return;
 	if (!d.durchsichtig) {
+		/* Schwebte ihr Fenster bisher (beim Booten), nimmt ihr erstes Fenster genau seinen Platz ein (hinsetzen) */
+		if (d.fr && !privat(m.c) && !feld.hidden && feld.offsetWidth > 99) d.erst = { x: feld.offsetLeft, y: feld.offsetTop, w: feld.offsetWidth, h: feld.offsetHeight };
 		d.durchsichtig = true;
 		d.raender = new Map();                /* Nummer -> Rahmen */
 		d.vor = new Map();                    /* Nummer -> Groesse vor dem Andocken oder Grossmachen */
 		d.merk = new Map();                   /* Nummer -> wo es frei zuletzt lag */
-		m.el.classList.add("frei");
+		feld.classList.add("frei");
 		new ResizeObserver(() => ausschnitt(m)).observe(c);
 		changed();
 	}
 	if (!c.clientWidth) return;
 	/* Solange die VM noch auf eine neue Groesse umstellt, ist ihr Bild kleiner als das Fenster und steht mittig */
-	const s = d.s = c.clientWidth / c.width, z = x => +(x * s).toFixed(2), dick = aussehen.dicke, wo = c.getBoundingClientRect(), hier = m.el.getBoundingClientRect();
-	const dx = d.dx = wo.left - hier.left - m.el.clientLeft, dy = d.dy = wo.top - hier.top - m.el.clientTop;
+	const s = d.s = c.clientWidth / c.width, z = x => +(x * s).toFixed(2), dick = aussehen.dicke, wo = c.getBoundingClientRect(), hier = feld.getBoundingClientRect();
+	const dx = d.dx = wo.left - hier.left - feld.clientLeft, dy = d.dy = wo.top - hier.top - feld.clientTop;
 	const alle = d.alle = d.lage.slice(2).map(r => {
-		const art = /^\d/.test(r) ? "" : r[0], [x, y, w, h, id, f] = r.slice(art.length).split(",").map(Number), titel = !!f && art !== "+" && m.kann;
-		return { art, x: z(x) + dx, y: z(y) + dy, w: z(w), h: z(h), id, titel, e: art && art !== "+" ? Math.min(aussehen.ecken, z(w) / 2, z(h) / 2) : 0 };
+		const art = /^\d/.test(r) ? "" : r[0], [x, y, w, h, id, f] = r.slice(art.length).split(",").map(Number), titel = !!f && art !== "+" && m.legt;
+		return { art, vm: [x, y, w, h], x: z(x) + dx, y: z(y) + dy, w: z(w), h: z(h), id, titel, e: art && art !== "+" ? Math.min(aussehen.ecken, z(w) / 2, z(h) / 2) : 0 };
 	});
 	/* Zieht man gerade an seinem Rand, gilt fuer dieses Fenster die Groesse unter der Maus: so viel ist von ihm zu
 	 * sehen, waehrend die VM es hinterher zieht (echt: wo es wirklich ist) */
 	const gz = d.gross && alle.find(f => f.id === d.gross.id);
 	if (gz) Object.assign(gz, { echt: { x: gz.x, y: gz.y, w: gz.w, h: gz.h } }, d.gross.p, { e: gz.e && Math.min(aussehen.ecken, d.gross.p.w / 2, d.gross.p.h / 2) });
+	nachziehen(m);
 	const mitTitel = f => f.titel ? { x: f.x, y: f.y - TITEL, w: f.w, h: f.h + TITEL } : f;
 	for (const [k, f] of alle.entries()) {
 		if (!f.id || f.id === d.fliegt) continue;
@@ -1184,7 +1203,7 @@ function ausschnitt(m) {
 		const rund = dick > 0 && (f.e > 0 || f.art !== "+" && aussehen.leuchten && aussehen.luecke > 0);   /* runde Ecken und Leuchten kann dwm nicht */
 		if (!f.titel && !rund) { r?.weg(); d.raender.delete(f.id); continue; }
 		if (r && r.titel !== f.titel) { r.weg(); r = null; }
-		if (!r) { d.raender.set(f.id, r = rand(m, f.id)); r.titel = f.titel; m.el.append(r.el); }
+		if (!r) { d.raender.set(f.id, r = rand(m, f.id)); r.titel = f.titel; feld.append(r.el); }
 		const ganz = mitTitel(f), text = d.list.find(w => w.id === f.id)?.title || "";
 		r.el.style.zIndex = 2;
 		r.leg(f, { titel: f.titel, aktiv: f.art === "*", text, rund });
@@ -1199,22 +1218,43 @@ function ausschnitt(m) {
 		const bogen = (dx, dy) => e ? `a${e} ${e} 0 0 1 ${dx} ${dy}` : "", o = titel ? 0 : e;   /* unter der Titelleiste eckig */
 		return `M${x + o} ${y}h${w - 2 * o}${o ? bogen(e, e) : ""}v${h - e - o}${bogen(-e, e)}h${2 * e - w}${bogen(-e, -e)}v${e + o - h}${o ? bogen(e, -e) : ""}z`;
 	}).join("")}")`;
+	m.rfb?.video?.lege();
 }
-/* Frei hinsetzen, r in Punkten dieser Seite */
-function setze(m, id, r) {
-	const { s, dx, dy } = m.desk, g = x => Math.round(x / s);
-	ctl(m, `wm setz 0 ${id} ${g(r.x - dx)} ${g(r.y - dy)} ${g(r.w)} ${g(r.h)}`);
-	m.desk.merk.set(id, r);
+/* Frei hinsetzen, r in Punkten dieser Seite. vm: dasselbe in ihren */
+function setze(m, id, { x, y, w, h }) {
+	const { s, dx, dy } = m.desk, vm = [x - dx, y - dy, w, h].map(x => Math.round(x / s));
+	ctl(m, `wm setz 0 ${id} ${vm.join(" ")}`);
+	m.desk.merk.set(id, { x, y, w, h, vm });
+}
+/* Das Fenster hier oder der Bildschirm der VM hat eine andere Groesse bekommen: Was man hingesetzt hat, bleibt fuers Auge,
+ * wo und wie gross es war, und was gross gemacht ist oder an einer Seite klebt, tut das weiter. */
+function nachziehen(m) {
+	const d = m.desk, W = d.el.clientWidth, H = d.el.clientHeight, mass = d.lage[0] + "x" + d.lage[1], alt = d.feld, g = aussehen.luecke;
+	if (Math.abs(d.lage[0] * d.s - W) > (m.emu ? 16 : 4) || alt && alt.mass === mass && alt.W === W && alt.H === H) return;
+	d.feld = { W, H, mass };
+	if (alt && m.legt) for (const f of d.alle) {
+		const r = f.titel && f.id !== d.fliegt && !f.echt && d.merk.get(f.id);
+		if (!r || f.vm.some((x, i) => Math.abs(x - r.vm[i]) > 2)) continue;   /* in der VM selbst verschoben */
+		const k = klebt(r, alt.W, alt.H, g);
+		if (k || alt.mass !== mass) setze(m, f.id, k ? platz(k, W, H, g) : r);
+	}
 }
 /* Ein Fenster, das gerade zu schweben anfaengt, bekommt seinen letzten freien Platz, sonst den naechsten in einer
  * Treppe. Und eins, dessen Titelleiste man nicht mehr greifen kann (oben oder seitlich hinaus, etwa weil es
  * verschoben wurde, waehrend die VM noch ihre Groesse umstellte, oder der Bildschirm kleiner wurde), kommt
  * so weit herein, dass man sie wieder hat (rahmen.js rein). */
 function hinsetzen(m, f) {
-	const d = m.desk, W = m.el.clientWidth, H = m.el.clientHeight, neu = d.einzeln?.delete(f.id);
+	const d = m.desk, W = d.el.clientWidth, H = d.el.clientHeight, neu = d.einzeln?.delete(f.id);
 	if (f.echt) return;                       /* man zieht gerade selbst an seiner Groesse */
-	if (!d.gemeldet || +d.lage[0] !== W && Math.abs(d.lage[0] * d.s - W) > 4) return;   /* die VM stellt ihre Groesse gerade noch um */
-	if (f.art === "+" || !m.kann || !neu && !f.titel) return;
+	if (!d.gemeldet || +d.lage[0] !== W && Math.abs(d.lage[0] * d.s - W) > (m.emu ? 16 : 4)) return;   /* die VM stellt ihre Groesse gerade noch um */
+	if (f.art === "+" || !m.legt || !neu && !f.titel) return;
+	/* Der Tor Browser nimmt sich beim Start selbst eine Groesse, und der Bildschirm der anonymen stellt sich danach oft
+	 * noch kleiner: Ist er groesser als der Bildschirm, passt er wieder hinein (hoechstens jede Sekunde, falls er sich wehrt).
+	 * Nur die Groesse zaehlt, ein Stueck hinausgeschoben darf er sein. */
+	if (privat(m.c) && f.titel && (f.w > W + 2 || f.h + TITEL > H + 2) && /\bTor[ -]Browser/i.test(d.list.find(w => w.id === f.id)?.title)) {
+		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;
+		if (t > frei) { d.reinzeit[f.id] = t + 1000; d.gesetzt.add(f.id); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+	}
 	const weg = f.titel && rein(f, W, H);
 	if (!neu && d.gesetzt.has(f.id)) {
 		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;   /* hoechstens jede Sekunde, falls die VM es anders will */
@@ -1222,20 +1262,24 @@ function hinsetzen(m, f) {
 		else if (weg) { clearTimeout(d.reinwarte); d.reinwarte = setTimeout(() => ausschnitt(m), frei - t + 20); }   /* dann eben gleich danach */
 		return;
 	}
+	/* Das erste Fenster nach dem Booten bleibt, wo ihr Fenster beim Booten war, nichts verrutscht */
+	if (d.erst && d.art === 1 && f.titel) { const r = d.erst; d.erst = null; d.gesetzt.add(f.id); return setze(m, f.id, rein(r, W, H) || r); }
 	d.gesetzt.add(f.id);
-	if (privat(m.c) || d.art !== 1 && !neu) return weg && setze(m, f.id, weg);
+	if (d.art !== 1 && !neu) return weg && setze(m, f.id, weg);
 	const n = d.treppe = ((d.treppe ?? -1) + 1) % 7, w = Math.round(Math.min(W - 40, Math.max(420, W * 0.6))), h = Math.round(Math.min(H - TITEL - 30, Math.max(260, H * 0.55)));
-	const alt = d.merk.get(f.id);
-	setze(m, f.id, alt && !rein(alt, W, H) ? alt : { x: Math.min(24 + n * 38, W - w - 6), y: Math.min(TITEL + 20 + n * 38, H - h - 6), w, h });
+	const alt = d.merk.get(f.id), frei = { x: Math.min(24 + n * 38, W - w - 6), y: Math.min(TITEL + 20 + n * 38, H - h - 6), w, h };
+	/* Der Tor Browser faengt gross an: nur dann passt die Groesse hinein, die Webseiten bei den meisten sehen (privatgroesse) */
+	if (!alt && privat(m.c) && /\bTor[ -]Browser/i.test(d.list.find(w => w.id === f.id)?.title)) { d.vor.set(f.id, frei); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+	setze(m, f.id, alt && !rein(alt, W, H) ? alt : frei);
 }
 /* Rahmen eines VM-Fensters. Beim Ziehen fliegt ein Abbild davon mit der Maus, so folgt es ohne Verzoegerung.
  * Das echte liegt so lange neben dem Bildschirm, damit man sieht, was unter ihm war, und kommt beim Loslassen
  * an seinen neuen Platz. */
 function rand(m, id) {
-	const d = m.desk, f = () => d.alle.find(f => f.id === id), c = () => m.el.querySelector(".vnc canvas");
+	const d = m.desk, f = () => d.alle.find(f => f.id === id), c = () => leinwand(m);
 	let flug = null, zuletzt = 0, von = null;
 	const r = rahmen({
-		flaeche: () => m.el, lage: () => { const { x, y, w, h } = f(); return { x, y, w, h }; }, fest: privat(m.c),
+		flaeche: () => d.el, lage: () => { const { x, y, w, h } = f(); return { x, y, w, h }; },
 		vorher: () => { const v = d.vor.get(id); d.vor.delete(id); return v; },
 		vorn() { focus(d); ctl(m, "wm fokus 0 " + id); },
 		start(art) {
@@ -1309,9 +1353,10 @@ function rand(m, id) {
 			const q = f(), v = d.vor.get(id);
 			ctl(m, "wm fokus 0 " + id);
 			if (v) d.vor.delete(id); else d.vor.set(id, { x: q.x, y: q.y, w: q.w, h: q.h });
-			setze(m, id, v || platz("oben", m.el.clientWidth, m.el.clientHeight, aussehen.luecke));
+			setze(m, id, v || platz("oben", d.el.clientWidth, d.el.clientHeight, aussehen.luecke));
 		},
-		rast: privat(m.c) ? null : () => d.art === 1 ? anordnen(0) : ctl(m, "wm rast 0 " + id),
+		klein: d.kannmini ? () => d.klein(id) : null,
+		rast: () => d.art === 1 ? anordnen(0) : ctl(m, "wm rast 0 " + id),
 		zu: () => d.zu(id),
 		menue: e => popmenu(d.list.find(w => w.id === id)?.title || "Fenster", d.options(d.list.find(w => w.id === id), fn => fn), e),
 	}, () => aussehen.luecke);
@@ -1320,12 +1365,11 @@ function rand(m, id) {
 /* Farben, Abstaende und Schrift an das dwm in der VM (/etc/glappa/stil) */
 function stilzeile(m) {
 	const f = k => aussehen[k].slice(1);
-	const p = privat(m.c);                     /* Privat surfen: kein Rand und keine Luecke, der Tor Browser braucht jeden Punkt */
-	ctl(m, `stil akzent=${f("akzent")} zweit=${f("zweit")} rahmen=${f("rahmen")} ruhe=${f("ruhe")} text=${f("text")} grund=${f("grund")} dicke=${p ? 0 : aussehen.dicke} luecke=${p ? 0 : aussehen.luecke} schrift=${aussehen.schrift}`);
+	ctl(m, m.emu ? `wm stil ${f("ruhe")} ${f("rahmen")} ${aussehen.dicke} ${aussehen.luecke} ${f("grund")} ${f("akzent")}` : `stil akzent=${f("akzent")} zweit=${f("zweit")} rahmen=${f("rahmen")} ruhe=${f("ruhe")} text=${f("text")} grund=${f("grund")} dicke=${aussehen.dicke} luecke=${aussehen.luecke} schrift=${aussehen.schrift}`);
 	ausschnitt(m);
 }
 let stilwarte;
-addEventListener("wmstil", () => { clearTimeout(stilwarte); stilwarte = setTimeout(() => { for (const m of on.values()) if (m.eins) stilzeile(m); }, 120); });
+addEventListener("wmstil", () => { clearTimeout(stilwarte); stilwarte = setTimeout(() => { for (const m of on.values()) if (m.legt) stilzeile(m); }, 120); });
 /* CPU, Speicher, Netz fuer die Anzeige: von der VM, die man gerade sieht, sonst von irgendeiner, die laeuft */
 function werte() { const l = [...on.values()].filter(m => m.werte); status("werte", (l.find(m => m.desk.tags & seen()) || l[0])?.werte || ""); }
 async function verbinde(m, frisch) {
@@ -1340,6 +1384,7 @@ async function verbinde(m, frisch) {
 		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
+			if (m.torzu) return halt(m);          /* der Tor Browser ging zu, das anonyme Linux ist schon unterwegs nach aus */
 			m.rfb = null;
 			m.ton?.zu();
 			griff(m);
@@ -1766,6 +1811,7 @@ async function heard(m, cmd, rest) {
 		else { if (!m.desk.list.length) m.home = jetzt(); if (m.x) opendesk(m); view(1 << m.home); }
 	} else if (cmd === "desktop") opendesk(m);
 	else if (cmd === "desk") desks(m, rest);
+	else if (cmd === "lage") { m.desk.lage = rest.split(" "); if (m.legt) ausschnitt(m); }
 	else if (cmd === "ports") m.lan?.ports(rest.split(" ").filter(Boolean).map(Number));
 	else if (cmd === "fehler") { if (m.starting) failed(m, rest); }
 	else if (cmd === "zu") closetab(m);
@@ -1925,7 +1971,7 @@ async function halt(m) {
 		}
 		else if (m.rfb !== undefined) {          /* schnelle VM: wie der Ein-Aus-Knopf am PC */
 			m.rfb?.disconnect();
-			await turbo.schick("stopp", { id: c.id });
+			await turbo.schick("stopp", { id: c.id, ...(kiosk(c) && { hart: true }) });   /* in der fluechtigen anonymen gibt es nichts zu sichern */
 			m.el.remove();
 			if (privat(c)) geheimnisse.delete(c.id);   /* die anonyme fragt jedes Mal */
 			setTimeout(() => turbo.frag().then(() => all.forEach(zahlen)), 5000);   /* bis dahin ist sie heruntergefahren */
@@ -2031,8 +2077,7 @@ function fenster(m, last) {
 		const i = () => Math.log2(seen() & -seen()), p = (name, cmd) => [name, () => prog(m, name, cmd, i())];
 		return kiosk(m.c) ? [] : fern(m.c) ? [p("LibreWolf", "web"), p("Dateien", "terminal -e nnn")] : privat(m.c) ? [p("Neues Terminal", "terminal"), p("Tor Browser", "tor-browser"), p("Dateien", "terminal -e nnn")] : [["Neues Terminal, schwebend", () => { m.einzeln = true; prog(m, "Terminal", "terminal", i()); }], p("Firefox", "web"), p("Dateien", "terminal -e nnn")];   /* Programme der VM stehen im Menue Alt+P mit drin */
 	};
-	/* Privat surfen zeigt immer ein Fenster gross: der Tor Browser fuellt den Bildschirm */
-	if (m.kann) { d.lay = i => { d.art = i = privat(m.c) ? 2 : i; d.gesetzt = new Set(); d.gelegt = Date.now(); ctl(m, "wm lay " + i); }; d.lay(anordnung()); }   /* Alt+T, F, M und das Zeichen in der Leiste */
+	if (m.kann) folgt(m);                     /* die im Browser meldet sich erst, wenn ihr dwm laeuft (desks) */
 	d.pick = id => ctl(m, "wm fokus 0 " + id);
 	d.move = (id, ui) => {
 		const i = Math.log2(ui) - ab;
@@ -2040,17 +2085,28 @@ function fenster(m, last) {
 		ctl(m, `wm nach ${i} ${id || d.active}`);
 	};
 	d.zu = id => ctl(m, "wm zu 0 " + id);
-	/* Alt+Pfeil (wm.js andocken) fuer das Fenster, das in der VM vorn ist. Gekachelte schweben dafuer, Alt+runter legt sie zurueck. */
-	if (m.kann) d.kante = pfeil => {
-		const f = d.alle?.find(f => f.id === d.active);
-		if (!f || f.art === "+" || privat(m.c)) return;
-		const k = kante(pfeil, f, f.titel ? d.vor.get(f.id) : null, m.el.clientWidth, m.el.clientHeight, aussehen.luecke);
-		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); }
-		else if (pfeil === "unten" && f.titel && d.art !== 1) ctl(m, "wm rast 0 " + f.id);
-	};
-	d.options = (w, act) => [["Schließen", () => d.zu(w.id)], ["Sofort beenden (kill)", () => ctl(m, "wm kill 0 " + w.id)],
-		!m.kann ? [w.floating ? "Maximieren" : "Schweben lassen", act(() => ctl(m, "wm voll 0 " + w.id))]
+	d.klein = id => { if (id ||= d.alle?.some(f => f.id === d.active) && d.active) ctl(m, "wm mini 0 " + id); };
+	d.options = (w, act) => [...(d.kannmini ? [w.mini ? ["Wiederherstellen", () => d.pick(w.id)] : ["Minimieren", () => d.klein(w.id)]] : []),
+		["Schließen", () => d.zu(w.id)], ["Sofort beenden (kill)", () => ctl(m, "wm kill 0 " + w.id)],
+		!m.legt ? [w.floating ? "Maximieren" : "Schweben lassen", act(() => ctl(m, "wm voll 0 " + w.id))]
 			: w.floating ? ["Einrasten (kacheln)", () => ctl(m, "wm rast 0 " + w.id)] : ["Schweben lassen", () => { (d.einzeln ||= new Set()).add(w.id); ausschnitt(m); }]];
+}
+/* Ihr dwm macht bei der Anordnung hier mit: Alt+T, F, M und das Zeichen in der Leiste gelten auch fuer ihre Fenster, und
+ * schweben sie, bekommen sie Titelleisten (ausschnitt) */
+function folgt(m) {
+	const d = m.desk;
+	m.legt = true;
+	d.lay = i => { d.art = i; d.gesetzt = new Set(); d.gelegt = Date.now(); ctl(m, "wm lay " + i); };
+	d.lay(anordnung());
+	/* Alt+Pfeil (wm.js andocken) fuer das Fenster, das in der VM vorn ist. Gekachelte schweben dafuer, Alt+runter legt sie
+	 * zurueck, und schwebt ohnehin alles, minimiert es. */
+	d.kante = pfeil => {
+		const f = d.alle?.find(f => f.id === d.active);
+		if (!f || f.art === "+") return;
+		const k = kante(pfeil, f, f.titel ? d.vor.get(f.id) : null, d.el.clientWidth, d.el.clientHeight, aussehen.luecke);
+		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); }
+		else if (pfeil === "unten" && f.titel) d.art !== 1 ? ctl(m, "wm rast 0 " + f.id) : d.kannmini && d.klein(f.id);
+	};
 }
 addEventListener("pointerup", e => {
 	for (const m of on.values()) if (m.held) { m.held = false; if (m.emu && !m.desk.box.contains(e.target)) m.emu.bus.send("mouse-click", [false, false, false]); }
@@ -2073,7 +2129,11 @@ function glass(m, c, key) {
 function opendesk(m) {
 	m.x = true;
 	m.isx();
-	if (!m.desk.el.parentNode) manage(m.desk, true);
+	if (!m.desk.el.parentNode) {
+		manage(m.desk, true);
+		if (Date.now() - (m.vorn || 0) < 120000 && m.desk.tags & seen()) focus(m.desk);   /* gerade geoeffnet: vor die Uebersicht */
+		m.vorn = 0;
+	}
 	m.desk.refit();
 	changed();
 	if (!fast(m)) fitx(m);                    /* bei den schnellen sagt noVNC der VM die Groesse */
@@ -2097,12 +2157,14 @@ function desks(m, line) {
 	const d = m.desk, [head, ...rest] = new TextDecoder().decode(Uint8Array.from(line, c => c.charCodeAt(0))).split("\t");
 	const old = new Set(d.list.map(w => w.id));
 	let art;
-	[d.now, d.active, art] = head.split(" ").map(Number);
+	[d.now, d.active, art, d.kannmini] = head.split(" ").map(Number);
+	if (d.kannmini && !m.legt) { folgt(m); stilzeile(m); }   /* Glappa-Linux (32-Bit): sein dwm laeuft */
 	/* Beim Verbinden (Seite neu geladen) bleibt liegen, was schon schwebt. Danach: in der VM umgeschaltet (Alt+F),
 	 * ausser die Meldung war nur noch unterwegs, als man es hier tat. */
-	if (m.kann && !d.gemeldet && art === 1 && d.art === 1) for (const r of rest) d.gesetzt.add(+r.split(" ", 1)[0]);
-	else if (m.kann && d.gemeldet && art !== d.art && Date.now() - d.gelegt > 800) anordnen(art);
-	d.list = rest.map(x => { const [id, i, kind, ...t] = x.split(" "); return { id: +id, i: +i + m.ab, floating: kind === "~", title: t.join(" ") || "Fenster" }; });
+	if (m.legt && !d.gemeldet && art === 1 && d.art === 1) for (const r of rest) d.gesetzt.add(+r.split(" ", 1)[0]);
+	else if (m.legt && !d.gemeldet && art !== d.art) ctl(m, "wm lay " + d.art), d.gelegt = Date.now();   /* ihr dwm faengt gerade erst an: es gilt, was hier eingestellt ist */
+	else if (m.legt && d.gemeldet && art !== d.art && Date.now() - d.gelegt > 800) anordnen(art);
+	d.list = rest.map(x => { const [id, i, kind, ...t] = x.split(" "); return { id: +id, i: +i + m.ab, floating: kind[0] === "~", mini: kind[1] === "_", title: t.join(" ") || "Fenster" }; });
 	const neu = d.gemeldet && d.list.find(w => !old.has(w.id));   /* beim ersten Mal sind alle neu: dann nicht springen */
 	d.gemeldet = true;
 	zuhause(m);
@@ -2125,6 +2187,17 @@ function desks(m, line) {
  * exit. Nur einen Moment spaeter: vielleicht geht gleich noch etwas auf. */
 function zuhause(m) {
 	const d = m.desk;
+	/* Das anonyme Linux ist nur fuer den Tor Browser da: geht er zu, geht die ganze VM gleich mit aus, ohne Zwischenbild.
+	 * Ein kurzer Moment Geduld, falls er nur ein Fenster gegen ein neues tauscht (Neue Identitaet). */
+	if (privat(m.c)) {
+		const tor = d.list.some(w => /\bTor[ -]Browser/i.test(w.title));
+		if (d.list.length) d.hatte = true;
+		if (tor) { m.torda = true; clearTimeout(m.torzu); m.torzu = 0; }
+		else if (m.torda && !m.torzu) m.torzu = setTimeout(() => {
+			if (on.get(m.c.id) === m && !d.list.some(w => /\bTor[ -]Browser/i.test(w.title))) kiosk(m.c) ? halt(m) : stop(m);
+		}, 600);
+		return;
+	}
 	if (!m.kann) return;
 	if (d.list.length) {
 		d.hatte = true;
@@ -2161,7 +2234,9 @@ leer.className = "leer card";
 leer.fill = () => {
 	if (leer.hidden) return;
 	const i = Math.log2(seen() & -seen()), here = [...on.values()].find(m => m.emu ? m.desk?.tags & 1 << i : m.home === i), l = lead(), m = here || (l?.starting ? l : null);
-	const now = i + " " + (!all.length ? "keine" : !m ? "nichts" : m.c.id + (m.locked ? " zu" : m.error ? " kaputt" : !m.ready && m.os !== "eigenes" ? " startet"
+	/* Das anonyme Linux zeigt nur den Tor Browser: bis er da ist, dass er kommt, danach nie eine Karte (auch nicht, wenn er zugeht) */
+	const now = i + " " + (!all.length ? "keine" : !m ? "nichts" : m.c.id + (m.locked ? " zu" : m.error ? " kaputt" : privat(m.c) ? (m.desk?.hatte || m.torda ? " nichts" : " tor")
+		: !m.ready && m.os !== "eigenes" ? " startet"
 		: m.starting ? " gleich " + m.starting : m.why ? " fehler" : !ours(m) ? " ohne" : " nichts"));
 	leer.classList.toggle("nichts", now.endsWith("nichts"));
 	leer.classList.toggle("keine", !all.length);
@@ -2175,6 +2250,7 @@ leer.fill = () => {
 		leer.querySelector("input").focus();
 	}
 	else if (m.error) put("DAS GING NICHT", m.error, button("Zur VM", () => show(m.c.id)));
+	else if (now.endsWith(" tor")) put(m.c.name.toUpperCase() + " STARTET …", "Gleich geht der Tor Browser auf.");
 	else if (!m.ready && m.os !== "eigenes") put(m.c.name.toUpperCase() + " STARTET …", "Gleich geht hier ihr Bildschirm an.", button("Zur Shell", () => show(m.c.id), "leise"));
 	else if (m.starting) put(m.starting.toUpperCase() + " STARTET …", "Das erste Fenster braucht ein paar Sekunden, danach geht es schnell.");
 	else if (m.why) put("DAS GING NICHT", m.why, button("Zurück", () => { m.why = ""; leer.fill(); }), button("Zur Shell", () => show(m.c.id)));

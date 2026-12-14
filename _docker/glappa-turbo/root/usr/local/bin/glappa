@@ -9,7 +9,8 @@ printf "
   ${y}Alt+Umschalt+w$r      Firefox über Tor (${y}anonym$r)
   ${y}Alt+Umschalt+Enter$r  Terminal
   ${y}Alt+p$r               Programm starten
-  ${y}Alt+e$r               Dateien (nnn)
+  ${y}Alt+e$r               Dateien (nnn), Enter öffnet sie
+  ${y}mpv DATEI$r           Musik und Videos, ${y}feh$r: Bilder
   ${y}Druck$r, ${y}Alt+Druck$r    Bildschirmfoto, Ausschnitt
   ${y}Alt+1 … 9$r           Desktops, mit Umschalt: Fenster dorthin
                       oder sein Schild oben auf die Zahl ziehen

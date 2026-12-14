@@ -29,13 +29,14 @@ nach dem ersten Laden auch ohne Internet (`terminal-sw.js`).
 | `Alt+P` | ein Menue fuer alles (dmenu): tippen, Enter. Ueberall gleich, auch in einer VM: Befehle der Seite (weiss) und die Programme der laufenden Glappa-Linux (tuerkis) |
 | `Alt+Umschalt+Enter` / `Alt+Umschalt+C` | noch eine Shell daneben (auch `add-shell`) / Fenster schliessen |
 | `Alt+Umschalt+M` | Fenster maximieren und zurueck |
+| `Alt+Umschalt+N` | Fenster minimieren (es bleibt als blasses Schild in der Leiste, ein Klick holt es zurueck) |
 | `Strg` + Mausrad | dieses Fenster vergroessern, `Alt` `+` `-` alle |
 | Rechtsklick in der Leiste | Menue zum Fenster: maximieren, Groesse, Desktop, beenden, kill |
 | Rechtsklick auf freien Desktop | Terminal, Programme, Helfer, eigenes Hintergrundbild (Datei waehlen, fuellen/einpassen/kacheln, abdunkeln), Roehrenbild, Neon-Leuchten, Anordnung, Schrift, Leiste, Vollbild (`term/ansicht.js`) |
 | `Alt+Umschalt+Leertaste` / `Alt+Umschalt+F` | schweben an/aus / Vollbild |
 | `Alt` + Maus | verschieben (links), Groesse (rechts) |
 | `Alt` + Pfeiltasten | andocken wie `Win` + Pfeil: links/rechts halbe Seite, hoch ganz gross, runter zurueck; klebt es an einer Seite, machen hoch/runter ein Viertel daraus |
-| Titelleiste (schwebende Fenster) | ziehen; an den Rand: halbe Seite, in eine Ecke: Viertel, ganz nach oben: gross. Knoepfe (einrasten, gross, schliessen) erscheinen, wenn die Maus auf der Leiste ist |
+| Titelleiste (schwebende Fenster) | ziehen; an den Rand: halbe Seite, in eine Ecke: Viertel, ganz nach oben: gross. Knoepfe (kacheln, minimieren, gross, schliessen) erscheinen, wenn die Maus auf der Leiste ist |
 | `Strg+Alt+G` | ein Desktop-Fenster gibt die Tasten wieder frei |
 
 Alles geht auch per Maus in der Leiste, auf dem Handy durch Tippen und langes Druecken.
@@ -59,6 +60,17 @@ auf, auf dem man gerade ist. Programme mit eigenem Fenster (ihr `.desktop`-Eintr
 Start X11, GTK, Qt oder SDL im Programm) starten direkt, alle anderen (htop, nnn, Skripte) in einem
 Terminal, das danach offen bleibt und den Namen des Programms traegt. Der Befehl an die VM muss eine Zeile
 bleiben, beide lesen ihren Draht zeilenweise.
+Eine VM, die man in der Uebersicht oeffnet, kommt vor alle anderen Fenster (`show()` in `vm.js`, bei der im Browser,
+sobald ihr Bildschirm da ist: `opendesk()`). Schwebt ihr Fenster beim Booten, nimmt das erste Fenster ihres dwm genau
+dessen Platz und Groesse ein, nichts verrutscht (`d.erst` in `ausschnitt()`/`hinsetzen()`).
+
+**Vollbild, Strg+W, als App:** Das Vollbild (Knopf oben rechts, `Alt+Umschalt+F`) ist das echte des Browsers, und Chrome
+und Edge geben darin alle Tasten der Seite (`navigator.keyboard.lock`): Strg+W, Strg+T, Alt+Tab und die Windows-Taste gehen
+an die VM. In einem gewoehnlichen Tab bekommt die Seite Strg+W nie zu sehen; tippt man gerade in einer VM, fragt der Browser
+darum nach, und wer bleibt, dessen Strg+W geht an die VM (`beforeunload` in `wm.js`, getestet: Firefox in der VM schliesst
+den Tab). Ohne Nachfrage geht es im Vollbild oder als App: `terminal.webmanifest`, Chrome bietet „Installieren“ an
+(`Alt+P`, `als-app`).
+
 Angepasst wird im Quelltext, oben in `term/wm.js` stehen Tags, Regeln, Layouts und Tasten
 als Tabellen.
 
@@ -222,6 +234,22 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   nur umbenannt), `/etc/glappa/anmelden` fragt vor dem Desktop. Mit Passwort fragt `sudo` (doas) danach.
   Tor starten darf jeder ohne Passwort (`/etc/glappa/tordienst`).
 - Ist kein Fenster mehr offen (etwa `exit` im letzten Terminal), geht die VM still aus.
+- **Musik und Video:** `mpv` (mit `xdg-utils`, `feh`, `file`): ein Doppelklick in `nnn` oder `xdg-open DATEI` spielt MP3,
+  FLAC, MP4, MKV usw. in einem Fenster mit Leiste zum Spulen (`/etc/mpv/mpv.conf`, `/etc/xdg/mimeapps.list`), Bilder
+  zeigt `feh`. Firefox spielt MP3 und H.264-Videos (ueber die Bibliotheken von mpv). Der Ton geht als Strom an die Seite.
+  Programme, die eine neuere Grundplatte mitbringt (`/etc/glappa/pakete`), holt sich eine bestehende VM beim naechsten
+  Start einmal selbst (`/etc/glappa/rc`, gemerkt in `/var/lib/glappa/geholt`); das braucht Internet und rund eine Minute.
+- **Grafikkarte und 240 Hz:** Linux-VMs zeichnen auf der Grafikkarte des PCs (virtio-gpu mit virgl), unter Windows ueber WSL
+  auf jeder Karte (Mesa d3d12), unter Linux auf AMD, Intel und Nouveau (Mesa liegt bei), sonst ohne. Dafuer laedt das
+  Hilfsprogramm unser eigenes QEMU (`_docker/glappa-qemu/`, 24 MB, Release wie die Grundplatten, `qemu` in `FERTIG`): es
+  findet die Karte selbst (`karte()`), die Seite misst die Bildrate des Monitors (`hertz()` in `turbo.js`) und meldet sie
+  der VM als ihre (EDID). Bewegt sich viel, kommt das Bild als H.264 (NVENC auf NVIDIA, sonst x264), entschluesselt von der
+  Grafikkarte des Browsers (WebCodecs), steht es wieder still, einmal verlustfrei. Gemessen mit Mint auf einer NVIDIA-Karte in
+  2560 x 1384: `glxinfo` zeigt „virgl (D3D12 (NVIDIA …))“, glxgears 467 Bilder/s in der VM, an der
+  Seite rund 100 Bilder/s bei kleinen Aenderungen und 67 Bilder/s als Video bei Vollbild-Bewegung. Mint braucht mit
+  Grafikkarte 40 bis 60 s bis zum Desktop, bis dahin ist das Bild wirklich schwarz. Im Bearbeiten-Blatt laesst sich die
+  Grafikkarte je VM abschalten. Echtes Durchreichen (PCI-Passthrough) geht unter Windows nicht, die Karte wird geteilt.
+  Bremse war vorher QEMUs VNC: nach jedem Durchgang ohne Neues wartete es 50 ms (`glappa.patch`, `vnc_refresh`).
 - `neofetch` zeigt unser Logo (die Dose aus `img/favicon.ico`, weichgezeichnet, in echten Farben) und „Glappa OS (basiert auf
   Alpine Linux)“ (`/etc/glappa/neofetch.conf`).
 - Tasten: Sie gehen an die VM, nur Alt+1 bis 9 (auch mit Umschalt) immer an die Seite. Strg+Alt+G gibt
@@ -264,15 +292,20 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Es gibt Terminal, `nnn`, `nano`, `geheim`, `spurlos`, `passwort` (`anonym` zeigt alles); Programme im Terminal kommen nur
   ueber Tor hinaus (`all_proxy`, 127.0.0.1:9050), alles andere sperrt die Firewall. Geprueft: an Tor vorbei gehen weder TCP
   noch UDP, DNS oder ping, Zeitzone UTC, Rechnername `localhost`, kein sudo. Tab zu: nach 25 s faehrt es herunter.
+- Das anonyme Linux ist nur fuer den Tor Browser da: Waehrend es startet, steht dort nur „… startet, gleich geht der Tor
+  Browser auf“ (kein „Desktop einrichten“, keine Shell), und schliesst man den Tor Browser, geht die ganze VM sofort aus,
+  ohne Zwischenbild (`zuhause()` in `vm.js`; die fluechtige hart, die mit Speicher sauber).
 - Warum eine schnelle VM und nicht die im Browser: Den Tor Browser gibt es fuer Linux nur in 64 Bit.
 - Er ist unveraendert (jede Extra-Haertung machte erkennbar), nur seine Leisten, Menues und eigenen Seiten
   tragen den glappa.de-Look (`userChrome.css`/`userContent.css`, nur `chrome://` und seine about:-Seiten,
-  nie `about:blank`: davon sieht keine Webseite etwas). Er fuellt das Fenster (dwm zeigt dort immer ein Fenster
-  gross, ohne Rand und Luecke), Webseiten bekommen aber immer genau 1400 x 900, die Groesse der meisten
+  nie `about:blank`: davon sieht keine Webseite etwas). Sein Fenster laesst sich verschieben und in der Groesse
+  aendern wie jedes andere; ist es groesser als der Bildschirm (er nimmt sich beim Start selbst eine Groesse, und der
+  Bildschirm stellt sich danach oft noch um), passt die Seite es ein. Webseiten bekommen aber immer genau 1400 x 900, die Groesse der meisten
   Tor-Nutzer (`letterboxing.dimensions` in `user.js`, um die Seite ein Rand). Dafuer hat der Bildschirm der VM
   die Form des Fensters und mindestens 1410 x 1040 (`privatgroesse` in `term/turbo.js`), ein kleineres Fenster
-  zeigt ihn verkleinert. Gemessen mit coveryourtracks.eff.org: mit 1400 x 900 1 von 599, mit der Groesse des
-  Fensters (gerundet) 1 von 45774.
+  zeigt ihn verkleinert. Macht man sein Fenster kleiner, nimmt er die naechste der ueblichen Stufen des Tor Browsers
+  (200 x 100), nie die genaue Groesse. Gemessen mit coveryourtracks.eff.org: mit 1400 x 900 1 von 599, mit der Groesse
+  des Fensters (gerundet) 1 von 45774.
 - Ohne Speicher: Ist der Tor Browser zu, endet die Sitzung, und die VM schaltet sich aus (`/etc/glappa/desktop` der Privat-VM).
 - Die Haertung sitzt aussen: Er laeuft in bubblewrap ganz ohne Netzwerk, hinaus fuehrt nur ein Socket zu
   Tor. Die Firewall laesst nur Tor per TCP ins Internet (kein DNS, kein UDP, kein Heimnetz). Kein sudo.
