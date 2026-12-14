@@ -693,11 +693,11 @@ async function warten(box, fn) {
  * installiert ist: dann fehlt nur der Start, und dafuer steht der Befehl gleich da. */
 function fehlt(i) {
 	const war = turbo.war(), box = fehltbox(i, war);
-	if (!i) darf().then(text => text && box.prepend(make("p", "", make("b", "", text))));
+	if (!i) darf().then(text => text && box.append(make("p", "", make("b", "", text))));
 	return box;
 }
 /* Laesst der Browser die Seite ueberhaupt mit dem Hilfsprogramm reden? Wenn nicht, was zu tun ist */
-const darf = async () => ({ prompt: "Dein Browser fragt, ob diese Seite auf Programme auf deinem Gerät zugreifen darf. Erlaube es, sonst erreicht sie das Hilfsprogramm nicht. ",
+const darf = async () => ({ prompt: "Läuft das Hilfsprogramm, fragt dein Browser links neben der Adresse, ob diese Seite auf Programme auf deinem Gerät zugreifen darf: Erlaube es. Hast du schon einmal abgelehnt, klick dort auf das Symbol und erlaube es. ",
 	denied: "Dein Browser verbietet dieser Seite, mit dem Hilfsprogramm zu reden. Klick links neben der Adresse auf das Symbol, erlaube den Zugriff auf dein Gerät und lade neu. " })[await turbo.erlaubt()] || "";
 function fehltbox(i, war) {
 	if (i) return make("div", "fehlt", make("p", "", i.hinweis), button("So geht's", anleitung));
@@ -1551,7 +1551,7 @@ function anleitung() {
 		const nicht = !i && await darf();
 		qemu.classList.toggle("da", i ? !i.fehlt : !!war);
 		hilfe.classList.toggle("da", !!i);
-		stand.textContent = i && !i.fehlt ? "Alles da." : i ? i.hinweis : nicht ? nicht : war ? "QEMU ist installiert, das Hilfsprogramm läuft noch nicht. Sobald es läuft, geht es hier weiter." : "Noch antwortet kein Hilfsprogramm. Sobald es läuft, geht es hier weiter.";
+		stand.textContent = i && !i.fehlt ? "Alles da." : i ? i.hinweis : (war ? "QEMU ist installiert, das Hilfsprogramm läuft noch nicht. " : "Noch antwortet kein Hilfsprogramm. ") + (nicht || "Sobald es läuft, geht es hier weiter.");
 		if (i && !i.fehlt) choose();
 	};
 	sheet("SCHNELLE VMS", "Ein Browser darf die Virtualisierung deines Prozessors nicht benutzen, darum sind VMs darin langsam. Ein kleines Programm auf deinem PC darf es: Dann laufen echte 64-Bit-Systeme mit allen Kernen fast so schnell wie dein PC.",
