@@ -18,7 +18,7 @@
  * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl.
  */
 import { TITEL, rahmen, reste, platz, rein, kante } from "./rahmen.js";
-import { sel, apps, anordnen, anordnung, aussehen, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
+import { sel, alspc, raus, apps, anordnen, anordnung, aussehen, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
 import { plug } from "./netz.js";
 import { st, load } from "./st.js";
 import { BS, DISK, DIR, UserDisk, openbase, grab, done, wrap, unwrap, newkey, melde } from "./platte.js";
@@ -312,6 +312,7 @@ function menu(c) {
 	const m = on.get(c.id), cd = c.os === "eigenes";
 	return [
 		[m ? "Öffnen" : "Einschalten", () => open(c)],
+		...(systems[c.os].engine === "qemu" ? [] : [[m ? "Als PC benutzen (Vollbild)" : "Als PC starten (Vollbild)", () => pcmodus(c)]]),
 		["Bearbeiten …", () => edit(c)],
 		...(m && m.home != null ? [[`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [["Ausschalten", () => stop(m)]] : []),
@@ -942,7 +943,7 @@ async function startturbo(m) {
 	/* Bildschirm so gross wie der Platz im Fenster, dann bleibt kein schwarzer Rand */
 	/* Platz fuer den Bildschirm */
 	const schirm = m.el.parentNode, platz = m.el.clientWidth ? [m.el.clientWidth, m.el.clientHeight] : [schirm.clientWidth - 4, schirm.clientHeight - 4];
-	const bild = privat(c) ? turbo.privatgroesse(...platz) : platz;
+	const bild = schirmgroesse(m, ...platz);
 	/* Kann die Leiste hier das dwm in der VM steuern? Das haengt an der Grundplatte, auf der sie liegt. */
 	let r;
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
@@ -1038,6 +1039,38 @@ function makefast(m) {
 /* Die Tasten gehen an die VM, sobald ihr Bildschirm da ist. Alt+1 bis 9 gehoeren der Seite, ausser
  * ein dwm mit eigener Leiste braucht sie (aeltere Grundplatten). */
 function griff(m) { m.desk.grab = m.rfb ? (systems[m.os].basis && !m.kann ? "alles" : true) : false; if (sel === m.desk) m.desk.focus(); }
+/* Wie viele Punkte der Bildschirm einer schnellen VM hat, wenn hier w x h Platz ist. Im Fenster so viele wie die Seite,
+ * das bleibt gut lesbar. Als PC so viele, wie der Monitor wirklich hat: dann ist es so scharf wie ein echter. Ab 200 %
+ * Vergroesserung waere alles winzig, da bekommt jeder Punkt der VM mehrere ganze. */
+function schirmgroesse(m, w, h) {
+	if (privat(m.c)) return turbo.privatgroesse(w, h);
+	const d = devicePixelRatio, f = m.pc && d > 1 ? d / Math.floor(d >= 2 ? d : 1) : 1;
+	return [Math.min(7680, Math.floor(w * f)), Math.min(4320, Math.floor(h * f))];
+}
+/* ── Eine VM als PC benutzen ──
+ * Ein System mit eigenem Desktop (Mint, Ubuntu, Windows ...) bekommt den ganzen Monitor fuer sich allein. Glappa-Linux und
+ * die Server-VM haben ihre Leiste hier auf der Seite, also kommt die mit ins Vollbild. Muss direkt aus einem Klick kommen,
+ * sonst erlaubt der Browser das Vollbild nicht. Ist sie aus, geht sie gleich in der richtigen Groesse an. */
+function pcmodus(c) {
+	const m = on.get(c.id) || start(c), d = m.desk, eigen = !m.kann && !systems[c.os].basis && !fern(c) && !systems[c.os].dwm;
+	setcur(c);
+	if (!d || m.home == null) return note(`„${c.name}“ hat keinen Bildschirm, nur eine Shell.`);
+	view(1 << m.home);
+	m.pc = true;
+	const passt = () => { m.rfb?.passend(); m.passt?.(); if (m.emu) d.refit?.(); };
+	alspc(eigen ? d : null, c.name, !eigen ? [] : [
+		...(fast(m) ? [[() => m.ton?.stumm ? "Ton an" : "Ton aus", () => { if (m.ton) m.ton.stumm = !m.ton.stumm; }]] : []),
+		["Strg+Alt+Entf", () => m.rfb ? m.rfb.sendCtrlAltDel() : m.emu?.keyboard_send_scancodes([0x1D, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xB8, 0x9D])],
+		["Ausschalten", () => { raus(); stop(m); }],
+	], () => { m.pc = false; passt(); });
+	passt();
+	/* Manche Desktops (Xfce) stellen sich nicht auf eine neue Groesse um, waehrend sie laufen. Beim Einschalten nimmt sie jeder. */
+	if (m.rfb && eigen) setTimeout(() => {
+		const r = m.rfb, [w, h] = schirmgroesse(m, m.el.clientWidth, m.el.clientHeight);
+		if (m.pc && r && Math.abs(r._fbWidth - w) > 16) hinweis(`„${c.name}“ bleibt bei ${r._fbWidth} × ${r._fbHeight}. Schalte sie aus und mit „Als PC starten“ wieder ein, dann nimmt sie ${w} × ${h}.`);
+	}, 5000);
+}
+apps["vm-als-pc"] = () => { const c = cur(); if (c) pcmodus(c); else show(null); };
 /* Draht zum dwm in der VM (/etc/glappa/draht). Reisst er ab, etwa weil das Hilfsprogramm neu
  * startet, kommt er von selbst wieder. */
 function verdrahte(m) {
@@ -1075,7 +1108,7 @@ function verdrahte(m) {
 	});
 	let warte;
 	/* Genau die Groesse, die noVNC gleich auch QEMU sagt. So ist sie sofort da, QEMU braucht ueber eine Sekunde. */
-	const passt = () => { const r = m.el.querySelector(".vnc")?.getBoundingClientRect(); if (r?.width > 99) ctl(m, privat(m.c) ? "groesse" : `groesse ${Math.floor(r.width)} ${Math.floor(r.height)}`); };   /* Privat surfen: privatgroesse */
+	const passt = m.passt = () => { const r = m.el.querySelector(".vnc")?.getBoundingClientRect(); if (r?.width > 99) ctl(m, privat(m.c) ? "groesse" : "groesse " + schirmgroesse(m, r.width, r.height).join(" ")); };
 	new ResizeObserver(() => { clearTimeout(warte); warte = setTimeout(passt, 90); }).observe(m.el);
 }
 /* Im lokalen Netz: c.ports sind die Ports der VM, die unter der Adresse dieses PCs offen sein sollen. Das
@@ -1303,7 +1336,7 @@ async function verbinde(m, frisch) {
 	if (systems[m.c.os].basis) box.dataset.start = `„${m.c.name}“ startet …`;   /* steht da, solange nur das BIOS laeuft */
 	m.rfb = await wirt(m.c).bild(box, m.c.id, {
 		ruhe: frisch ? 15000 : 0,
-		mass: privat(m.c) && turbo.privatgroesse,
+		mass: (w, h) => schirmgroesse(m, w, h),
 		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
@@ -1862,6 +1895,7 @@ async function halt(m) {
 	const { c } = m;
 	if (on.get(c.id) !== m) return ending.get(c.id);
 	on.delete(c.id);
+	if (m.pc) raus();
 	keys.delete(c.id);
 	clearTimeout(m.waiting);
 	clearTimeout(m.ende);

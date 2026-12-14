@@ -202,6 +202,11 @@ function restack() {
 /* ── Anordnen ── */
 function arrange() {
 	for (const c of clients) if (c.where) c.tags = c.where(clients);
+	if (pc?.c) {                              /* eine VM als PC: nur sie, und sie bekommt alles */
+		for (const c of clients) c.el.hidden = c !== pc.c;
+		leer.hidden = true;
+		return resize(pc.c, 0, 0, screen.clientWidth, screen.clientHeight);
+	}
 	for (const c of clients) c.el.hidden = !visible(c);
 	if (layout()[1]) layout()[1]();
 	for (const c of clients) if (visible(c) && (c.floating || !layout()[1])) {
@@ -406,8 +411,57 @@ export function anordnen(k) { if (k !== anordnung()) setlayout(k); }
 function incnmaster(d) { nmaster = Math.max(0, nmaster + d); arrange(); }
 function setmfact(d) { mfact = Math.min(0.9, Math.max(0.1, mfact + d)); arrange(); }
 function togglefloating() { if (sel) { sel.floating = !sel.floating; arrange(); focus(sel); } }
+/* ── Eine VM als PC benutzen: echtes Vollbild, und alle Tasten gehen an sie, auch Alt+Tab und die Windows-Taste (das
+ * erlauben Chrome und Edge, navigator.keyboard.lock). Faehrt man oben an den Rand, kommt eine kleine Leiste.
+ * c: dieses Fenster fuellt allein den Monitor. null: die Leiste bleibt, fuer VMs, deren dwm sie braucht.
+ * name, knoepfe [[Text, Funktion] ...]: die Leiste am Rand. ende(): man ist wieder draussen. ── */
+let pc = null;
+export async function alspc(c, name, knoepfe, ende) {
+	raus();
+	const rand = document.createElement("div"), p = pc = { c, ende, rand };
+	rand.className = "pcleiste";
+	el("", name, rand);
+	for (const [t, fn] of [...knoepfe, ["Zurück ins Fenster", () => raus()]]) {
+		const b = document.createElement("button");
+		b.type = "button";
+		b.tabIndex = -1;
+		b.textContent = typeof t === "function" ? t() : t;
+		b.onclick = () => { fn(); if (typeof t === "function") b.textContent = t(); if (pc === p) focus(c || sel); };
+		b.onpointerdown = e => e.preventDefault();   /* der Fokus bleibt in der VM */
+		rand.append(b);
+	}
+	wm.append(rand);
+	document.body.classList.add("wmpc");
+	document.body.classList.toggle("wmsolo", !!c);
+	const zeig = ms => { rand.classList.add("da"); clearTimeout(p.t); p.t = setTimeout(() => rand.matches(":hover") ? zeig(600) : rand.classList.remove("da"), ms); };
+	p.maus = e => { if (e.clientY < 3 && c) p.warte ||= setTimeout(() => zeig(1200), 250); else if (e.clientY > 3) { clearTimeout(p.warte); p.warte = 0; } };
+	addEventListener("pointermove", p.maus, true);
+	arrange();
+	if (c) focus(c);
+	zeig(4500);
+	try {
+		await wm.requestFullscreen({ navigationUI: "hide" });
+		if (pc !== p) return;
+		await navigator.keyboard?.lock?.();
+	} catch { /* ohne Vollbild fuellt sie wenigstens das Fenster des Browsers */ }
+}
+export function raus() {
+	const p = pc;
+	if (!p) return;
+	pc = null;
+	removeEventListener("pointermove", p.maus, true);
+	clearTimeout(p.t);
+	p.rand.remove();
+	document.body.classList.remove("wmpc", "wmsolo");
+	navigator.keyboard?.unlock?.();
+	if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	arrange();
+	p.ende();
+	focus(p.c || sel);
+}
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) raus(); });
 function togglebar() { bar.hidden = !bar.hidden; arrange(); }
-function fullscreen() { document.body.classList.toggle("wmfull"); arrange(); }
+function fullscreen() { if (pc) return raus(); document.body.classList.toggle("wmfull"); arrange(); }
 function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); } }
 /* Alt+Pfeil (rahmen.js kante): an die Seite, ganz gross, zurueck. Ein Fenster aus den Kacheln schwebt dafuer,
  * Alt+Pfeil runter legt es wieder hinein. Eine VM gibt es an ihr Fenster weiter, das gerade vorn ist. */
@@ -673,7 +727,8 @@ addEventListener("keydown", e => {
 	/* An die VM gehen die Tasten nur, wenn man wirklich in ihr ist (sie hat den Fokus). Sonst gehoeren sie der
 	 * Seite, auch wenn die VM zuletzt gewaehlt war: Alt+P soll dann das Menue hier oeffnen, nicht Firefox' eigenes. */
 	const drin = sel?.el.contains(document.activeElement);
-	if (sel && sel.grab && drin && !(sel.grab !== "alles" && unsere)) {
+	if (pc?.c && e.code === "KeyG" && mods(e) === (CTRL | ALT)) { e.preventDefault(); e.stopImmediatePropagation(); return raus(); }
+	if (sel && sel.grab && drin && !(sel.grab !== "alles" && !pc?.c && unsere)) {
 		if (e.code !== "KeyG" || mods(e) !== (CTRL | ALT)) return;
 		e.preventDefault(); e.stopImmediatePropagation();
 		const c = stack.find(c => visible(c) && !c.grab);   /* zum Nachbarn, sonst zu niemandem */
@@ -741,7 +796,7 @@ function deskmenu(e) {
 		["Schrift größer (Alt++)", () => setfont(+1)],
 		["Schrift kleiner (Alt+-)", () => setfont(-1)],
 		[bar.hidden ? "Leiste zeigen (Alt+B)" : "Leiste ausblenden (Alt+B)", togglebar],
-		[document.body.classList.contains("wmfull") ? "Vollbild beenden" : "Vollbild", fullscreen],
+		[pc || document.body.classList.contains("wmfull") ? "Vollbild beenden" : "Vollbild", fullscreen],
 	], e);
 }
 /* Strg+Mausrad (auf dem Touchpad: zwei Finger spreizen) vergroessert das Fenster unter der Maus */

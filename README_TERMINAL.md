@@ -331,6 +331,18 @@ Der VPS braucht Ollama damit nur noch fuer Uebersetzer und Zusammenfasser
 (`home/werkzeuge.html`, `app.py /ki`). Das Modell geht 5 Minuten nach der letzten Anfrage
 aus dem Speicher.
 
+## Eine VM als PC
+
+`⋮` in der Uebersicht, "Als PC starten (Vollbild)" (laeuft sie schon: "Als PC benutzen", oder `Alt+P`, `vm-als-pc`). Systeme
+mit eigenem Desktop (Mint, Ubuntu, Windows ...) fuellen dann den ganzen Monitor, in seiner echten Aufloesung und ohne alles
+von dieser Seite. Alle Tasten gehen an sie, in Chrome und Edge auch Alt+Tab und die Windows-Taste. Glappa-Linux und die
+Server-VM behalten im Vollbild die Leiste der Seite, ihr dwm braucht sie.
+
+- Maus oben an den Rand: Leiste mit Ton, Strg+Alt+Entf, Ausschalten und "Zurueck ins Fenster". Zurueck geht auch mit
+  `Strg+Alt+G` oder Esc gedrueckt halten.
+- Am besten gleich so einschalten: dann startet das System in der richtigen Groesse. Gnome, KDE und Cinnamon stellen sich
+  auch spaeter um, Xfce nicht.
+
 ## Symbole in der Leiste
 
 Rechts in der Leiste (`term/symbole.js`): Ton, Internet, Prozessor und Speicher, auf Laptops der Akku. Drueberfahren

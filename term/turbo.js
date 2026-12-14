@@ -246,7 +246,8 @@ function ablage(box, r) {
  * Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine Leisten und ein Rand. Ist das
  * Fenster kleiner, zeigt noVNC das Bild verkleinert. */
 export const privatgroesse = (w, h) => { const f = Math.max(1, 1410 / w, 1040 / h); return [Math.min(3840, Math.round(w * f)), Math.min(2160, Math.round(h * f))]; };
-/* Bildschirm der VM in box. on: { an(), weg(), ruhe }. ruhe: so viele ms meldet die Seite der VM keine neue
+/* Bildschirm der VM in box. on: { an(), weg(), mass(breite, hoehe), ruhe }. mass: wie viele Punkte ihr Bildschirm haben soll,
+ * wenn hier so viel Platz ist (r.passend() fragt nochmal). ruhe: so viele ms meldet die Seite der VM keine neue
  * Groesse. Beim Booten kann die Textkonsole nicht wachsen und fiele auf 1024 x 768 zurueck, der Desktop kann es. Gibt das RFB-Objekt von noVNC.
  * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU */
 export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, true);
@@ -261,11 +262,16 @@ export async function schirm(box, url, on, qemu) {
 	const passend = () => {
 		const da = box.clientWidth > 0;
 		if (r.scaleViewport !== da) r.scaleViewport = da;
-		if (on.mass) {                        /* eigene Regel fuer die Groesse (Privat surfen): bestimmt die Seite */
-			clearTimeout(passend.t);
-			if (da && !ruhe) passend.t = setTimeout(() => r._supportsSetDesktopSize && RFB.messages.setDesktopSize(r._sock, ...on.mass(box.clientWidth, box.clientHeight), r._screenID, r._screenFlags), 300);
-		} else if (r.resizeSession !== (da && !ruhe)) r.resizeSession = da && !ruhe;
+		clearTimeout(passend.t);
+		if (da && !ruhe) passend.t = setTimeout(melden, 200, 40);
 	};
+	/* Wie gross genau, bestimmt die Seite (on.mass). Ob die VM das annimmt, weiss man erst kurz nach dem Verbinden. */
+	const melden = mal => {
+		if (!r._supportsSetDesktopSize) { if (mal) passend.t = setTimeout(melden, 250, mal - 1); return; }
+		const [w, h] = on.mass(box.clientWidth, box.clientHeight);
+		if (box.clientWidth && (w !== r._fbWidth || h !== r._fbHeight)) RFB.messages.setDesktopSize(r._sock, w, h, r._screenID, r._screenFlags);
+	};
+	r.passend = passend;
 	new ResizeObserver(passend).observe(box);
 	passend();
 	r.background = "#000";
