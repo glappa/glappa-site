@@ -361,9 +361,10 @@ class Turbo:
         if not w.qemu:
             return
         r = lauf(w.cmd(['ps', '-eo', 'args']) if w.wsl or not WIN else ['wmic', 'process', 'get', 'commandline'], timeout=20)
+        hier = w.q('').replace('\\', '/')         # nur VMs aus dem eigenen Ordner: ein zweites Hilfsprogramm (anderer ORDNER) laesst fremde in Ruhe
         for z in (r.stdout or '').splitlines():
             m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
-            if m and m[1] not in self.vms:
+            if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z}
                 if any(f'/basis/{b}-' in z for b in FLUECHTIG):
                     vm['privat'] = True
