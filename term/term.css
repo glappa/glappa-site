@@ -119,9 +119,9 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .symbole .rot { stroke: var(--neon-pink); stroke-width: 1.7; } .symbole rect.rot { fill: var(--neon-pink); }
 .symbole .punkt { fill: var(--neon-cyan); stroke: var(--grund); }
 .symbole .hell { stroke: var(--neon-cyan); }
-.tipp { position: absolute; z-index: 890; padding: 6px 12px; font-size: 14px; line-height: 1.5; white-space: pre; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); pointer-events: none; max-width: calc(100% - 16px); }
-.tipp div { display: flex; justify-content: space-between; gap: 18px; }
-.tipp .wert { color: var(--neon-cyan); }
+.blase { position: absolute; z-index: 890; padding: 6px 12px; font-size: 14px; line-height: 1.5; white-space: pre; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); pointer-events: none; max-width: calc(100% - 16px); }
+.blase div { display: flex; justify-content: space-between; gap: 18px; }
+.blase .wert { color: var(--neon-cyan); }
 #bar .name { cursor: grab; touch-action: none; border-right: 1px solid var(--g5); flex: 1 1 110px; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 #bar input { flex: 0 0 180px; min-width: 0; padding: 0 9px; border: 0; outline: 0; font: inherit; color: #fff; background: #222; }
 #bar .items { flex: 1; min-width: 0; padding: 0; overflow: hidden; }
@@ -384,6 +384,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .neuerung button.leise { font-weight: normal; color: var(--neon-green); background: none; }
 .neuerung button:hover, .neuerung button:focus-visible { box-shadow: 0 0 12px var(--neon-green); outline: 0; }
 .vnc.bios::after { content: attr(data-start); position: absolute; inset: 0; display: grid; place-content: center; background: var(--grund); color: var(--neon-green); }
+.vnc .video { position: absolute; pointer-events: none !important; }   /* turbo.js videoweg */
 .ablage { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }   /* turbo.js: hier landet Strg+V */
 .maschine > .vnc { flex: 1; min-height: 0; width: 100%; height: 100%; background: var(--flaeche); }
 /* Bearbeiten: alles ueber eine VM auf einem Blatt, wie die Einstellungen bei VMware */

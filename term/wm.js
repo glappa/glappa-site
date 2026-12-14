@@ -292,7 +292,7 @@ export function symbol(name, s = symbole.get(name).s) {
 }
 /* Was beim Drueberfahren steht */
 const tipp = document.createElement("div");
-tipp.className = "tipp";
+tipp.className = "blase";
 tipp.hidden = true;
 wm.append(tipp);
 function tippe(k) {
