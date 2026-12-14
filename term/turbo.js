@@ -85,8 +85,14 @@ export function gib(id, file, nr, von, sag) {
 		x.send(new Blob([file], { type: "text/plain" }));
 	});
 }
+/* Ihr Netzwerkkabel ziehen und wieder stecken */
+export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }
 /* Was die VM mit "runterladen" herausgibt */
 export const nimm = (id, nr) => fetch(base + "datei?" + new URLSearchParams({ id, nr }), { cache: "no-store" }).then(r => r.ok ? r.blob() : Promise.reject(new Error("weg")));
+/* Womit der PC am Netz haengt (vmnetz.py anschluss), null ohne Hilfsprogramm. Fragt der Browser den Besucher erst noch
+ * um Erlaubnis, ist das hier kein Grund dafuer. */
+export const anschluss = async () => !wanted() || await erlaubt() !== "granted" ? null
+	: fetch(base.replace("turbo/", "anschluss"), { signal: AbortSignal.timeout(6000), cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
 /* Was jede laufende VM den PC gerade kostet: { id: { cpu, ram, kerne, mem } } */
 export const last = () => fetch(base + "last", { cache: "no-store" }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 /* Draht zum dwm in der VM: Zeilen hin und her. zeile(befehl, rest) je Zeile, die kommt. leitung: dasselbe an einer
@@ -149,6 +155,38 @@ function richte(RFB) {
 		m.clientCutText(sock, Uint8Array.from([0x10, 0, 0, 1, ...zlib(daten)]), true);   /* liefern, Text */
 	};
 	m.extendedClipboardProvide.qemu = true;
+	const kann = m.clientEncodings;
+	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON] : encs);
+}
+/* Ton: QEMU schickt ihn auf derselben Leitung wie das Bild, sobald man ihn bestellt (Nachricht 255, RFB-Erweiterung "QEMU
+ * Audio"). noVNC kennt sie nicht, also lesen wir sie hier, bevor es sie zu sehen bekommt. r.ton = { an(rein), aus() },
+ * sobald feststeht, dass diese VM eine Soundkarte hat, dazu das Ereignis "ton". */
+const QEMUTON = -259;
+function tonweg(r) {
+	const rechteck = r._handleRect, nachricht = r._normalMsg;
+	let rein = null;
+	const sag = (...b) => { if (r._sock.readyState === "open") r._sock.send([255, 1, 0, ...b]); };
+	r._handleRect = function () {
+		if (this._FBU.encoding !== QEMUTON) return rechteck.call(this);
+		if (!r.ton) {
+			r.ton = { an(fn) { rein = fn; sag(2, 3, 2, 0, 0, 0xBB, 0x80); sag(0); }, aus() { rein = null; sag(1); } };   /* s16, 2 Kanaele, 48000 Hz */
+			r.dispatchEvent(new CustomEvent("ton"));
+		}
+		return true;
+	};
+	r._normalMsg = function () {
+		const q = this._sock;
+		if (this._FBU.rects > 0 || q.rQpeek8() !== 255) return nachricht.call(this);
+		if (q.rQwait("Ton", 4)) return false;
+		q.rQskipBytes(2);
+		if (q.rQshift16() !== 2) return true;     /* faengt an, hoert auf */
+		if (q.rQwait("Ton", 4, 4)) return false;
+		const n = q.rQshift32();
+		if (q.rQwait("Ton", n, 8)) return false;
+		const b = q.rQshiftBytes(n);
+		rein?.(b);
+		return true;
+	};
 }
 function ablage(box, r) {
 	const feld = Object.assign(document.createElement("textarea"), { className: "ablage", tabIndex: -1, ariaHidden: "true" });
@@ -246,7 +284,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); }
 	ablage(box, r);
 	r.addEventListener("connect", () => on.an?.());
 	r.addEventListener("disconnect", e => on.weg?.(e.detail?.clean));

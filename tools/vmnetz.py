@@ -12,11 +12,13 @@ lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche e
 
 Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
 Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
-import base64, hashlib, http.server, json, os, queue, re, socket, struct, subprocess, sys, threading
+import base64, hashlib, http.server, json, os, queue, re, socket, struct, subprocess, sys, threading, time
 
 PORT = 8087
 ERLAUBT = {'https://home.glappa.de', 'https://glappa.de', 'https://www.glappa.de'}
 OPEN, DATA, ACK, CLOSE, LISTEN, SHUT = 1, 2, 3, 4, 5, 6
+VPN = re.compile(r'vpn|mullvad|wireguard|wintun|tap|tailscale|zerotier')
+VIRTUELL = re.compile(r'vethernet|hyper-v|virtualbox|vmware|docker|veth|virbr')
 FENSTER = 256 * 1024                     # so viel darf unterwegs sein, bis die VM nachkommt
 
 
@@ -30,7 +32,7 @@ def lan_ip():
         out = subprocess.run(['powershell', '-NoProfile', '-Command', cmd], capture_output=True, text=True,
                              creationflags=subprocess.CREATE_NO_WINDOW).stdout
         found = [l.split('|') for l in out.splitlines() if l.count('|') == 2]
-        real = [f for f in found if not re.search(r'vpn|mullvad|wireguard|wintun|tap|tailscale|zerotier|vethernet|virtualbox|vmware', (f[0] + f[1]).lower())]
+        real = [f for f in found if not VPN.search((f[0] + f[1]).lower()) and not VIRTUELL.search((f[0] + f[1]).lower())]
         if real or found:
             return (real or found)[0][2]
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -39,6 +41,51 @@ def lan_ip():
         return s.getsockname()[0]
     except OSError:
         return '127.0.0.1'
+
+
+_anschluss = (0, None)
+
+
+def anschluss():
+    """Womit dieser PC gerade am Netz haengt, fuer das Symbol in der Leiste: {art: lan, wlan, mobil oder leer (offline), name,
+    ip, tempo (Mbit/s), vpn}. Hoechstens alle 5 Sekunden neu nachgesehen."""
+    global _anschluss
+    if time.monotonic() - _anschluss[0] < 5 and _anschluss[1]:
+        return _anschluss[1]
+    karten = []                          # (Art, Name, Beschreibung, Mbit/s, hat einen Router, IP)
+    if sys.platform == 'win32':
+        cmd = ("[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } | ForEach-Object { "
+               "$p = $_.GetIPProperties(); $_.NetworkInterfaceType.ToString() + '|' + $_.Name + '|' + $_.Description + '|' + [int64]($_.Speed / 1e6) + '|' + "
+               "@($p.GatewayAddresses).Count + '|' + ($p.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).Address }")
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + cmd], capture_output=True,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout.decode('utf-8', 'replace')
+        for z in out.splitlines():
+            t = z.strip().split('|')
+            if len(t) == 6 and t[0] != 'Loopback':
+                karten.append(('wlan' if t[0] == 'Wireless80211' else 'mobil' if t[0].startswith('Wwan') else 'lan', t[1], t[2], int(t[3]), t[4] != '0', t[5]))
+    elif sys.platform.startswith('linux'):
+        wege = {z.split()[0] for z in open('/proc/net/route').read().splitlines()[1:] if z.split()[1] == '00000000'}
+        for n in os.listdir('/sys/class/net'):
+            lies = lambda f: open(f'/sys/class/net/{n}/{f}').read().strip()
+            try:
+                if n == 'lo' or lies('operstate') not in ('up', 'unknown'):
+                    continue
+                tempo = int(lies('speed')) if n.startswith('e') else 0
+            except (OSError, ValueError):
+                tempo = 0
+            art = 'wlan' if os.path.isdir(f'/sys/class/net/{n}/wireless') else 'mobil' if n.startswith('ww') else 'lan'
+            karten.append((art, n, 'vpn' if n.startswith(('tun', 'wg')) else n, max(0, tempo), n in wege, ''))
+    else:
+        dev = re.search(r'interface: (\S+)', subprocess.run(['route', '-n', 'get', 'default'], capture_output=True, text=True).stdout)
+        ports = subprocess.run(['networksetup', '-listallhardwareports'], capture_output=True, text=True).stdout
+        if dev:
+            wlan = re.search(rf'Wi-Fi\nDevice: {dev[1]}\b', ports)
+            karten.append(('wlan' if wlan else 'lan', dev[1], 'vpn' if dev[1].startswith('utun') else '', 0, True, ''))
+    vpn = [k for k in karten if VPN.search((k[1] + ' ' + k[2]).lower())]
+    echt = [k for k in karten if k not in vpn and k[4] and not VIRTUELL.search((k[1] + ' ' + k[2]).lower())]
+    k = (echt or [('lan' if vpn else '', '', '', 0, True, '')])[0]
+    _anschluss = time.monotonic(), {'art': k[0], 'name': k[1], 'tempo': k[3], 'ip': k[5] or lan_ip(), 'vpn': bool(vpn)}
+    return _anschluss[1]
 
 
 def dns(q):
@@ -269,6 +316,8 @@ def handle(h, erlaubt):
         out = b''
     elif h.path == '/netz/info':
         out = json.dumps({'netz': 1}).encode()
+    elif h.path == '/netz/anschluss':
+        out = json.dumps(anschluss()).encode()
     elif h.path == '/netz/dns' and len(body) > 16:
         try:
             out = dns(body)

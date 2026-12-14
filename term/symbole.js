@@ -1,0 +1,152 @@
+/* symbole.js - die Symbole rechts in der Leiste: Ton, Internet, Prozessor und Speicher, Akku. Drueberfahren zeigt die
+ * Zahlen, ein Klick oeffnet eine Tafel mit Reglern und Schaltern (wm.js symbol). Wer lieber Zahlen in der Leiste
+ * hat: "Aussehen", Anzeige. */
+import { apps, spawn, symbol } from "./wm.js";
+import { laufende } from "./vm.js";
+import { laut, quellen, spielt, zustand } from "./ton.js";
+import * as turbo from "./turbo.js";
+
+const p = (d, mehr = "") => `<path d="${d}" ${mehr}/>`, matt = 'opacity=".3"';
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
+const knopf = (text, fn, cls = "") => Object.assign(el("button", cls, text), { type: "button", onclick: fn });
+const bild = inhalt => { const s = el("span", "bild"); s.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${inhalt}</svg>`; return s; };
+const prozent = v => Math.round(v * 100) + " %";
+
+/* ── Ton ── */
+const BOX = p("M1.5 6h2.6L8 2.8v10.4L4.1 10H1.5z", 'class="voll"'), WELLEN = ["M10.2 6.3a2.5 2.5 0 0 1 0 3.4", "M12 4.5a5 5 0 0 1 0 7", "M13.8 2.8a7.4 7.4 0 0 1 0 10.4"], KREUZ = p("M10.6 6l4 4M14.6 6l-4 4");
+const tonbild = (z, an) => z === "leer" ? BOX.replace("voll", "voll matt") : z === "stumm" ? BOX + KREUZ : BOX + WELLEN.map((w, i) => p(w, (z === "gesperrt" || i >= z ? matt : an ? 'class="hell"' : ""))).join("");
+const STUFE = { leer: "keine VM mit Ton an", gesperrt: "wartet auf deinen ersten Klick", stumm: "stumm" };
+/* Eine Zeile mit Symbol (stumm an/aus), Name und Regler. was: laut oder eine Quelle aus ton.js */
+function regler(name, was, wert) {
+	const i = Object.assign(el("input", ""), { type: "range", min: 0, max: 100, ariaLabel: "Lautstärke " + name, oninput: () => wert.set(i.value / 100) }), z = el("output", "");
+	const b = knopf("", () => was.stumm = !was.stumm, "stumm");
+	const zeile = el("label", "regler", b, el("span", "", name), i, z);
+	zeile.neu = () => {
+		const v = wert.get(), aus = was.stumm || !v;
+		if (document.activeElement !== i || aus) i.value = v * 100;
+		z.textContent = was.stumm ? "stumm" : prozent(v);
+		zeile.classList.toggle("aus", aus);
+		b.replaceChildren(bild(tonbild(aus ? "stumm" : Math.ceil(v * 3), was.spielt)));
+		b.ariaLabel = b.title = (was.stumm ? "Ton an: " : "Stumm: ") + name;
+	};
+	zeile.neu();
+	return zeile;
+}
+symbol("ton", {
+	bild: () => tonbild(zustand(), spielt()),
+	tipp: () => [["Ton", STUFE[zustand()] || prozent(laut.wert)], ...[...quellen.values()].filter(q => q.spielt).map(q => [q.name, q.stumm ? "stumm" : "spielt gerade"])],
+	tafel() {
+		const box = el("div", "inhalt"), alles = regler("Alles", laut, { get: () => laut.wert, set: v => laut.wert = v });
+		let alt = "";
+		const neu = () => {
+			const ids = [...quellen.keys()].join();
+			if (ids !== alt || !box.firstChild) {
+				alt = ids;
+				box.replaceChildren(alles, ...[...quellen.values()].map(q => regler(q.name, q, { get: () => q.laut, set: v => q.laut = v })),
+					el("p", "", quellen.size ? "Jede VM hat ihren eigenen Regler. Stumm geschaltet, schickt sie ihren Ton gar nicht erst." : "Sobald eine VM mit Ton läuft, steht sie hier mit eigenem Regler."));
+			}
+			for (const z of box.querySelectorAll(".regler")) z.neu();
+		};
+		neu();
+		return { titel: "Ton", el: box, neu };
+	},
+});
+addEventListener("glappaton", () => symbol("ton"));
+
+/* ── Internet ── */
+/* Womit der PC am Netz haengt, weiss das Hilfsprogramm (vmnetz.py). Ohne es sagt der Browser nur: online oder nicht,
+ * auf Handys auch womit (navigator.connection). */
+let pc = null;
+async function sieh() { pc = document.hidden ? pc : await turbo.anschluss(); symbol("netz"); }
+const NETZ = {
+	lan: ["LAN", p("M2.5 2.5h11v8h-2.6v3H5.1v-3H2.5z") + p("M5.5 2.5v2.6M8 2.5v2.6M10.5 2.5v2.6")],
+	wlan: ["WLAN", p("M1.4 6.3a9.4 9.4 0 0 1 13.2 0M3.9 8.9a5.8 5.8 0 0 1 8.2 0M6.3 11.4a2.4 2.4 0 0 1 3.4 0") + p("M8 13.4v.1", 'stroke-width="2"')],
+	mobil: ["Mobilfunk", p("M2.5 13.5v-2.5M6.2 13.5V8.5M9.8 13.5V6M13.5 13.5V3")],
+	online: ["online", p("M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 1 0 8 1.8M2 8h12M8 1.8c-4 4-4 8.4 0 12.4M8 1.8c4 4 4 8.4 0 12.4")],
+	offline: ["offline", p("M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 1 0 8 1.8M2 8h12M8 1.8c-4 4-4 8.4 0 12.4M8 1.8c4 4 4 8.4 0 12.4", matt) + p("M2.5 2.5l11 11")],
+};
+const art = () => !navigator.onLine || pc?.art === "" ? "offline" : pc?.art || { ethernet: "lan", wifi: "wlan", cellular: "mobil" }[navigator.connection?.type] || "online";
+const tempo = t => t >= 1000 ? (t / 1000).toLocaleString("de-DE") + " Gbit/s" : t + " Mbit/s";
+const vomPC = () => NETZ[art()][0] + (pc?.vpn ? " mit VPN" : "") + (pc?.tempo > 0 && art() !== "offline" ? ", " + tempo(pc.tempo) : "");
+/* Die VM, um die es gerade geht: die man sieht */
+const hier = () => laufende()[0];
+symbol("netz", {
+	bild() { const v = hier(), b = NETZ[art()][1]; return v && !v.netz ? b.replace(/<path/g, `<path ${matt}`) + p("M2.5 2.5l11 11", 'class="rot"') : b + (pc?.vpn || v?.tor ? '<circle class="punkt" cx="13.2" cy="13.2" r="2.1"/>' : ""); },
+	tipp() {
+		const v = hier();
+		return [["Dieser PC", vomPC()], ...(v ? [[v.name, !v.netz ? "Internet aus" : [v.werte.netz, v.werte.summe, v.tor && "über Tor"].filter(Boolean).join(" · ") || v.weg]] : [])];
+	},
+	tafel() {
+		const box = el("div", "inhalt");
+		let alt;
+		const neu = () => {
+			const l = laufende(), jetzt = JSON.stringify([l.map(v => [v.id, v.netz, v.name]), vomPC(), pc?.ip]);
+			if (jetzt !== alt) {
+				alt = jetzt;
+				box.replaceChildren(el("div", "posten", bild(NETZ[art()][1]), el("b", "", "Dieser PC"), el("small", "", vomPC() + (pc?.ip ? " · " + pc.ip : ""))),
+					...l.map(v => {
+						const b = Object.assign(knopf(v.netz ? "An" : "Aus", async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? "Dieser VM das Internet abdrehen" : "Dieser VM das Internet wieder geben" });
+						b.setAttribute("aria-pressed", v.netz);
+						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), b);
+						z.dataset.id = v.id;
+						return z;
+					}), msg, el("div", "knoepfe", ...(hier()?.ports ? [knopf("Offene Ports …", () => hier().ports())] : []), ...(pc ? [] : [knopf("Hilfsprogramm einrichten", () => spawn("vm-neu"))])));
+			}
+			for (const v of l) { const s = box.querySelector(`[data-id="${v.id}"] small`); if (s) s.textContent = v.netz ? [v.weg, v.werte.netz, v.werte.summe].filter(Boolean).join(" · ") : "kein Internet"; }
+		};
+		const msg = el("p", "msg");
+		neu();
+		return { titel: "Internet", el: box, neu };
+	},
+});
+for (const e of ["online", "offline"]) addEventListener(e, sieh);
+navigator.connection?.addEventListener?.("change", sieh);
+document.addEventListener("visibilitychange", sieh);
+setInterval(sieh, 20000);
+setTimeout(sieh, 1500);
+
+/* ── Prozessor und Speicher der laufenden VMs ── */
+const anteil = v => Math.max(0, Math.min(1, (parseFloat(v?.werte.cpu) || 0) / 100));
+symbol("system", {
+	bild() { const v = hier(), h = v ? 7 * anteil(v) : 0; return v ? `<rect class="voll fein" x="4.5" y="${11.5 - h}" width="7" height="${h}"/>` + p("M4.5 4.5h7v7h-7zM6.2 1.8v2.7M9.8 1.8v2.7M6.2 11.5v2.7M9.8 11.5v2.7M1.8 6.2h2.7M1.8 9.8h2.7M11.5 6.2h2.7M11.5 9.8h2.7") : ""; },
+	tipp: () => laufende().flatMap((v, i) => [...(i || laufende().length > 1 ? [[v.name]] : []), ["CPU", v.werte.cpu || "–"], ["RAM", v.werte.ram || "–"], ...(v.werte.platte ? [["Platte", v.werte.platte]] : [])]),
+	tafel() {
+		const box = el("div", "inhalt");
+		let alt;
+		const neu = () => {
+			const l = laufende(), ids = l.map(v => v.id + v.name).join();
+			if (ids !== alt) {
+				alt = ids;
+				box.replaceChildren(...l.map(v => {
+					const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", ""), el("i", "balken"), el("i", "balken"), knopf("Bearbeiten …", () => v.bearbeiten()));
+					z.dataset.id = v.id;
+					return z;
+				}), el("div", "knoepfe", knopf("VM-Übersicht", () => spawn("vm-übersicht"))));
+			}
+			for (const v of l) {
+				const z = box.querySelector(`[data-id="${v.id}"]`), [da, ganz] = (v.werte.ram || "").split("/").map(parseFloat);
+				if (!z) continue;
+				z.querySelector("small").textContent = `CPU ${v.werte.cpu || "–"} · RAM ${v.werte.ram || "–"}` + (v.werte.platte ? " · " + v.werte.platte : "");
+				z.querySelectorAll(".balken").forEach((b, i) => b.style.setProperty("--voll", i ? (da / ganz || 0) : anteil(v)));
+			}
+		};
+		neu();
+		return { titel: "Prozessor und Speicher", el: box, neu };
+	},
+});
+
+/* ── Akku, nur auf Geraeten, die einen haben ── */
+let akku = null;
+navigator.getBattery?.().then(a => {
+	akku = a;
+	for (const e of ["levelchange", "chargingchange"]) a.addEventListener(e, () => symbol("akku"));
+	symbol("akku");
+}).catch(() => {});
+symbol("akku", {
+	bild: () => !akku || akku.charging && akku.level === 1 ? "" : p("M1.5 4.8h11.4v6.4H1.5zM14.8 7v2") + `<rect class="voll${akku.level < 0.2 && !akku.charging ? " rot" : ""}" x="2.8" y="6.1" width="${8.8 * akku.level}" height="3.8"/>`,
+	tipp: () => akku ? [["Akku", prozent(akku.level) + (akku.charging ? ", lädt" : "")]] : [["Akku"]],
+	tafel: () => ({ titel: "Akku", el: el("div", "inhalt", el("p", "", `${prozent(akku.level)}${akku.charging ? ", lädt gerade" : ""}. Schnelle VMs brauchen viel Strom. Ohne Netzteil hilft es, sie auszuschalten, wenn du sie nicht brauchst.`)) }),
+});
+
+setInterval(() => { if (!document.hidden) for (const n of ["ton", "netz", "system"]) symbol(n); }, 1000);
+apps["ton"] = () => { laut.stumm = !laut.stumm; };

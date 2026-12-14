@@ -17,7 +17,7 @@ ORIGINS = (f'http://localhost:{PORT}', f'http://127.0.0.1:{PORT}')
 MIRROR = {'/alpine/': 'https://dl-cdn.alpinelinux.org/alpine/', '/ubuntu-base/': 'http://cdimage.ubuntu.com/ubuntu-base/',
           '/ubuntu/': 'http://archive.ubuntu.com/ubuntu/', '/debian/': 'http://deb.debian.org/debian/',
           '/debian-security/': 'http://deb.debian.org/debian-security/'}
-SERVERVM = {'/api/shell/ws': (8765, '/'), '/api/shell/vnc': (8766, '/'), **{f'/api/shell/{p}': (8767, '/' + p) for p in ('anmelden', 'abmelden', 'ich', 'datei')}}
+SERVERVM = {'/api/shell/ws': (8765, '/'), '/api/shell/vnc': (8766, '/'), **{f'/api/shell/{p}': (8767, '/' + p) for p in ('anmelden', 'abmelden', 'ich', 'datei', 'schluessel-neu', 'schluessel-fertig', 'schluessel-weg', 'schluessel-frage', 'schluessel-auf')}}
 
 # Nur die Wurzelzertifikate von Windows laden: im Zwischenspeicher daneben liegen oft
 # abgelaufene, an denen Python bei gueltigen Seiten scheitert.

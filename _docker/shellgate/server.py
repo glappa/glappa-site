@@ -17,9 +17,10 @@ Protokoll (JSON-Textframes). Ohne gueltigen Ausweis legt der Server mit Code 440
     {"type":"info"}      nur nachsehen
     {"type":"aus"}       ausschalten, fuer alle
     {"type":"stelle", "mem":MB, "cpus":N}     Arbeitsspeicher und Kerne, gilt sofort
+    {"type":"netz", "an":bool}   ihr Internet (den Egress-Proxy) anhalten und wieder starten
     {"type":"neu"}       wegwerfen samt allen Dateien, das naechste "an" legt sie frisch an
   Server -> Client:
-    {"type":"info",  "an":bool, "mem":MB, "cpus":N, "maxmem":MB, "maxcpus":N}
+    {"type":"info",  "an":bool, "netz":bool, "mem":MB, "cpus":N, "maxmem":MB, "maxcpus":N}
     {"type":"bereit", ...}                    wie info, nach "an"
     {"type":"aus"}       die VM ist aus (hier, auf einem anderen Geraet oder in ihr selbst)
     {"type":"fehler", "msg":"..."}
@@ -85,6 +86,7 @@ client = docker.from_env()
 _offen: set = set()                   # Seiten, die die VM gerade anhaben (oder gerade einschalten)
 _bereit: set = set()                  # davon die, bei denen sie schon laeuft
 _last_used = time.monotonic()         # seit wann das keine mehr ist
+_netz_aus = False                     # jemand hat ihr auf der Seite das Internet abgedreht, gilt bis zum Ausschalten
 _guest_lock = threading.Lock()        # Wecken, Schlafenlegen und Umbauen nie gleichzeitig
 
 
@@ -300,7 +302,21 @@ def egress_lan_ip(container) -> str:
 
 def wake_guest() -> 'docker.models.containers.Container':
     with _guest_lock:
+        if _netz_aus:                         # laeuft sie, bleibt auch das so (spawn... wuerde den Proxy wieder starten)
+            c = client.containers.get(GUEST_CONTAINER_NAME)
+            if c.status == 'running':
+                return c
         return spawn_guest_container()
+
+
+def netz(an: bool) -> None:
+    global _netz_aus
+    with _guest_lock:
+        if an:
+            ensure_egress()
+        else:
+            client.containers.get(EGRESS_NAME).stop(timeout=5)
+        _netz_aus = not an
 
 
 def sleep_guest(egal: bool = False) -> None:
@@ -308,9 +324,11 @@ def sleep_guest(egal: bool = False) -> None:
     CPU belegen. Platte und installierte Programme bleiben, das naechste
     Einschalten startet beides wieder (wake_guest). egal: auch wenn sie noch
     jemand offen hat."""
+    global _netz_aus
     with _guest_lock:
         if _offen and not egal:
             return
+        _netz_aus = False
         for name in (GUEST_CONTAINER_NAME, EGRESS_NAME):
             try:
                 c = client.containers.get(name)
@@ -347,7 +365,7 @@ def auskunft() -> dict:
         (mem, cpus), an = grenzen(c), c.status == 'running'
     except docker.errors.NotFound:
         mem, cpus, an = MEM, CPUS, False
-    return {'type': 'info', 'an': an, 'mem': mem, 'cpus': cpus, 'maxmem': MAX_MEM, 'maxcpus': MAX_CPUS}
+    return {'type': 'info', 'an': an, 'netz': not _netz_aus, 'mem': mem, 'cpus': cpus, 'maxmem': MAX_MEM, 'maxcpus': MAX_CPUS}
 
 
 def stelle(mem: int, cpus: int) -> None:
@@ -551,8 +569,13 @@ async def handle(ws) -> None:
                 elif was == 'stelle':
                     await asyncio.to_thread(stelle, int(msg['mem']), int(msg['cpus']))
                     await sende(ws, await asyncio.to_thread(auskunft))
+                elif was == 'netz':
+                    await asyncio.to_thread(netz, msg.get('an') is True)
+                    await sende(ws, await asyncio.to_thread(auskunft))
                 elif was == 'info':
                     await sende(ws, await asyncio.to_thread(auskunft))
+                else:
+                    raise ValueError(was)
             except (ValueError, KeyError, TypeError, AttributeError):
                 await sende(ws, {'type': 'fehler', 'msg': 'Das habe ich nicht verstanden.'})
             except docker.errors.NotFound:

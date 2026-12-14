@@ -331,6 +331,16 @@ Der VPS braucht Ollama damit nur noch fuer Uebersetzer und Zusammenfasser
 (`home/werkzeuge.html`, `app.py /ki`). Das Modell geht 5 Minuten nach der letzten Anfrage
 aus dem Speicher.
 
+## Symbole in der Leiste
+
+Rechts in der Leiste (`term/symbole.js`): Ton, Internet, Prozessor und Speicher, auf Laptops der Akku. Drueberfahren
+zeigt die Zahlen, ein Klick oeffnet Regler und Schalter. Das Internet-Symbol zeigt, womit der PC am Netz haengt (LAN,
+WLAN, Mobilfunk, offline, mit Punkt: VPN oder Tor). Das weiss das Hilfsprogramm, ohne es gibt es nur online und offline.
+Der Schalter darin zieht einer VM das Netzwerkkabel. Wer lieber Zahlen in der Leiste hat: "Aussehen", Anzeige.
+
+Ton haben die schnellen VMs (QEMU schickt ihn auf der Leitung des Bildschirms, `term/turbo.js` tonweg), die Server-VM
+und eigene Systeme im Browser (Sound Blaster 16). "Privat surfen" hat mit Absicht keinen.
+
 ## Server-VM
 
 Genau eine: ein Ubuntu im Container, mit demselben dwm und demselben Draht zur Seite wie Glappa-Linux (64-Bit).
@@ -341,6 +351,16 @@ Darum geht alles genauso: einzelne Fenster auf beliebigen Desktops, `Alt+P`, Ter
 steht sie auf diesem Geraet dort und in der Uebersicht, bis man sich abmeldet oder 90 Tage nicht da war. Das
 Passwort speichert der Browser nie: Er bekommt einen unterschriebenen Ausweis als Cookie (HttpOnly, nur fuer
 `/api/shell`), den `_docker/shellgate/zugang.py` prueft. Ein neues Passwort sperrt alle Geraete aus.
+
+**Nur mit KeePassXC:** Ist man drin, legt "Nur noch mit KeePassXC oeffnen" auf der Secret Page einen Passkey an
+(`term/schluessel.js`). Der geheime Teil bleibt in der KeePass-Datenbank, der Server kennt nur den oeffentlichen
+(Volume `glappa-shell-zugang`). Ab dann oeffnet das Passwort allein nichts mehr, alle anderen Geraete sind abgemeldet,
+und der Ausweis gilt nur, bis der Browser zugeht, hoechstens 12 Stunden. In der Erweiterung KeePassXC-Browser muss
+"Passkeys aktivieren" an sein. Schluessel verloren? Auf dem VPS, danach gilt wieder das Passwort:
+
+```bash
+docker exec glappa-displaygate rm /daten/schluessel.json
+```
 
 | Dienst | Was | Darf |
 |:---|:---|:---|
@@ -372,7 +392,9 @@ term/platte.js              ihre Platten und das Passwort darauf
 term/bilder.js              ihre Logos (icons.png, pc.png), Icon aus einer ISO
 term/netz.js                Anschluss ans lokale Netz (Gegenstueck: tools/vmnetz.py)
 term/turbo.js               Anschluss an die schnellen VMs (Gegenstueck: tools/vmturbo.py)
-term/server.js              Anschluss an die Server-VM
+term/server.js              Anschluss an die Server-VM      term/schluessel.js  Passkeys dafuer
+term/ton.js                 Ton aller VMs, jede mit eigener Lautstaerke
+term/symbole.js             die Symbole in der Leiste: Ton, Internet, Prozessor, Akku
 term/wllama/  term/pdfjs/   KI und PDF (Fremdcode, siehe README dort)
 term/v86/                   Emulator (Fremdcode, siehe README dort)
 term/vm/                    gebautes Glappa-Linux, NICHT von Hand aendern

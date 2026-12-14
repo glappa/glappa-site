@@ -7,12 +7,11 @@
  * und bei jedem Besuch neu. Gegenstuecke: _docker/shellgate (an, aus, Hardware) und _docker/displaygate (der Rest),
  * das Protokoll steht dort im Kopf von server.py. Lokal reicht tools/terminal-lokal.py dieselben Wege durch wie der Apache. */
 import { leitung, schirm } from "./turbo.js";
-import { load } from "./st.js";
 
 const WEG = "/api/shell/", WS = location.origin.replace(/^http/, "ws") + WEG;
 export const frei = () => localStorage.getItem("glappaServer") === "1" && /^(localhost|127\.0\.0\.1|home\.glappa\.de)$/.test(location.hostname);
 
-/* Zuletzt gehoert: { an, mem, cpus, maxmem, maxcpus } */
+/* Zuletzt gehoert: { an, netz, mem, cpus, maxmem, maxcpus } */
 export let jetzt = null;
 const merk = d => { if ("mem" in d) { const { type, ...rest } = d; jetzt = rest; } return d; };
 const schlecht = text => new Error(text), zu = () => Object.assign(schlecht("Melde dich an der Server-VM an."), { anmelden: true });
@@ -24,11 +23,13 @@ function frage(was) {
 		ws.onopen = () => ws.send(JSON.stringify(was));
 		ws.onmessage = e => { const d = merk(JSON.parse(e.data)); d.type === "fehler" ? no(schlecht(d.msg)) : ok(d); ws.close(); };
 		ws.onclose = e => no(e.code === 4401 ? zu() : schlecht("Der Glappa-Server antwortet nicht."));
+		setTimeout(() => ws.close(), 60000);
 	});
 }
 export const frag = () => frage({ type: "info" }).catch(() => null);
 export const aus = () => frage({ type: "aus" });
 export const stelle = (mem, cpus) => frage({ type: "stelle", mem, cpus });
+export const netz = (id, an) => frage({ type: "netz", an });
 export const neu = () => frage({ type: "neu" });
 
 /* Passwort gegen den Ausweis tauschen. Gibt einen Satz, wenn es nicht ging. */
@@ -37,6 +38,8 @@ export async function anmelden(password) {
 	const d = await r?.json().catch(() => null);      /* der Proxy antwortet im Fehlerfall mit HTML */
 	return d?.ok ? "" : d?.msg || "Der Glappa-Server antwortet nicht.";
 }
+/* Gibt es Passkeys, oeffnet das Passwort nichts mehr (schluessel.js) */
+export const nur = () => fetch(WEG + "ich").then(r => r.json()).then(d => d.nur, () => false);
 export async function abmelden() {
 	localStorage.removeItem("glappaServer");
 	await fetch(WEG + "abmelden", { method: "POST" }).catch(() => {});
@@ -83,12 +86,14 @@ export function gib(id, file, nr, von, sag) {
 }
 export const nimm = (id, nr) => fetch(WEG + "datei?nr=" + nr).then(r => r.ok ? r.blob() : Promise.reject(new Error("weg")));
 
-/* Ton: an, sobald ihr Bildschirm da ist. Manche Browser erlauben das erst nach einem Klick. */
-let audio = null;
-export async function ton(sag) {
-	await load("shell-audio.js");
-	const text = { aus: "Ton aus", blockiert: "Ton ab dem ersten Klick", fehler: "Ton geht nicht" };
-	audio ??= window.GlappaVmAudio({ url: WS + "vnc?chan=audio", onState: s => ton.sag(text[s] || "") });
-	ton.sag = sag;
-	return audio;
+/* Ihr Ton (ton.js). Reisst die Leitung ab, kommt sie mit dem Bildschirm wieder. */
+export function ton() {
+	let ws = null;
+	const aus = () => { const w = ws; ws = null; w?.close(); };
+	return { aus, an(rein) {
+		aus();
+		ws = new WebSocket(WS + "vnc?chan=audio");
+		ws.binaryType = "arraybuffer";
+		ws.onmessage = e => rein(new Uint8Array(e.data));
+	} };
 }

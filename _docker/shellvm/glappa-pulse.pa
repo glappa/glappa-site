@@ -5,7 +5,7 @@
 # Soundkarte), nur genau die drei Module hier. Im Leerlauf liefert der
 # Null-Sink lauter Nullen (seit Ubuntu 26.04, vorher nichts). /etc/glappa/draht
 # laesst sie weg: Bandbreite kostet es nur, waehrend wirklich etwas
-# spielt. Der Player im Browser (shell-audio-worklet.js) puffert sich nach
+# spielt. Der Player im Browser (term/ton-worklet.js) puffert sich nach
 # jeder Luecke neu an.
 
 # Kontrollverbindung fuer Clients (librewolf, pactl, mpv, ...) — fester
@@ -25,7 +25,7 @@ set-default-sink speaker
 # /etc/glappa/draht holt ihn hier ab und gibt ihn auf :5902 weiter,
 # displaygate von dort nach der Anmeldung als WebSocket an den Browser
 # (?chan=audio); dort spielt ihn ein AudioWorklet ab
-# (shell-audio.js). 48 kHz stereo passt zu YouTube & Co. (Opus ist immer
+# (term/ton.js). 48 kHz stereo passt zu YouTube & Co. (Opus ist immer
 # 48 kHz) — Pulse muss dann nie resamplen. Bewusst UNKODIERT (kein
 # ffmpeg/Opus in der VM): ~1.5 MBit/s, und das nur, waehrend wirklich
 # etwas spielt (s.o.).

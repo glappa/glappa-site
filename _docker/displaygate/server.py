@@ -10,10 +10,20 @@ nichts davon und laeuft ohne root. Alle Ports im Gast sind nur im internen Netz 
 Das Passwort nimmt nur POST /anmelden an. Wer es weiss, bekommt einen Ausweis als Cookie (zugang.py), alles andere
 verlangt den. Das Passwort steht nie in einer URL und nie im Browser.
 
+Noch sicherer: ein Passkey (WebAuthn), den ein Passwort-Tresor wie KeePassXC aufhebt. Der geheime Teil verlaesst den
+Tresor nie, hier liegt nur der oeffentliche (zugang.DATEN). Er laesst sich nicht erraten und nicht auf einer
+nachgemachten Seite abfischen. Sobald es einen gibt, oeffnet das Passwort nichts mehr.
+
   HTTP:
     POST /anmelden  {"password":"..."}   ->  {"ok":true} und der Ausweis  |  {"ok":false,"msg":"..."}
     POST /abmelden                       ->  der Ausweis ist weg
-    GET  /ich                            ->  {"ok":true|false}, und der Ausweis gilt wieder 90 Tage
+    GET  /ich                            ->  {"ok":true|false, "nur":gibt es Passkeys?, "schluessel":[Namen]}, und
+                                             der Ausweis gilt wieder neu
+    POST /schluessel-neu                 ->  Aufgabe fuer navigator.credentials.create (braucht den Ausweis)
+    POST /schluessel-fertig {"antwort", "name"}   ->  angelegt, und ein neuer Ausweis. Alle anderen sind ungueltig.
+    POST /schluessel-weg                 ->  alle Passkeys loeschen, es gilt wieder das Passwort (braucht den Ausweis)
+    POST /schluessel-frage               ->  Aufgabe fuer navigator.credentials.get
+    POST /schluessel-auf {"antwort"}     ->  wie /anmelden
     POST /datei     Datei als Body, X-Name: ihr Name (URL-kodiert, nicht in der Adresse, sonst staende er im
                     Protokoll des Apache)  ->  {"ok":"...","name":"..."} | {"fehler":"..."}
     GET  /datei?nr=N                     ->  was "runterladen" in der VM hingelegt hat
@@ -27,10 +37,14 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 import urllib.parse
 
+import webauthn
 import websockets
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
+from webauthn.helpers.structs import AuthenticatorSelectionCriteria, PublicKeyCredentialDescriptor, ResidentKeyRequirement, UserVerificationRequirement
 
 import zugang
 
@@ -50,7 +64,7 @@ MAX_ATTEMPTS = 5      # Fehlversuche pro IP
 LOCKOUT_SECS = 300    # ... bevor die IP fuer 5 Minuten gesperrt wird
 
 _fails: dict[str, tuple[int, float]] = {}   # ip -> (Anzahl, Zeitpunkt des ersten Fehlversuchs)
-_kanaele = 0
+_kanaele: set = set()                       # offene WebSockets
 
 
 def besucher(headers, sonst) -> str:
@@ -79,24 +93,113 @@ def antwort(schreiber, status: int, obj: dict, *mehr: str) -> None:
                                  'Cache-Control: no-store', 'Connection: close', *mehr, '', '']).encode() + b)
 
 
-def anmelden(schreiber, ip: str, body: bytes) -> None:
+# ── Passkeys ──
+_aufgaben: dict[bytes, float] = {}          # Zufallszahl, die der Tresor unterschreiben soll -> gueltig bis
+
+
+def aufgabe() -> bytes:
+    jetzt = time.time()
+    for k in [k for k, bis in _aufgaben.items() if bis < jetzt]:
+        del _aufgaben[k]
+    if len(_aufgaben) > 1000:
+        raise ValueError('zu viele offene Aufgaben')
+    a = secrets.token_bytes(32)
+    _aufgaben[a] = jetzt + 300
+    return a
+
+
+def gestellt(d: dict) -> bytes:
+    """Welche unserer Aufgaben hat der Tresor unterschrieben? Jede gilt genau einmal."""
+    a = base64url_to_bytes(json.loads(base64url_to_bytes(d['antwort']['response']['clientDataJSON']))['challenge'])
+    if _aufgaben.pop(a, 0) < time.time():
+        raise ValueError('abgelaufen oder nie gestellt')
+    return a
+
+
+def schreibe(name: str, inhalt: bytes) -> None:
+    neu = zugang.DATEN / (name + '.neu')
+    neu.write_bytes(inhalt)
+    neu.replace(zugang.DATEN / name)
+
+
+def schluessel_neu(schreiber, headers) -> None:
+    o = webauthn.generate_registration_options(
+        rp_id=urllib.parse.urlsplit(headers['origin']).hostname, rp_name='Glappa Server-VM', user_name='Server-VM', user_display_name='Server-VM', user_id=b'server-vm',
+        challenge=aufgabe(), exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(k['id'])) for k in zugang.passkeys()],
+        authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED, user_verification=UserVerificationRequirement.PREFERRED))
+    antwort(schreiber, 200, json.loads(webauthn.options_to_json(o)))
+
+
+def schluessel_fertig(schreiber, headers, d: dict) -> None:
+    try:
+        k = webauthn.verify_registration_response(credential=d['antwort'], expected_challenge=gestellt(d), expected_origin=headers['origin'],
+                                                  expected_rp_id=urllib.parse.urlsplit(headers['origin']).hostname, require_user_verification=False)
+    except Exception as e:                    # noqa: BLE001 - die Bibliothek wirft fuer jeden Fehler etwas anderes
+        log.info('Passkey abgelehnt: %s', e)
+        return antwort(schreiber, 400, {'ok': False, 'msg': 'Der Schlüssel wurde nicht angenommen.'})
+    alle = zugang.passkeys() + [{'id': bytes_to_base64url(k.credential_id), 'schluessel': bytes_to_base64url(k.credential_public_key), 'zaehler': k.sign_count,
+                                 'name': str(d.get('name') or 'Passkey')[:40], 'seit': int(time.time())}]
+    schreibe('schluessel.json', json.dumps(alle).encode())
+    schreibe('salz', secrets.token_bytes(32))
+    log.info('Passkey angelegt, es gibt jetzt %d. Alle alten Ausweise sind ungueltig.', len(alle))
+    for ws in list(_kanaele):                 # auch, was andere Geraete gerade offen haben. Dieses hier verbindet sich gleich neu.
+        asyncio.ensure_future(ws.close(4401, 'anmelden'))
+    antwort(schreiber, 200, {'ok': True}, 'Set-Cookie: ' + zugang.cookie())
+
+
+def schluessel_weg(schreiber) -> None:
+    (zugang.DATEN / 'schluessel.json').unlink(missing_ok=True)
+    schreibe('salz', secrets.token_bytes(32))
+    log.info('Alle Passkeys geloescht, es gilt wieder das Passwort')
+    antwort(schreiber, 200, {'ok': True}, 'Set-Cookie: ' + zugang.cookie())
+
+
+def schluessel_frage(schreiber, headers) -> None:
+    o = webauthn.generate_authentication_options(
+        rp_id=urllib.parse.urlsplit(headers['origin']).hostname, challenge=aufgabe(), user_verification=UserVerificationRequirement.PREFERRED,
+        allow_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(k['id'])) for k in zugang.passkeys()])
+    antwort(schreiber, 200, json.loads(webauthn.options_to_json(o)))
+
+
+def schluessel_passt(headers, d: dict) -> bool:
+    alle = zugang.passkeys()
+    k = next((k for k in alle if k['id'] == d['antwort'].get('id')), None)
+    if not k:
+        return False
+    try:
+        r = webauthn.verify_authentication_response(credential=d['antwort'], expected_challenge=gestellt(d), expected_origin=headers['origin'],
+                                                    expected_rp_id=urllib.parse.urlsplit(headers['origin']).hostname, credential_public_key=base64url_to_bytes(k['schluessel']),
+                                                    credential_current_sign_count=k['zaehler'], require_user_verification=False)
+    except Exception as e:                    # noqa: BLE001
+        log.info('Passkey passt nicht: %s', e)
+        return False
+    if r.new_sign_count != k['zaehler']:
+        k['zaehler'] = r.new_sign_count
+        schreibe('schluessel.json', json.dumps(alle).encode())
+    return True
+
+
+def anmelden(schreiber, ip: str, headers, body: bytes, schluessel: bool) -> None:
     jetzt = time.time()
     zahl, seit = _fails.get(ip, (0, jetzt))
     if jetzt - seit >= LOCKOUT_SECS:
         zahl, seit = 0, jetzt
     if zahl >= MAX_ATTEMPTS:
         return antwort(schreiber, 429, {'ok': False, 'msg': f'Zu viele Fehlversuche, {int(LOCKOUT_SECS - (jetzt - seit))} s warten.'})
+    if not schluessel and zugang.passkeys():  # gar nicht erst pruefen: sonst verriete die Antwort, ob das Passwort stimmt
+        return antwort(schreiber, 403, {'ok': False, 'nur': True, 'msg': 'Diese VM öffnet sich nur noch mit dem Schlüssel aus KeePassXC.'})
     try:
-        eingabe = json.loads(body)['password']
-    except (ValueError, KeyError, TypeError):
+        d = json.loads(body)
+        richtig = schluessel_passt(headers, d) if schluessel else zugang.passwort(str(d['password']))
+    except (ValueError, KeyError, TypeError, AttributeError):
         return antwort(schreiber, 400, {'ok': False, 'msg': 'ungueltige Anfrage'})
-    if not zugang.passwort(str(eingabe)):
+    if not richtig:
         _fails[ip] = (zahl + 1, seit)
         if len(_fails) > 5000:                # Scanner kommen nie wieder: abgelaufene raus
             for k in [k for k, v in _fails.items() if jetzt - v[1] > LOCKOUT_SECS]:
                 del _fails[k]
         log.info('Fehlgeschlagener Login von %s (%d/%d)', ip, zahl + 1, MAX_ATTEMPTS)
-        return antwort(schreiber, 401, {'ok': False, 'msg': 'Falsches Passwort.'})
+        return antwort(schreiber, 401, {'ok': False, 'msg': 'Dieser Schlüssel passt nicht.' if schluessel else 'Falsches Passwort.'})
     _fails.pop(ip, None)
     log.info('Login von %s', ip)
     antwort(schreiber, 200, {'ok': True}, 'Set-Cookie: ' + zugang.cookie())
@@ -152,21 +255,31 @@ async def handle_http(leser: asyncio.StreamReader, schreiber: asyncio.StreamWrit
                 k, _, v = z.decode('latin1').partition(':')
                 headers[k.strip().lower()] = v.strip()
         methode, (pfad, _, frage) = teile[0], (teile[1] if len(teile) > 1 else '').partition('?')
-        wege = {('POST', '/anmelden'), ('POST', '/abmelden'), ('GET', '/ich'), ('POST', '/datei'), ('GET', '/datei')}
+        wege = {('GET', '/ich'), ('GET', '/datei'), *(('POST', '/' + p) for p in ('anmelden', 'abmelden', 'datei', 'schluessel-neu', 'schluessel-fertig',
+                                                                                'schluessel-weg', 'schluessel-frage', 'schluessel-auf'))}
         if (methode, pfad) not in wege:
             return antwort(schreiber, 404, {'ok': False, 'msg': 'not found'})
         if not zugang.eigene_seite(headers):
             return antwort(schreiber, 403, {'ok': False, 'msg': 'Nur von der eigenen Seite aus.'})
-        if pfad == '/anmelden':
-            n = min(int(headers.get('content-length') or 0), 8192)
-            return anmelden(schreiber, besucher(headers, schreiber.get_extra_info('peername')[0]), await asyncio.wait_for(leser.readexactly(n), 10))
+        if methode == 'POST' and pfad != '/datei':
+            body = await asyncio.wait_for(leser.readexactly(min(int(headers.get('content-length') or 0), 16384)), 10)
+        if pfad in ('/anmelden', '/schluessel-auf'):
+            return anmelden(schreiber, besucher(headers, schreiber.get_extra_info('peername')[0]), headers, body, pfad == '/schluessel-auf')
+        if pfad == '/schluessel-frage':
+            return schluessel_frage(schreiber, headers)
         if pfad == '/abmelden':
             return antwort(schreiber, 200, {'ok': True}, 'Set-Cookie: ' + zugang.cookie(weg=True))
         darf = zugang.darf(headers)
         if pfad == '/ich':
-            return antwort(schreiber, 200, {'ok': darf}, *(['Set-Cookie: ' + zugang.cookie()] if darf else []))
+            return antwort(schreiber, 200, {'ok': darf, 'nur': bool(zugang.passkeys()), 'schluessel': [k['name'] for k in zugang.passkeys()] if darf else []}, *(['Set-Cookie: ' + zugang.cookie()] if darf else []))
         if not darf:
-            return antwort(schreiber, 401, {'fehler': 'Melde dich neu an.'})
+            return antwort(schreiber, 401, {'ok': False, 'fehler': 'Melde dich neu an.', 'msg': 'Melde dich neu an.'})
+        if pfad == '/schluessel-neu':
+            return schluessel_neu(schreiber, headers)
+        if pfad == '/schluessel-fertig':
+            return schluessel_fertig(schreiber, headers, json.loads(body))
+        if pfad == '/schluessel-weg':
+            return schluessel_weg(schreiber)
         if methode == 'POST':
             await datei_rein(leser, schreiber, headers)
         else:
@@ -186,14 +299,13 @@ async def handle_http(leser: asyncio.StreamReader, schreiber: asyncio.StreamWrit
 
 # ── WebSocket <-> TCP: ein Kanal in die VM ──
 async def handle_ws(ws) -> None:
-    global _kanaele
     frage = urllib.parse.parse_qs(urllib.parse.urlsplit(ws.request.path).query)
     kanal = (frage.get('chan') or [''])[0]
     if not zugang.darf(ws.request.headers):
         return await ws.close(4401, 'anmelden')
-    if kanal not in KANAL or _kanaele >= MAX_KANAELE:
+    if kanal not in KANAL or len(_kanaele) >= MAX_KANAELE:
         return await ws.close(4503, 'busy')
-    _kanaele += 1
+    _kanaele.add(ws)
     try:
         leser, schreiber = await verbinde(KANAL[kanal])
         try:
@@ -216,7 +328,7 @@ async def handle_ws(ws) -> None:
     except (OSError, TimeoutError) as e:
         log.info('Kanal %s zur VM geht nicht: %s', kanal, e.__class__.__name__)
     finally:
-        _kanaele -= 1
+        _kanaele.discard(ws)
         await ws.close()
 
 

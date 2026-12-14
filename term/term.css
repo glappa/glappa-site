@@ -108,6 +108,20 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 #anzeige[hidden] { display: none; }
 #anzeige.rechts { text-align: right; }
 #bar .status { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* kuerzt sich, bevor das Menue verschwindet */
+/* Symbole (symbole.js). Sie bleiben beim Neuzeichnen der Leiste stehen, ihren Platz gibt ihnen order */
+#bar .symbole { order: 1; flex: none; display: flex; padding: 0 3px; }
+#bar .menu { order: 2; } #bar .full:not(.tag) { order: 3; }
+.symbole button { display: grid; place-items: center; width: 27px; height: 26px; padding: 0; color: inherit; background: none; border: 0; cursor: pointer; }
+.symbole button:hover { background: var(--g5); }
+.symbole svg { width: 17px; height: 17px; }
+.symbole svg, .tafel .bild svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.symbole .voll, .tafel .bild .voll { fill: currentColor; } .symbole .fein { stroke: none; } .symbole .matt { opacity: 0.35; }
+.symbole .rot { stroke: var(--neon-pink); stroke-width: 1.7; } .symbole rect.rot { fill: var(--neon-pink); }
+.symbole .punkt { fill: var(--neon-cyan); stroke: var(--grund); }
+.symbole .hell { stroke: var(--neon-cyan); }
+.tipp { position: absolute; z-index: 890; padding: 6px 12px; font-size: 14px; line-height: 1.5; white-space: pre; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); pointer-events: none; max-width: calc(100% - 16px); }
+.tipp div { display: flex; justify-content: space-between; gap: 18px; }
+.tipp .wert { color: var(--neon-cyan); }
 #bar .name { cursor: grab; touch-action: none; border-right: 1px solid var(--g5); flex: 1 1 110px; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 #bar input { flex: 0 0 180px; min-width: 0; padding: 0 9px; border: 0; outline: 0; font: inherit; color: #fff; background: #222; }
 #bar .items { flex: 1; min-width: 0; padding: 0; overflow: hidden; }
@@ -123,6 +137,28 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .popup .head { padding: 5px 14px; font-size: 13px; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .popup button { font: inherit; font-size: 15px; padding: 6px 14px; text-align: left; color: var(--neon-green); background: none; border: 0; cursor: pointer; }
 .popup button:hover, .popup button:focus-visible { color: #000; background: var(--neon-green); outline: 0; }
+
+/* Tafel zu einem Symbol: Regler und Schalter */
+.tafel .head { max-width: none; }
+.tafel { width: min(420px, calc(100% - 16px)); font-size: 15px; }
+.tafel .inhalt { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px 12px; }
+.tafel p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--matt); } .tafel .msg:empty { display: none; } .tafel .msg { color: var(--neon-yellow); }
+.popup.tafel button { font-size: 14px; padding: 3px 10px; border: 1px solid var(--g5); }
+.tafel .regler { display: grid; grid-template-columns: 34px minmax(0, 1fr) 130px 48px; align-items: center; gap: 8px; min-height: 34px; }
+.tafel .regler > span:not(.bild) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tafel .regler output { text-align: right; font-size: 13px; color: var(--neon-cyan); }
+.tafel .regler.aus > :not(button) { opacity: 0.45; }
+.tafel .regler input { width: 100%; min-width: 0; accent-color: var(--neon-green); cursor: pointer; }
+.popup.tafel .stumm { padding: 3px 0; border: 0; }
+.tafel .bild svg { display: block; width: 18px; height: 18px; margin: 0 auto; } .tafel .bild [opacity] { opacity: 0.3; }
+.tafel .posten { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--g3); }
+.tafel .posten > :first-child { grid-row: 1 / span 2; justify-self: center; }
+.tafel .posten b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tafel .posten small { grid-column: 2; grid-row: 2; font-size: 12px; line-height: 1.5; color: var(--matt); }
+.tafel .posten > button { grid-column: 3; grid-row: 1 / span 2; }
+.popup.tafel .schalter { min-width: 52px; text-align: center; } .popup.tafel .schalter.an { color: #000; background: var(--neon-green); }
+.tafel .balken { grid-column: 2; height: 4px; margin-top: 4px; background: linear-gradient(var(--neon-green) 0 0) 0 0 / calc(100% * var(--voll, 0)) 100% no-repeat var(--g3); }
+.tafel .knoepfe { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; } .tafel .knoepfe:empty { display: none; }
 
 /* ── Fenster ── */
 .win { font-size: var(--font); position: absolute; box-sizing: border-box; overflow: hidden; background: var(--flaeche); border: max(1px, var(--dicke, 1px) + 1px) solid var(--g5); border-radius: var(--ecken, 0); opacity: var(--deck, 1); }

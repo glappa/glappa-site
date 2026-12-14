@@ -1,7 +1,6 @@
-/* shell-audio-worklet.js — AudioWorklet-Prozessor fuer den VM-Ton.
+/* ton-worklet.js — AudioWorklet-Prozessor fuer den Ton der VMs.
  *
- * Gegenstueck zu shell-audio.js (dort steht die Gesamt-Architektur des
- * Sound-Passthrough). Bekommt vom Hauptthread fertige Float32Arrays
+ * Gegenstueck zu ton.js. Bekommt vom Hauptthread fertige Float32Arrays
  * (interleaved stereo, 48 kHz) per port.postMessage und spielt sie ab.
  *
  * Eigene Datei statt Blob-URL: audioWorklet.addModule() laedt ein echtes
@@ -9,24 +8,26 @@
  * waren dafuer historisch je nach Browser wackelig.
  *
  * Puffer-Strategie ("Jitter-Buffer"):
- *  - PRIME (~150 ms): erst wenn so viel im Puffer liegt, faengt die
- *    Ausgabe an — faengt Netz-Schwankungen ab, ohne fuehlbare Latenz.
+ *  - PRIME: erst wenn so viel im Puffer liegt, faengt die Ausgabe an —
+ *    faengt Schwankungen ab. Vom eigenen PC kommt der Ton gleichmaessig,
+ *    da reicht weniger als vom Server (ton.js, processorOptions.vorlauf).
  *  - Unterlauf: Stille ausgeben und neu anpuffern (sonst knackt es im
  *    Takt jedes einzelnen fehlenden Pakets).
- *  - MAX (~1 s): laeuft der Puffer voller (Tab war throttled, Netz-
+ *  - MAX (das Fuenffache): laeuft der Puffer voller (Tab war throttled, Netz-
  *    Burst), aelteste Chunks verwerfen — lieber ein kurzer Sprung als
  *    dauerhaft hinterherhinkender Ton.
  */
 class GlappaPcmPlayer extends AudioWorkletProcessor {
-  constructor() {
+  constructor(o) {
     super();
     this.chunks = [];        // Float32Arrays, interleaved stereo (L R L R …)
     this.offset = 0;         // Lese-Offset (in Samples) im ersten Chunk
     this.queued = 0;         // ungelesene interleaved Samples insgesamt
     this.primed = false;
     // sampleRate ist im Worklet-Scope global (Rate des AudioContext).
-    this.PRIME = Math.round(sampleRate * 2 * 0.15);   // ~150 ms Vorlauf
-    this.MAX   = sampleRate * 2;                       // ~1 s Obergrenze
+    const vorlauf = o.processorOptions.vorlauf;         // Sekunden
+    this.PRIME = Math.round(sampleRate * 2 * vorlauf);
+    this.MAX   = Math.round(sampleRate * 2 * vorlauf * 5);
 
     this.port.onmessage = (e) => {
       const a = e.data;

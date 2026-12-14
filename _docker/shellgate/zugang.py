@@ -5,30 +5,50 @@ einen Ausweis in einem Cookie: Ablaufzeit und Zufall, unterschrieben. Damit muss
 aufheben, und keine Seite kann den Ausweis lesen (HttpOnly). Er gilt 90 Tage und wird bei jedem Besuch
 verlaengert. Ein neues Passwort macht alle Ausweise ungueltig.
 
-Der Schluessel fuer die Unterschrift kommt aus dem Passwort-Hash, so brauchen die beiden Dienste nichts weiter
-gemeinsam. PBKDF2, damit man aus einem gestohlenen Ausweis nicht schnell Passwoerter durchprobieren kann."""
-import hashlib, hmac, http.cookies, os, secrets, time, urllib.parse
+Sicherer geht es mit einem Passkey, etwa aus KeePassXC (displaygate/server.py). Gibt es einen, oeffnet das Passwort
+nichts mehr, alle Ausweise von vorher sind ungueltig, und ein neuer gilt nur bis zum Schliessen des Browsers,
+hoechstens 12 Stunden. Verloren? Auf dem Server: docker exec glappa-displaygate rm /daten/schluessel.json
+
+Der Schluessel fuer die Unterschrift kommt aus dem Passwort-Hash und dem Salz in DATEN (ein Volume, das beide Dienste
+sehen, schreiben darf nur displaygate). PBKDF2, damit man aus einem gestohlenen Ausweis nicht schnell Passwoerter
+durchprobieren kann."""
+import hashlib, hmac, http.cookies, json, os, pathlib, secrets, time, urllib.parse
 
 HASH = (os.environ.get('SHELL_PASSWORD_HASH') or '').strip().lower()
-NAME, DAUER = 'glappa_vm', 90 * 86400
+NAME, DAUER, KURZ = 'glappa_vm', 90 * 86400, 12 * 3600
+DATEN = pathlib.Path(os.environ.get('SHELL_DATEN', '/daten'))
 
 if not HASH:
     raise SystemExit('SHELL_PASSWORD_HASH fehlt (env) — Server startet bewusst nicht ohne Passwort.')
-SCHLUESSEL = hashlib.pbkdf2_hmac('sha256', HASH.encode(), b'glappa-server-vm', 600_000)
+GRUND = hashlib.pbkdf2_hmac('sha256', HASH.encode(), b'glappa-server-vm', 600_000)
 
 
 def passwort(eingabe: str) -> bool:
     return hmac.compare_digest(hashlib.sha256(eingabe.encode('utf-8', 'replace')).hexdigest(), HASH)
 
 
+def passkeys() -> list:
+    """Die angelegten Passkeys: [{id, schluessel, zaehler, name, seit}]"""
+    try:
+        return json.loads((DATEN / 'schluessel.json').read_text())
+    except (OSError, ValueError):
+        return []
+
+
 def unterschrift(text: str) -> str:
-    return hmac.new(SCHLUESSEL, text.encode(), hashlib.sha256).hexdigest()
+    try:
+        salz = (DATEN / 'salz').read_bytes()
+    except OSError:
+        salz = b''
+    return hmac.new(hmac.digest(GRUND, salz, 'sha256'), text.encode(), hashlib.sha256).hexdigest()
 
 
 def cookie(weg=False) -> str:
     """Inhalt fuer Set-Cookie. Strict: fremde Seiten koennen ihn nicht mitschicken lassen."""
-    text = f'{int(time.time()) + DAUER}.{secrets.token_urlsafe(12)}'
-    return f'{NAME}={"" if weg else text + "." + unterschrift(text)}; Max-Age={0 if weg else DAUER}; Path=/api/shell; HttpOnly; Secure; SameSite=Strict'
+    kurz = bool(passkeys())
+    text = f'{int(time.time()) + (KURZ if kurz else DAUER)}.{secrets.token_urlsafe(12)}'
+    haelt = 'Max-Age=0; ' if weg else '' if kurz else f'Max-Age={DAUER}; '    # ohne Max-Age ist er weg, wenn der Browser zugeht
+    return f'{NAME}={"" if weg else text + "." + unterschrift(text)}; {haelt}Path=/api/shell; HttpOnly; Secure; SameSite=Strict'
 
 
 def eigene_seite(headers) -> bool:

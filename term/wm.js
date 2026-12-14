@@ -72,6 +72,9 @@ const buttons = [
 const $ = id => document.getElementById(id);
 const wm = $("wm"), bar = $("bar"), screen = $("screen");
 const texts = {};                             /* Statustext, Teile nach Name */
+const leiste = document.createElement("div"), symbole = new Map();   /* die Symbole rechts (symbole.js), Name -> Symbol */
+leiste.className = "symbole";
+bar.append(leiste);
 /* Die Anzeige: Uhr und Werte der VM. Sie steht in der Leiste oder als eigene Zeile unten (aussehen.anzeige),
  * was darin steht, waehlt man einzeln: Anfang des Textes -> Schalter in aussehen */
 const WERTE = { CPU: "cpu", RAM: "ram", "↓": "netz", "Σ": "summe", Platte: "platte" };
@@ -257,10 +260,71 @@ function monocle() {
 }
 
 /* ── Leiste ── */
+/* Alles weg ausser den Symbolen: sie bleiben stehen, sonst verloere die Maus darauf dauernd den Halt. Wo sie stehen,
+ * regelt term.css (order). */
+function leeren() { for (const k of [...bar.children]) if (k !== leiste) k.remove(); }
+/* Ein Symbol in der Leiste. s: { bild() SVG-Inhalt oder "" (dann ist es nicht da), tipp() [[Was, Wert] ...] beim
+ * Drueberfahren, tafel() { titel, el, neu() } beim Klick }. Nochmal rufen: neu zeichnen. */
+export function symbol(name, s = symbole.get(name).s) {
+	let k = symbole.get(name);
+	if (!k) {
+		const b = document.createElement("button");
+		k = { b, s };
+		symbole.set(name, k);
+		b.type = "button";
+		b.tabIndex = -1;
+		b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"></svg>`;
+		b.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); if (!e.button) { const war = popup?.von === b; schliess(); if (!war) tafel(b, s.tafel()); } };
+		b.onpointerenter = e => { if (e.pointerType === "mouse") tippe(k); };
+		b.onpointerleave = () => tippe(null);
+		leiste.append(b);
+	}
+	const bild = s.bild();
+	if (k.bild !== bild) { k.bild = bild; k.b.firstChild.innerHTML = bild; k.b.hidden = !bild; }
+	const text = s.tipp().map(([a, w]) => w ? a + ": " + w : a).join(", ");
+	if (k.text !== text) { k.b.ariaLabel = k.text = text; if (tipp.k === k) tippe(k); }
+	if (popup?.von === k.b) popup.neu?.();
+}
+/* Was beim Drueberfahren steht */
+const tipp = document.createElement("div");
+tipp.className = "tipp";
+tipp.hidden = true;
+wm.append(tipp);
+function tippe(k) {
+	tipp.k = k;
+	tipp.hidden = !k || !!popup;
+	if (tipp.hidden) return;
+	tipp.replaceChildren(...k.s.tipp().map(([a, w]) => { const z = document.createElement("div"); el("", a, z); if (w) el("wert", w, z); return z; }));
+	unter(tipp, k.b);
+}
+/* e unter das Symbol b haengen, rechtsbuendig, aber nie ueber den Rand hinaus */
+function unter(e, b) {
+	const w = wm.getBoundingClientRect(), r = b.getBoundingClientRect();
+	e.style.left = Math.max(4, Math.min(r.right - w.left - e.offsetWidth + 6, w.width - e.offsetWidth - 8)) + "px";
+	e.style.top = bar.offsetHeight + 3 + "px";
+}
+/* Die Tafel zu einem Symbol: Regler und Schalter. Bleibt offen, bis man daneben klickt, Esc drueckt oder nochmal auf das Symbol. */
+function tafel(b, { titel, el: inhalt, neu }) {
+	popup = document.createElement("div");
+	popup.className = "popup tafel";
+	popup.von = b;
+	popup.neu = neu;
+	popup.setAttribute("role", "dialog");
+	popup.ariaLabel = titel;
+	el("head", titel, popup);
+	popup.append(inhalt);
+	tippe(null);
+	wm.append(popup);
+	unter(popup, b);
+	popup.onkeydown = e => { e.stopPropagation(); if (e.key === "Escape") { schliess(); focus(sel); } };
+	const weg = e => { if (!popup?.contains(e.target) && e.target.closest?.("button") !== b) { schliess(); removeEventListener("pointerdown", weg, true); } };
+	addEventListener("pointerdown", weg, true);
+}
+export function schliess() { popup?.remove(); popup = null; }
 function drawbar() {
 	if (menu) return;
 	const n = clients.filter(visible).length, now = tagset[seltags], i = Math.log2(now);
-	bar.textContent = "";
+	leeren();
 	tags.forEach((t, i) => {
 		const on = now & 1 << i, used = windows(i).length;
 		if (i >= always && !used && !on && !ghost && !names[i]) return;
@@ -275,8 +339,8 @@ function drawbar() {
 	chips = now & now - 1 ? clients.filter(visible).map(c => ({ c, title: c.title, active: true })) : windows(i);
 	chips.forEach((w, k) => el("name" + (w.c === sel && w.active ? " on" : ""), (w.floating ? "□ " : "") + w.title, bar).dataset.k = k);
 	if (!chips.length) el("name", "", bar);
-	const { uhr, werte, ...rest } = texts, da = (uhr + "|" + (werte || "")).split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false);
-	el("status", [...Object.values(rest), ...(aussehen.anzeige === "oben" ? da : [])].filter(Boolean).join(" | "), bar);
+	const { uhr, werte, netz, ...rest } = texts, da = (uhr + "|" + (werte || "")).split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false), oben = aussehen.symbole ? da.filter(t => t === uhr) : da;
+	el("status", [...Object.values(rest), !aussehen.symbole && netz, ...(aussehen.anzeige === "oben" ? oben : [])].filter(Boolean).join(" | "), bar);
 	zeile.textContent = da.join(" | ");
 	zeile.className = aussehen.anzeige;
 	zeile.hidden = !["links", "rechts"].includes(aussehen.anzeige) || !da.length;
@@ -573,7 +637,8 @@ function dmenu() {
 		if (run) apps[run] ? spawn(run) : programme.start(run);
 	};
 	bar.hidden = false;
-	bar.replaceChildren(menu, list);
+	leeren();
+	bar.append(menu, list);
 	menu.oninput = () => { at = 0; draw(); };
 	menu.onblur = () => setTimeout(close, 0);
 	menu.onkeydown = e => {
@@ -644,7 +709,7 @@ wm.addEventListener("pointerdown", e => {
 function anzeigemenu(e) { e.preventDefault(); popmenu("Anzeige", anzeigeitems(mark), e); }
 zeile.addEventListener("contextmenu", anzeigemenu);
 bar.addEventListener("contextmenu", e => {
-	if (!menu && e.target.closest(".status")) return anzeigemenu(e);
+	if (!menu && e.target.closest(".status, .symbole")) return anzeigemenu(e);
 	e.preventDefault();
 	const on = kind(e), it = item(e);              /* Handy: lange druecken statt Rechtsklick */
 	if (e.pointerType === "touch" && (on === "tag" || on === "name")) context(on === "tag" ? 1 << it.dataset.i : chips[it.dataset.k], e);

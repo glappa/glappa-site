@@ -12,6 +12,8 @@ WORKDIR /app
 COPY shellgate/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY shellgate/server.py shellgate/zugang.py ./
+# Gemeinsames Volume, es gehoert displaygate (uid 10001). Hier nur gelesen.
+RUN install -d -o 10001 -m 755 /daten
 
 # Bewusst ROOT (kein USER hier): der gemountete docker.sock ist ohnehin
 # host-root-aequivalent — die In-Container-UID einzuschraenken taeuscht

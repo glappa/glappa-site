@@ -25,6 +25,8 @@ import { BS, DISK, DIR, UserDisk, openbase, grab, done, wrap, unwrap, newkey, me
 import { logo, pc, look, guess, bits, sheet as LOGOS } from "./bilder.js";
 import * as turbo from "./turbo.js";
 import * as server from "./server.js";
+import { fremd, quelle } from "./ton.js";
+import { oeffnen as schluessel } from "./schluessel.js";
 
 const systems = {
 	/* mem: MB Arbeitsspeicher. root: Archiv, das beim ersten Start auf die Platte kommt.
@@ -173,6 +175,23 @@ const state = c => {
 	if (fern(c)) return "aus" + (server.jetzt?.an ? " (läuft noch)" : "") + " · auf dem Server · 🔒";
 	return "aus" + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? " (läuft noch)" : turbine(c) ? " · auf deinem PC" : " · im Browser") + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
+/* Fuer die Symbole in der Leiste (symbole.js): die VMs, die laufen, zuerst die, die man gerade ansieht */
+export function laufende() {
+	const da = m => (sel === m.desk ? 4 : 0) + (m.desk?.tags & seen() ? 2 : 0) + (m.c.id === curid ? 1 : 0);
+	return [...on.values()].filter(m => m.ready).sort((a, b) => da(b) - da(a)).map(m => {
+		const { c } = m, t = Object.fromEntries((m.werte || "").split("|").map(z => z.trim()).filter(Boolean).map(z => [z.split(" ")[0], z])), x = m.mess, nur = k => t[k]?.slice(k.length + 1), pcnetz = turbine(c);
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || fern(c) || !!t.Tor,
+			weg: privat(c) || fern(c) ? "nur über Tor" : pcnetz || m.lan ? "über deinen PC" + (m.netz ? ", " + m.netz.replace("Netz: ", "") : "") : "über den Browser, nur Webseiten",
+			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`, netz: t["↓"], summe: t["Σ"], platte: nur("Platte") },
+			bearbeiten: hier(() => edit(c)), ports: pcnetz && !privat(c) ? hier(() => edit(c)) : undefined,
+			async schalte(an) {
+				try { if (pcnetz || fern(c)) await wirt(c).netz(c.id, an); } catch (e) { return e.message; }
+				m.netzaus = !an;
+			} };
+	});
+}
+/* VM im Browser: ihr Netzwerkkabel. Ist es gezogen (Symbol "Internet"), kommt nichts mehr aus ihr heraus. */
+function kabel(m, net) { const raus = net.send; net.send = function (d) { if (!m.netzaus) return raus.call(this, d); }; }
 /* Was in ihr steckt, auf einen Blick: Kerne, Arbeitsspeicher, Platte. Ist sie an, steht davor, was sie gerade davon
  * braucht (m.mess, von messen() oder aus der VM selbst, stats()). */
 function daten(c) {
@@ -297,7 +316,7 @@ function menu(c) {
 		...(m && m.home != null ? [[`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [["Ausschalten", () => stop(m)]] : []),
 		...(m && nimmt(m) ? [["Dateien hineingeben …", () => waehle1(m)]] : []),
-		...(m?.ton ? [[m.ton.isRunning() ? "Ton aus" : "Ton an", () => m.ton.toggle()]] : []),
+		...(m?.ton ? [[m.ton.stumm ? "Ton an" : "Ton aus", () => m.ton.stumm = !m.ton.stumm]] : []),
 		["Umbenennen …", () => rename(c)],
 		...(c.fluechtig ? [] : fern(c) ? [["Hier abmelden", () => abmelden(c)]] : systems[c.os].engine === "turbo" ? [["Löschen …", () => remove(c)]] : [
 			...(crypto.subtle ? [[c.key ? "Passwort ändern …" : "Mit Passwort verschlüsseln …", () => passwd(c)]] : []),
@@ -903,7 +922,7 @@ async function startturbo(m) {
 	card(m, "Frage das Hilfsprogramm auf deinem PC …");
 	const info = await turbo.frag(true);
 	if (gone()) return;
-	if (!info) throw new Error("Das Hilfsprogramm auf deinem PC antwortet nicht. Ohne es gehen nur die VMs im Browser (Neue VM, dort steht, wie es geht).");
+	if (!info) throw new Error(await darf() || "Das Hilfsprogramm auf deinem PC antwortet nicht. Ohne es gehen nur die VMs im Browser (Neue VM, dort steht, wie es geht).");
 	if (info.fehlt) throw new Error(info.hinweis);
 	if (sys.basis && !info.basen?.[sys.basis]) {
 		if (!info.ladbar?.[sys.basis]) throw new Error(`${sys.name} liegt noch nicht auf deinem PC, und dein Hilfsprogramm kann es nicht laden. Hol dir die neue Fassung (Neue VM, dort steht, wie es geht).`);
@@ -947,6 +966,7 @@ async function startturbo(m) {
 	if (r.ok !== "gestartet") m.kb = null;      /* lief schon: mit welcher Tastatur, weiss man nicht, tasten() stellt sie ein */
 	/* Kann die Leiste hier das dwm in der VM steuern? Das haengt an dem Stand, den sie (jetzt) hat. */
 	if (sys.basis) { const i = await turbo.frag() || info; if (gone()) return; m.kann = !!i.draht?.includes(i.fassungen?.[c.id] || i.basen[sys.basis]); m.alt = !c.fluechtig && !!i.fassungen?.[c.id] && i.fassungen[c.id] !== i.basen[sys.basis]; }
+	m.netzaus = turbo.jetzt?.laufen?.[c.id]?.netz === false;
 	if (info.accel === "tcg" && info.hinweis) note(info.hinweis);
 	await verbinde(m, r.ok === "gestartet");
 	if (gone()) return;
@@ -958,6 +978,16 @@ async function startturbo(m) {
 	if (seen() & m.desk.tags) focus(m.desk);
 }
 /* ── Die VM auf dem Glappa-Server (server.js) ── */
+/* Sie ist mit einem Passkey gesichert: den gibt nur der Tresor (KeePassXC) heraus, nach einem Klick */
+const mitschluessel = (m, text) => new Promise(ok => {
+	m.locked = ok;
+	card(m, text || "Diese VM öffnet sich nur mit ihrem Schlüssel aus KeePassXC.", ["🔑 Mit KeePassXC öffnen", async () => {
+		const fehler = await schluessel();
+		if (m.locked === ok) fehler ? (m.locked = null, mitschluessel(m, fehler).then(ok)) : weiter(m);
+	}]);
+	m.el.querySelector("button").focus();
+	leer.fill();
+});
 async function startserver(m) {
 	const { c } = m, gone = () => on.get(c.id) !== m;
 	m.rfb = null;
@@ -972,11 +1002,13 @@ async function startserver(m) {
 		} catch (e) {
 			if (gone()) return;
 			if (!e.anmelden) throw e;
-			await platteauf(m, "Diese VM liegt auf dem Glappa-Server und braucht ihr Passwort. Dieses Gerät merkt sich die Anmeldung.", "Anmelden");
+			if (await server.nur()) await mitschluessel(m);
+			else await platteauf(m, "Diese VM liegt auf dem Glappa-Server und braucht ihr Passwort. Dieses Gerät merkt sich die Anmeldung.", "Anmelden");
 		}
 		if (gone()) return m.leitung?.zu();
 	}
 	m.steht = true;
+	m.netzaus = server.jetzt?.netz === false;
 	zahlen(c);
 	await verbinde(m);
 	if (gone()) return;
@@ -1272,14 +1304,14 @@ async function verbinde(m, frisch) {
 	m.rfb = await wirt(m.c).bild(box, m.c.id, {
 		ruhe: frisch ? 15000 : 0,
 		mass: privat(m.c) && turbo.privatgroesse,
-		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m); },
+		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
 			m.rfb = null;
+			m.ton?.zu();
 			griff(m);
 			m.el.classList.remove("frei");
 			if (fern(m.c)) {                      /* unterwegs reisst so eine Verbindung schon mal ab */
-				m.ton?.stop();
 				card(m, "Die Verbindung zum Server ist abgerissen, ich versuche es weiter …", ["Ausschalten", () => stop(m)]);
 				const nochmal = () => { if (on.get(m.c.id) === m && !m.rfb) m.steht ? verbinde(m) : setTimeout(nochmal, 1000); };
 				return setTimeout(nochmal, 2000);
@@ -1296,14 +1328,12 @@ async function verbinde(m, frisch) {
 			}
 		},
 	});
+	if (m.turbo?.ton) m.rfb.addEventListener("ton", () => ton(m, m.rfb.ton, 0.06));
 	m.term = { focus: () => m.rfb?.focus(), close() {}, write() {}, resend() {} };
 	say(m, "");
 	griff(m);
 }
-async function ton(m) {
-	m.ton ||= await server.ton(text => status("ton", on.get(m.c.id) === m && m.rfb ? text : ""));
-	if (on.get(m.c.id) === m && m.rfb) m.ton.start();
-}
+const ton = (m, weg, vorlauf) => { m.ton = quelle(m.c.id, m.c.name, weg, vorlauf); };
 /* Tab zu oder neu geladen: die fluechtigen sofort ausschalten. (Das Hilfsprogramm merkt es sonst selbst.) */
 addEventListener("pagehide", () => { for (const m of on.values()) if (fast(m) && m.c.fluechtig) turbo.beende(m.c.id); });
 apps["privat surfen"] = hier(async () => {
@@ -1537,8 +1567,11 @@ async function startown(m, hw) {
 	m.emu.add_listener("screen-set-size", () => setTimeout(d.refit, 0));
 	m.emu.add_listener("emulator-ready", () => {
 		rechenzeit(m);
+		const mx = m.emu.speaker_adapter?.mixer;   /* v86 spielt seinen Ton (Sound Blaster 16) selbst ab, hier nur der Regler */
+		if (mx) m.ton = fremd(m.c.id, m.c.name, v => { mx.gain_left = mx.gain_right = v; mx.update(); });
 		m.emu.keyboard_set_enabled(sel === d);
 		if (m.lan) m.lan.attach(m.emu.network_adapter); else fixnet(m.emu.network_adapter);
+		kabel(m, m.emu.network_adapter);
 	});
 	/* Systeme ohne VMware-Maus brauchen den eingefangenen Zeiger. Esc gibt ihn frei. */
 	m.emu.add_listener("vmware-absolute-mouse", on => m.abs = on);
@@ -1621,6 +1654,7 @@ function wire(m) {
 		m.emu.keyboard_set_enabled(sel === m.desk);
 		m.term.resend();
 		if (m.lan) m.lan.attach(m.emu.network_adapter); else fixnet(m.emu.network_adapter);
+		kabel(m, m.emu.network_adapter);
 	});
 }
 
@@ -1675,6 +1709,7 @@ async function net64(m) {
 	nic.register("net0-receive", b => { if (on.get(m.c.id) === m) m.q.netz(b); });
 	nic.send("net0-mac", MAC);
 	if (m.lan) m.lan.attach(net); else fixnet(net);
+	kabel(m, net);
 	return nic;
 }
 
@@ -1834,6 +1869,7 @@ async function halt(m) {
 	m.locked = null;
 	if (m.starting) status("desk", "");
 	if (m.term) m.term.close();
+	m.ton?.zu();
 	m.draht?.zu();
 	if (m.desk) { unmanage(m.desk); m.desk.el.remove(); }
 	m.shells.forEach(s => s.end());
@@ -1849,8 +1885,6 @@ async function halt(m) {
 	const end = (async () => {
 		if (fern(c)) {
 			m.rfb?.disconnect();
-			m.ton?.stop();
-			status("ton", "");
 			m.leitung?.zu();
 			if (!m.istaus) await server.aus().catch(() => {});
 			m.el.remove();
@@ -2182,7 +2216,7 @@ function serverapps() {
 	const c = () => all.find(fern);
 	if (!c()) return ["server", "server-ton", "server-abmelden"].forEach(n => delete apps[n]);
 	apps["server"] = hier(() => c() && open(c()));
-	apps["server-ton"] = () => { const m = on.get("server"); if (m?.ton) m.ton.toggle(); else note("Ton gibt es, sobald die Server-VM an ist."); };
+	apps["server-ton"] = () => { const m = on.get("server"); if (m?.ton) m.ton.stumm = !m.ton.stumm; else note("Ton gibt es, sobald die Server-VM an ist."); };
 	apps["server-abmelden"] = () => c() && abmelden(c());
 }
 serverapps();

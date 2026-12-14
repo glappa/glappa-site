@@ -21,7 +21,8 @@ COPY displaygate/server.py shellgate/zugang.py ./
 # Kein docker.sock, keine Host-Mounts -> non-root ist hier ein echter,
 # nicht nur symbolischer Gewinn (anders als bei shellgate, s. dessen
 # Dockerfile-Kommentar).
-RUN useradd -m -u 10001 displaygate
+# /daten: das Volume mit den Passkeys, Docker uebernimmt Besitzer und Rechte von hier
+RUN useradd -m -u 10001 displaygate && install -d -o displaygate -m 755 /daten
 USER displaygate
 
 EXPOSE 8766 8767

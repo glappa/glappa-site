@@ -205,6 +205,7 @@ services:
       - SHELL_MAX_CPUS=${SHELL_MAX_CPUS:-2}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - shell-zugang:/daten:ro
     restart: unless-stopped
     logging:
       driver: json-file
@@ -245,6 +246,9 @@ services:
       # fuer die Ausweise (shellgate/zugang.py).
       - SHELL_PASSWORD_HASH=${SHELL_PASSWORD_HASH}
       - SHELL_CONTAINER_NAME=glappa-shell-persistent
+    volumes:
+      # Passkeys (nur ihre oeffentlichen Teile) und das Salz der Ausweise
+      - shell-zugang:/daten
     restart: unless-stopped
     logging:
       driver: json-file
@@ -254,6 +258,8 @@ services:
 
 volumes:
   glappa-downloads:
+  shell-zugang:
+    name: glappa-shell-zugang
   ollama-models:
 
 # glappa-shell-lan wird AUSSERHALB von Compose verwaltet (external: true).

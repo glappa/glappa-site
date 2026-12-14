@@ -179,7 +179,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmatrix \
 #                     & Co. spielen dahin, /etc/glappa/draht gibt den Ton auf
 #                     :5902 weiter (nur internes Docker-Netz), displaygate von
 #                     dort als WebSocket (?chan=audio) an den Browser, ein
-#                     AudioWorklet spielt ihn ab (shell-audio.js).
+#                     AudioWorklet spielt ihn ab (term/ton.js).
 #                     Details/Begruendungen: glappa-pulse.pa.
 # pulseaudio-utils -> pactl/paplay zum Testen in der VM (pactl info,
 #                     pactl list sinks, paplay datei.wav)

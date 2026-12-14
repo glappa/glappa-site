@@ -34,7 +34,7 @@ const farben = t => Object.fromEntries(FARBEN.map((k, i) => [k, THEMEN[t][i]]));
 /* Wo die Anzeige steht (Uhr, CPU ...) und was sie zeigt. Die Werte misst die VM (anzeige), gezeichnet wird in wm.js */
 const ORTE = { oben: "Oben in der Leiste", links: "Unten links", rechts: "Unten rechts", aus: "Aus" };
 const TEILE = { datum: "Datum", uhr: "Uhrzeit", cpu: "CPU", ram: "Arbeitsspeicher", netz: "Internet, gerade", summe: "Internet, insgesamt", platte: "Platz auf der Platte" };
-const VORGABE = { anzeige: "oben", datum: true, uhr: true, cpu: true, ram: true, netz: true, summe: false, platte: false, fit: "fuellen", dunkel: 0, unscharf: 0, zeilen: false, leuchten: true, ...farben("Glappa"), dicke: 1, luecke: 0, ecken: 0, deck: 100, schrift: 16 };
+const VORGABE = { anzeige: "oben", symbole: true, datum: true, uhr: true, cpu: true, ram: true, netz: true, summe: false, platte: false, fit: "fuellen", dunkel: 0, unscharf: 0, zeilen: false, leuchten: true, ...farben("Glappa"), dicke: 1, luecke: 0, ecken: 0, deck: 100, schrift: 16 };
 let a = { ...VORGABE, ...JSON.parse(localStorage.getItem(KEY) || "{}"), schrift: font };
 const merk = () => localStorage.setItem(KEY, JSON.stringify(a));
 let url = null, art = "", fenster = null;     /* art: bild oder video */
@@ -173,7 +173,7 @@ function oeffnen() {
 		el("section", "", el("h4", "", "Thema"), el("div", "themen", ...themen)),
 		el("section", "", el("h4", "", "Farben"), el("div", "farben", farbe("akzent", "Akzent"), farbe("zweit", "Zweite Farbe"), farbe("rahmen", "Rahmen, aktiv"), farbe("ruhe", "Rahmen, ruhig"), farbe("text", "Terminal-Schrift"), farbe("grund", "Grund"))),
 		el("section", "", el("h4", "", "Fenster"), schieber("luecke", "Abstand", 0, 60, 2, px), schieber("dicke", "Rahmen", 0, 10, 1, px), schieber("ecken", "Runde Ecken", 0, 30, 1, px), schieber("deck", "Deckkraft", 40, 100, 1, v => v + " %"), schieber("schrift", "Schriftgröße", 9, 30, 1, px)),
-		el("section", "", el("h4", "", "Anzeige"), el("label", "schieber", el("span", "", "Wo"), wo), el("div", "farben", ...Object.entries(TEILE).map(([k, n]) => haken(k, n))), el("small", "", "CPU, Speicher, Internet und Platte misst Glappa-Linux (64-Bit), wenn es läuft.")),
+		el("section", "", el("h4", "", "Anzeige"), el("label", "schieber", el("span", "", "Wo"), wo), haken("symbole", "Symbole statt Zahlen in der Leiste"), el("div", "farben", ...Object.entries(TEILE).map(([k, n]) => haken(k, n))), el("small", "", "CPU, Speicher, Internet und Platte misst Glappa-Linux (64-Bit), wenn es läuft.")),
 		el("section", "", el("h4", "", "Effekte"), haken("zeilen", "Röhrenbild (Zeilen)"), haken("leuchten", "Neon-Leuchten")),
 		el("footer", "",
 			knopf("Kopieren", () => navigator.clipboard.writeText(JSON.stringify(a)).then(() => melde("Dein Stil ist kopiert. Einfügen geht in jedem anderen Browser."), () => melde("Kopieren ging nicht")), "leise"),
@@ -209,7 +209,7 @@ ondesk(mark => [
 	] : []),
 	[mark(a.zeilen) + "Röhrenbild (Zeilen)", () => setz({ zeilen: !a.zeilen })],
 	[mark(a.leuchten) + "Neon-Leuchten", () => setz({ leuchten: !a.leuchten })],
-], mark => [...orte(mark), ["Zeigen", null], ...Object.entries(TEILE).map(([k, n]) => [mark(a[k]) + n, () => setz({ [k]: !a[k] })])]);
+], mark => [...orte(mark), [mark(a.symbole) + "Symbole statt Zahlen", () => setz({ symbole: !a.symbole })], ["Zeigen", null], ...Object.entries(TEILE).map(([k, n]) => [mark(a[k]) + n, () => setz({ [k]: !a[k] })])]);
 
 stil();
 hole().then(b => b && zeige(b)).catch(() => {});

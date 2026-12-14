@@ -31,6 +31,7 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
                                   Glappa-Linux (64-Bit) nimmt sie ueber seinen Anschluss glappa.post (~/Downloads),
                                   jedes andere System bekommt sie als CD ins Laufwerk, dafuer braucht es nichts
   GET  datei?id=&nr=              eine Datei, die die VM mit "runterladen" herausgibt
+  POST netz   {"id", "an"}        ihr Netzwerkkabel ziehen und wieder stecken
   POST ports  {"id", "ports"}     genau diese Ports der VM unter der Adresse dieses PCs im lokalen Netz oeffnen
 Liegt eine VM auf einer aelteren Grundplatte als der neuesten, bringt umzug() sie beim Einschalten auf deren
 Stand (etc/glappa/umzug darin). Ihre Platte baut weiter auf der alten auf, ID.stand merkt sich den neuen.
@@ -307,9 +308,9 @@ class Turbo:
             return
         r = lauf(w.cmd(['ps', '-eo', 'args']) if w.wsl or not WIN else ['wmic', 'process', 'get', 'commandline'], timeout=20)
         for z in (r.stdout or '').splitlines():
-            m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+) .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
+            m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
             if m and m[1] not in self.vms:
-                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z}
+                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z}
                 if any(f'/basis/{b}-' in z for b in FLUECHTIG):
                     vm['privat'] = True
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
@@ -348,7 +349,7 @@ class Turbo:
         r = lauf(w.cmd(['sh', '-c', 'for p in $(pgrep -f "^[^ ]*qemu-system-x86_64 -name glappa-"); do '
                         'echo "$(cut -d. -f1 /proc/uptime) $(cut -d" " -f14,15,22,24 /proc/$p/stat) $(tr "\\0" " " < /proc/$p/cmdline | cut -c1-400)"; done 2>/dev/null']), timeout=10)
         for z in (r.stdout or '').splitlines():
-            m = re.match(r'(\d+) (\d+) (\d+) (\d+) (\d+) .*?-name glappa-([a-z0-9]+) .*-smp (\d+) -m (\d+)', z)
+            m = re.match(r'(\d+) (\d+) (\d+) (\d+) (\d+) .*?-name glappa-([a-z0-9]+) .*-smp (\d+)\S* -m (\d+)', z)
             vm = m and self.vms.get(m[6])
             if not vm:
                 continue
@@ -366,7 +367,7 @@ class Turbo:
                 del self.vms[i]
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
-                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht'))} for i, vm in self.vms.items()}, 'laden': self.laden, 'isos': isos,
+                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True)} for i, vm in self.vms.items()}, 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
                 'ladbar': {n: mb for n, (_, _, mb) in FERTIG.items() if not self.fassung(n)} if w.qemu else {},
@@ -515,7 +516,7 @@ class Turbo:
             self.umzug(i, d['basis'], geheim)
         with self.lock:
             if i in self.vms and self.lebt(self.vms[i]):
-                return {'ok': 'läuft schon'}
+                return {'ok': 'läuft schon', 'ton': self.vms[i].get('ton')}
             cpus = max(1, min(int(d.get('cpus', 2)), w.kerne))
             alt = d.get('profil') == 'alt'          # 32 Bit: mehr als 3 GB sieht so ein System nicht
             mem = max(32 if alt else 512, min(int(d.get('mem', 2048)), 3072 if alt else 1 << 30, w.ram - 1024))
@@ -552,10 +553,10 @@ class Turbo:
             if geheim:
                 platte += ',encrypt.key-secret=geheim'
             if alt:                         # 32 Bit: ein PC, wie ihn Systeme aus der Zeit kennen
-                geraete = ['-drive', f'file={platte},if=ide,index=0,format=qcow2,discard=unmap,cache=writeback', '-vga', 'std', '-nic', 'user,model=rtl8139']
+                geraete = ['-drive', f'file={platte},if=ide,index=0,format=qcow2,discard=unmap,cache=writeback', '-vga', 'std', '-nic', 'user,id=netz,model=rtl8139']
             elif d.get('profil') == 'kompatibel':
                 geraete = ['-drive', f'file={platte},if=none,id=platte,format=qcow2,discard=unmap,cache=writeback',
-                           '-device', 'ide-hd,drive=platte,bus=ide.0', '-vga', 'std', '-nic', 'user,model=e1000']
+                           '-device', 'ide-hd,drive=platte,bus=ide.0', '-vga', 'std', '-nic', 'user,id=netz,model=e1000']
             else:                           # der Bildschirm so gross wie das Fenster: das meldet die Karte (EDID) als beste Aufloesung
                 try:                        # auf den Punkt genau: meldet noVNC gleich danach eine andere, faellt Linux beim Booten auf 1024 x 768
                     bw, bh = (max(lo, min(int(v), hi)) for v, lo, hi in zip(d.get('bild') or (), (640, 480), (3840, 2160)))
@@ -564,13 +565,17 @@ class Turbo:
                     karte = 'virtio-vga'
                 eigene = ['-drive', f'file={platte},if=virtio,format=qcow2,discard=unmap,cache=writeback']
                 geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else []),
-                           '-device', karte, '-nic', 'user,model=virtio-net-pci']
+                           '-device', karte, '-nic', 'user,id=netz,model=virtio-net-pci']
                 if w.ablage:                # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
                     geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
                                 '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
-            argv = [w.qemu, '-name', f'glappa-{i}', '-machine', 'pc' if alt else 'q35', *hw, '-smp', str(cpus), '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
+            # Eine Soundkarte, ohne eigenen Regler (der stuende sonst auf null). Was sie spielt, holt sich die Webseite ueber VNC (turbo.js tonweg), am PC selbst bleibt es still.
+            # Die anonyme VM bekommt keine: je weniger sie ueber ihre Hardware verraet, desto besser.
+            if not weg:
+                geraete += ['-audiodev', 'none,id=ton', *(['-device', 'AC97,audiodev=ton'] if alt else ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off'])]
+            argv = [w.qemu, '-name', f'glappa-{i}', '-machine', 'pc' if alt else 'q35', *hw, '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     *(['-usb'] if alt else ['-device', 'qemu-xhci']), '-device', 'usb-tablet', '-rtc', 'base=localtime' if d.get('profil') == 'kompatibel' or d.get('uhr') == 'ort' else 'base=utc',
-                    '-vnc', f'127.0.0.1:{n}', '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off']
+                    '-vnc', f'127.0.0.1:{n}' + ('' if weg else ',audiodev=ton'), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off']
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
                 k = w.q('basis', f'{basis}-{v}')
                 extra = ' '.join(t for t in str(d.get('cmdline', '')).split() if re.fullmatch(r'glappa\.[a-z]+=[\w.:+/-]{1,40}', t))
@@ -596,7 +601,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v}
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': not weg}
             if weg:
                 self.vms[i]['privat'] = True
                 self.zuschauen(self.vms[i], sanft=daten)
@@ -609,9 +614,9 @@ class Turbo:
                     return {'fehler': 'Das Passwort der Platte stimmt nicht.' if geheim else 'Die Platte ist verschlüsselt.', 'passwort': True}
                 return {'fehler': 'QEMU: ' + grund}
             if not frei(5900 + n):
-                return {'ok': 'gestartet', 'cpus': cpus, 'mem': mem, 'accel': w.accel}
+                return {'ok': 'gestartet', 'ton': not weg}
             time.sleep(0.25)
-        return {'ok': 'gestartet', 'cpus': cpus, 'mem': mem, 'accel': w.accel}
+        return {'ok': 'gestartet', 'ton': not weg}
 
     def zuschauen(self, vm, i=None, sanft=False):
         """Eine fluechtige oder anonyme VM soll nicht unbemerkt weiterlaufen, wenn der Tab zu ist. Sieht ihr keiner mehr
@@ -812,6 +817,13 @@ class Turbo:
         except OSError:
             pass
 
+    def netz(self, d):
+        vm, an = self.vms.get(str(d.get('id', ''))), bool(d.get('an'))
+        if not vm or self.qmp(vm, ('set_link', {'name': 'netz', 'up': an})) is None:
+            return {'fehler': 'Das geht bei dieser VM erst nach dem nächsten Einschalten.' if vm else 'Die VM ist aus.'}
+        vm['netz'] = an
+        return {'ok': an}
+
     # ── Im lokalen Netz ──
     def ports(self, d):
         vm = self.vms.get(str(d.get('id', '')))
@@ -910,7 +922,7 @@ def handle(h, origin, websocket):
         out = TURBO.info(frage.get('neu') == '1')
     elif was == 'iso' and h.command == 'POST':
         out = TURBO.hochladen(h, frage.get('name', 'eigen.iso'))
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:
