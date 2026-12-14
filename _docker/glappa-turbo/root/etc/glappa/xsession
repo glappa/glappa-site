@@ -1,0 +1,14 @@
+#!/bin/sh
+# Der Desktop von Glappa-Linux (64-Bit): Sternenhimmel, Bild so gross wie das Fenster, dwm. Die Leiste hat
+# die Webseite, dwm haengt ueber /etc/glappa/draht daran.
+# Wer etwas anderes will: ~/.config/glappa/xsession (~/.xsession bringt Alpine schon mit, das ruft nur .xinitrc)
+. /etc/glappa/umgebung
+cd
+[ -e ~/.config/glappa/xsession ] && exec sh ~/.config/glappa/xsession
+kb=$(arg kb); setxkbmap "${kb:-us}"
+xsetroot -cursor_name left_ptr -bitmap /etc/glappa/stars.xbm -fg '#66ccaa' -bg '#000000'
+/etc/glappa/anpassen &
+/etc/glappa/status &
+spice-vdagent -x &      # gemeinsame Zwischenablage mit dem PC (QEMU reicht sie an die Webseite)
+[ -e ~/.config/glappa/still ] || terminal -t Willkommen -e bash -c 'glappa; exec bash' &
+exec dbus-launch --exit-with-session dwm

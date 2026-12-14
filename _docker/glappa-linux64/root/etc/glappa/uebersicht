@@ -1,0 +1,15 @@
+#!/bin/sh
+g='\033[92m' c='\033[96m' y='\033[93m' p='\033[95m' r='\033[0m'
+printf "
+ ${g}GLAPPA 64$r  ${c}Ein 64-Bit-Linux (x86_64). QEMU rechnet es in diesem Browser, nichts davon liegt auf einem Server.$r
+
+  ${y}uname -m$r             zeigt: x86_64
+  ${y}htop$r                 was gerade laeuft
+  ${y}nano datei.txt$r       Text bearbeiten
+  ${y}nnn$r                  Dateien ansehen
+  ${y}sudo apk add python3$r Programme nachinstallieren
+  ${y}glappa$r               diese Uebersicht
+
+  Langsamer als die 32-Bit-VMs und nur mit Shell.
+"
+printf "\n  ${p}Platte$r %s belegt von %s\n\n" $(df -h / | awk 'NR==2{print $3,$2}')

@@ -1,9 +1,9 @@
-# noVNC — VNC-Client fuer desktop.html ("desktop-boot")
+# noVNC — zeigt die Bildschirme der VMs in terminal.html
 
-Wird NUR von `desktop.html` benutzt (GUI-Anzeige der Gast-VM). Zeigt den
-Xvnc-Framebuffer der Gast-VM (siehe `_docker/shellvm/`, `_docker/displaygate/`)
-im Browser an und leitet Maus/Tastatur zurueck — reines RFB-Protokoll ueber
-WebSocket, kein Plugin.
+Wird von `term/turbo.js` geladen: fuer die schnellen VMs (QEMU auf dem PC des
+Besuchers, `tools/vmturbo.py`) und fuer die Server-VM (Xvnc, `_docker/shellvm/`,
+`_docker/displaygate/`). Zeigt ihr Bild im Browser und leitet Maus/Tastatur
+zurueck — reines RFB-Protokoll ueber WebSocket, kein Plugin.
 
 ## Dateien & Herkunft
 

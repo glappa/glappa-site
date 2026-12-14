@@ -1,0 +1,5 @@
+# Glappa-Teil der Shell, fuer jede interaktive bash (/etc/bash.bashrc). ~/.bashrc gehoert dir und kommt danach.
+. /etc/glappa/farben; farben
+# Der Titel des Fensters (oben in der Leiste): der Ordner, und solange etwas laeuft, das Programm
+PS0='\e]0;$(HISTTIMEFORMAT= history 1 | sed "s/^ *[0-9]* *//; s/^sudo *//; s/ .*//")\a'
+PROMPT_COMMAND='printf "\e]0;Terminal %s\a" "${PWD/#$HOME/\~}"'

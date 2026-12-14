@@ -1,0 +1,18 @@
+#!/usr/sbin/nft -f
+# Von aussen kommt nichts herein, nur Antworten auf das, was die VM selbst angefragt hat.
+flush ruleset
+table inet filter {
+	chain input {
+		type filter hook input priority 0; policy drop;
+		ct state established,related accept
+		iif lo accept
+		udp dport 68 accept
+		icmp type echo-request limit rate 5/second accept
+	}
+	chain forward {
+		type filter hook forward priority 0; policy drop;
+	}
+	chain output {
+		type filter hook output priority 0; policy accept;
+	}
+}

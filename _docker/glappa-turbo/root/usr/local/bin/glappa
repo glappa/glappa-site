@@ -1,0 +1,36 @@
+#!/bin/sh
+# glappa        diese Uebersicht (hoechstens 60 Zeichen breit: passt auch neben ein zweites Fenster)
+g='\033[92m' c='\033[96m' y='\033[93m' p='\033[95m' r='\033[0m'
+ram=$(awk '/MemTotal/ { printf "%.1f", $2 / 1048576 }' /proc/meminfo)
+printf "
+ ${g}GLAPPA 64$r  ${c}64 Bit auf deinem PC: $(nproc) Kerne, $ram GB$r
+
+  ${y}Alt+w$r               Firefox
+  ${y}Alt+Umschalt+w$r      Firefox über Tor (${y}anonym$r)
+  ${y}Alt+Umschalt+Enter$r  Terminal
+  ${y}Alt+p$r               Programm starten
+  ${y}Alt+e$r               Dateien (nnn)
+  ${y}Druck$r, ${y}Alt+Druck$r    Bildschirmfoto, Ausschnitt
+  ${y}Alt+1 … 9$r           Desktops, mit Umschalt: Fenster dorthin
+                      oder sein Schild oben auf die Zahl ziehen
+  ${y}Alt+Umschalt+c$r      Fenster schließen
+  ${y}Umschalt+Bild↑$r      im Terminal zurück, auch Mausrad
+  ${y}Strg+Umschalt+C$r, ${y}V$r  kopieren, einfügen, auch vom PC
+  ${y}Dateien$r             vom PC ins Fenster ziehen (~/Downloads)
+  ${y}runterladen ..$r      Datei aus der VM an den PC
+  ${y}netz$r                im lokalen Netz erreichbar machen
+  ${y}Rechtsklick$r         auf den Hintergrund: Bild, Video, Farben …
+  ${y}Strg+Alt+G$r          Tasten an die Webseite zurückgeben
+
+ ${p}Privatsphäre ab Werk$r
+  Firefox ohne Telemetrie, mit uBlock Origin, nur HTTPS.
+  Gesucht wird mit search.glappa.de, DNS geht verschlüsselt,
+  von außen kommt nur herein, was du mit ${y}netz$r öffnest.
+  ${y}anonym$r ist kein Tor-Browser:
+  Wer anonym sein muss, nimmt den von torproject.org.
+
+  ${y}sudo apk add ..$r   Programm installieren
+  ${y}sudo apk upgrade$r  alles aktualisieren, auch Firefox
+  ${y}htop  neofetch  geheim  spurlos  passwort$r
+
+"

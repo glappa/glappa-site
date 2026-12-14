@@ -1,0 +1,306 @@
+"""Haengt die VM aus terminal.html ans lokale Netz:  python vmnetz.py      (Strg+C beendet)
+
+Ein Browser darf weder lauschen noch rohe Verbindungen aufbauen. Das macht dieses Programm
+fuer ihn, mehr nicht, und es braucht nur Python, keine Admin-Rechte:
+  * Die VM kommt mit TCP ueberall hin: https, ssh, git, Geraete im eigenen Netz.
+  * Jeder Port, auf dem in der VM jemand lauscht, ist unter der Adresse dieses PCs offen,
+    auf allen Geraeten im lokalen Netz. Schliesst sich die VM, ist alles wieder zu.
+
+Wer darf: nur Seiten aus ERLAUBT. Andere Seiten im selben Browser werden abgewiesen, sonst
+koennte jede Webseite ueber diesen PC ins lokale Netz. Gelauscht wird nur auf der Adresse im
+lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche erkannt wird.
+
+Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
+Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
+import base64, hashlib, http.server, json, os, queue, re, socket, struct, subprocess, sys, threading
+
+PORT = 8087
+ERLAUBT = {'https://home.glappa.de', 'https://glappa.de', 'https://www.glappa.de'}
+OPEN, DATA, ACK, CLOSE, LISTEN, SHUT = 1, 2, 3, 4, 5, 6
+FENSTER = 256 * 1024                     # so viel darf unterwegs sein, bis die VM nachkommt
+
+
+def lan_ip():
+    """Adresse im lokalen Netz: die mit einem Router dahinter, aber nicht die vom VPN."""
+    if os.environ.get('GLAPPA_LAN_IP'):
+        return os.environ['GLAPPA_LAN_IP']
+    if sys.platform == 'win32':
+        cmd = ("Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | "
+               "ForEach-Object { $_.InterfaceAlias + '|' + $_.InterfaceDescription + '|' + @($_.IPv4Address)[0].IPAddress }")
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', cmd], capture_output=True, text=True,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        found = [l.split('|') for l in out.splitlines() if l.count('|') == 2]
+        real = [f for f in found if not re.search(r'vpn|mullvad|wireguard|wintun|tap|tailscale|zerotier|vethernet|virtualbox|vmware', (f[0] + f[1]).lower())]
+        if real or found:
+            return (real or found)[0][2]
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('192.0.2.1', 9))      # schickt nichts, fragt nur nach dem Weg
+        return s.getsockname()[0]
+    except OSError:
+        return '127.0.0.1'
+
+
+def dns(q):
+    """Antwort auf eine DNS-Anfrage der VM. Gefragt wird das Betriebssystem dieses PCs."""
+    end = 12
+    while q[end]:
+        end += q[end] + 1
+    name = b'.'.join(_labels(q[12:end])).decode('ascii', 'replace')
+    kind = struct.unpack('>H', q[end + 1:end + 3])[0]
+    ips, code = [], 0
+    if kind == 1:
+        try:
+            ips = list(dict.fromkeys(a[4][0] for a in socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)))[:8]
+        except socket.gaierror:
+            code = 3
+    head = q[:2] + struct.pack('>HHHHH', 0x8180 | code, 1, len(ips), 0, 0)
+    return head + q[12:end + 5] + b''.join(b'\xc0\x0c' + struct.pack('>HHIH', 1, 1, 60, 4) + socket.inet_aton(i) for i in ips)
+
+
+def _labels(b):
+    while b:
+        yield b[1:b[0] + 1]
+        b = b[b[0] + 1:]
+
+
+class WebSocket:
+    """Gerade genug WebSocket fuer einen Browser gegenueber."""
+    def __init__(self, sock, rfile):
+        self.sock, self.rfile, self.lock = sock, rfile, threading.Lock()
+
+    def send(self, data, kind=2):
+        n = len(data)
+        head = bytes([0x80 | kind]) + (bytes([n]) if n < 126 else b'\x7e' + struct.pack('>H', n) if n < 65536 else b'\x7f' + struct.pack('>Q', n))
+        with self.lock:
+            self.sock.sendall(head + data)
+
+    def read(self, n):
+        b = self.rfile.read(n)
+        if len(b) < n:
+            raise ConnectionError
+        return b
+
+    def recv(self):
+        whole = b''
+        while True:
+            a, b = self.read(2)
+            n = b & 127
+            if n > 125:
+                n = struct.unpack('>H' if n == 126 else '>Q', self.read(2 if n == 126 else 8))[0]
+            if n > 1 << 24 or not b & 128:
+                raise ConnectionError
+            mask, data = self.read(4), self.read(n)
+            data = (int.from_bytes(data, 'big') ^ int.from_bytes((mask * (n // 4 + 1))[:n], 'big')).to_bytes(n, 'big')
+            if a & 15 == 8:
+                raise ConnectionError
+            if a & 15 == 9:
+                self.send(data, 10)
+            elif a & 15 < 3:
+                whole += data
+                if a & 128:
+                    return whole
+
+
+class Strom:
+    """Eine TCP-Verbindung. Senden und Empfangen laufen getrennt, damit sich nichts verklemmt."""
+    def __init__(self, netz, nr):
+        self.netz, self.nr, self.sock, self.out = netz, nr, None, queue.Queue()
+        self.offen, self.platz = 0, threading.Condition()
+
+    def start(self, sock):
+        self.sock = sock
+        sock.settimeout(None)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        threading.Thread(target=self.lesen, daemon=True).start()
+        self.schreiben()
+
+    def verbinden(self, host, port):
+        try:
+            self.start(socket.create_connection((host, port), 15))
+        except OSError:
+            self.netz.zu(self.nr)
+
+    def lesen(self):
+        try:
+            while data := self.sock.recv(32768):
+                with self.platz:
+                    self.platz.wait_for(lambda: self.offen < FENSTER or self.nr not in self.netz.stroeme)
+                    self.offen += len(data)
+                self.netz.frame(DATA, self.nr, data)
+        except OSError:
+            pass
+        self.netz.zu(self.nr)
+
+    def schreiben(self):
+        try:
+            while (data := self.out.get()) is not None:
+                self.sock.sendall(data) if data else self.sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    def ack(self, n):
+        with self.platz:
+            self.offen -= n
+            self.platz.notify()
+
+    def ende(self):
+        self.out.put(None)
+        with self.platz:
+            self.platz.notify()
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+
+
+class Netz:
+    """Eine VM, also ein WebSocket mit vielen Verbindungen darin."""
+    def __init__(self, ws):
+        self.ws, self.stroeme, self.tueren, self.nr, self.lock = ws, {}, {}, 0, threading.Lock()
+        self.ip = lan_ip()
+
+    def frame(self, kind, nr, data=b''):
+        try:
+            self.ws.send(struct.pack('<BI', kind, nr) + data)
+        except OSError:
+            pass
+
+    def zu(self, nr):
+        if s := self.stroeme.pop(nr, None):
+            s.ende()
+            self.frame(CLOSE, nr)
+
+    def lauschen(self, ports):
+        for p in set(self.tueren) - set(ports):
+            self.tueren.pop(p).close()
+        for p in sorted(set(ports) - set(self.tueren)):
+            for aussen in (p, p + 10000, 0):     # belegt: 22 liegt dann auf 10022
+                t = socket.socket()
+                try:
+                    if sys.platform == 'win32':
+                        t.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    else:
+                        t.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    t.bind((self.ip, aussen if aussen < 65536 else 0))
+                    t.listen(16)
+                    self.tueren[p] = t
+                    threading.Thread(target=self.tuer, args=(t, p), daemon=True).start()
+                    break
+                except OSError:
+                    t.close()
+        offen = {p: t.getsockname()[1] for p, t in self.tueren.items()}
+        print('VM im Netz:', self.ip, ' '.join(f'{p}->{a}' for p, a in offen.items()) or '(kein Dienst)', flush=True)
+        self.ws.send(json.dumps({'ip': self.ip, 'ports': offen}).encode(), 1)
+
+    def tuer(self, t, port):
+        while True:
+            try:
+                sock, _ = t.accept()
+            except OSError:
+                return
+            with self.lock:
+                self.nr += 2
+                s = self.stroeme[self.nr] = Strom(self, self.nr)
+            self.frame(OPEN, s.nr, struct.pack('<H', port))
+            threading.Thread(target=s.start, args=(sock,), daemon=True).start()
+
+    def laufen(self):
+        try:
+            while True:
+                f = self.ws.recv()
+                kind, nr = struct.unpack('<BI', f[:5])
+                data, s = f[5:], self.stroeme.get(nr)
+                if kind == OPEN and not s:
+                    s = self.stroeme[nr] = Strom(self, nr)
+                    threading.Thread(target=s.verbinden, args=(data[2:].decode(), struct.unpack('<H', data[:2])[0]), daemon=True).start()
+                elif kind == LISTEN:
+                    self.lauschen(struct.unpack(f'<{len(data) // 2}H', data))
+                elif s and kind == DATA:
+                    s.out.put(data)
+                elif s and kind == ACK:
+                    s.ack(struct.unpack('<I', data)[0])
+                elif s and kind == SHUT:
+                    s.out.put(b'')
+                elif s and kind == CLOSE:
+                    self.stroeme.pop(nr, None)
+                    s.ende()
+        except (OSError, struct.error):
+            pass
+        for t in self.tueren.values():
+            t.close()
+        for nr in list(self.stroeme):
+            self.stroeme.pop(nr).ende()
+        print('VM im Netz: getrennt', flush=True)
+
+
+def upgrade(h):
+    """Aus der HTTP-Anfrage einen WebSocket machen"""
+    key = base64.b64encode(hashlib.sha1((h.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
+    h.connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + key + b'\r\n\r\n')
+    h.close_connection = True
+    return WebSocket(h.connection, h.rfile)
+
+
+def handle(h, erlaubt):
+    """Alles unter /netz/ fuer einen BaseHTTPRequestHandler. False: gehoert nicht hierher."""
+    if not h.path.startswith('/netz/'):
+        return False
+    origin = h.headers.get('Origin')
+    # Ohne Origin kommt nur die eigene Seite (GET auf denselben Server)
+    if origin not in erlaubt and not (origin is None and h.headers.get('Sec-Fetch-Site') == 'same-origin'):
+        h.close_connection = True
+        h.send_error(403)
+        return True
+    if h.path.startswith('/netz/turbo/'):        # schnelle VMs: echtes QEMU auf diesem PC (vmturbo.py daneben)
+        try:
+            import vmturbo
+        except ImportError:
+            h.send_error(404)
+            return True
+        vmturbo.handle(h, origin, upgrade)
+        return True
+    if h.path == '/netz/tcp' and h.headers.get('Upgrade', '').lower() == 'websocket':
+        Netz(upgrade(h)).laufen()
+        return True
+    body = h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 4096))
+    if h.command == 'OPTIONS':
+        out = b''
+    elif h.path == '/netz/info':
+        out = json.dumps({'netz': 1}).encode()
+    elif h.path == '/netz/dns' and len(body) > 16:
+        try:
+            out = dns(body)
+        except (IndexError, struct.error):
+            out = b''
+    else:
+        h.send_error(404)
+        return True
+    h.send_response(200)
+    h.send_header('Content-Length', str(len(out)))
+    h.send_header('Access-Control-Allow-Origin', origin or 'null')
+    h.send_header('Access-Control-Allow-Private-Network', 'true')
+    h.send_header('Cross-Origin-Resource-Policy', 'cross-origin')
+    h.end_headers()
+    h.wfile.write(out)
+    return True
+
+
+if __name__ == '__main__':
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def do_GET(self):
+            handle(self, ERLAUBT) or self.send_error(404)
+
+        do_POST = do_OPTIONS = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    print(f'Bereit. VMs aus terminal.html haengen jetzt an diesem PC ({lan_ip()}). Strg+C beendet.', flush=True)
+    try:
+        http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+    except KeyboardInterrupt:
+        pass

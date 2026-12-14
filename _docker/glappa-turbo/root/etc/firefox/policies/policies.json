@@ -1,0 +1,52 @@
+{
+  "policies": {
+    "RequestedLocales": ["de", "en-US"],
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DisableFeedbackCommands": true,
+    "DisableFirefoxAccounts": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "OfferToSaveLogins": false,
+    "HttpsOnlyMode": "force_enabled",
+    "EnableTrackingProtection": { "Value": true, "Locked": false, "Cryptomining": true, "Fingerprinting": true, "EmailTracking": true },
+    "Cookies": { "Behavior": "reject-tracker-and-partition-foreign", "Locked": false },
+    "DNSOverHTTPS": { "Enabled": false, "Locked": true },
+    "FirefoxSuggest": { "WebSuggestions": false, "SponsoredSuggestions": false, "ImproveSuggest": false, "Locked": true },
+    "FirefoxHome": { "Search": true, "TopSites": false, "SponsoredTopSites": false, "Highlights": false, "Pocket": false, "SponsoredPocket": false, "Snippets": false, "Locked": true },
+    "UserMessaging": { "WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "UrlbarInterventions": false, "SkipOnboarding": true, "MoreFromMozilla": false, "Locked": true },
+    "SearchSuggestEnabled": false,
+    "SearchEngines": {
+      "Add": [{ "Name": "Glappa Suche", "URLTemplate": "https://search.glappa.de/search?q={searchTerms}", "Method": "GET", "Alias": "g", "Description": "SearXNG auf glappa.de: ohne Konto, ohne Profil" }],
+      "Default": "Glappa Suche",
+      "Remove": ["Google", "Bing", "Amazon.com", "Amazon.de", "eBay", "Ecosia", "Perplexity"]
+    },
+    "Homepage": { "URL": "https://search.glappa.de/", "StartPage": "homepage" },
+    "ExtensionSettings": {
+      "uBlock0@raymondhill.net": { "installation_mode": "force_installed", "install_url": "file:///usr/share/glappa/ublock.xpi", "private_browsing": true },
+      "langpack-de@firefox.mozilla.org": { "installation_mode": "normal_installed", "install_url": "file:///usr/share/glappa/deutsch.xpi" }
+    },
+    "Preferences": {
+      "browser.contentblocking.category": { "Value": "strict", "Status": "default" },
+      "privacy.fingerprintingProtection": { "Value": true, "Status": "default" },
+      "privacy.globalprivacycontrol.enabled": { "Value": true, "Status": "default" },
+      "media.peerconnection.enabled": { "Value": false, "Status": "default" },
+      "geo.enabled": { "Value": false, "Status": "default" },
+      "network.prefetch-next": { "Value": false, "Status": "default" },
+      "network.dns.disablePrefetch": { "Value": true, "Status": "default" },
+      "network.predictor.enabled": { "Value": false, "Status": "default" },
+      "network.http.speculative-parallel-limit": { "Value": 0, "Status": "default" },
+      "browser.safebrowsing.downloads.remote.enabled": { "Value": false, "Status": "default" },
+      "browser.urlbar.speculativeConnect.enabled": { "Value": false, "Status": "default" },
+      "browser.send_pings": { "Value": false, "Status": "default" },
+      "browser.newtabpage.activity-stream.feeds.telemetry": { "Value": false, "Status": "locked" },
+      "browser.ping-centre.telemetry": { "Value": false, "Status": "locked" },
+      "dom.private-attribution.submission.enabled": { "Value": false, "Status": "locked" },
+      "gfx.webrender.software": { "Value": true, "Status": "default" },
+      "general.smoothScroll": { "Value": false, "Status": "default" }
+    }
+  }
+}

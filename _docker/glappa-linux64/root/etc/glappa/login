@@ -1,0 +1,4 @@
+#!/bin/sh
+# Nach exit sagt sie der Seite (OSC 7771, siehe stat), dass ihr Reiter zu kann
+/bin/login -f user
+sync; printf '\033]7771;zu\007'

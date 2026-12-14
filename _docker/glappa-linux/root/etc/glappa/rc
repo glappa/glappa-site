@@ -1,0 +1,44 @@
+#!/bin/sh
+# Start: so wenig wie moeglich, damit der Prompt schnell steht.
+PATH=/usr/local/lib/glappa/bin:/sbin:/bin:/usr/sbin:/usr/bin
+arg() { sed -n "s/.*glappa\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+mkdir -p /dev/pts /dev/shm; mount -t devpts -o gid=5,mode=620 devpts /dev/pts; mount -t tmpfs tmpfs /dev/shm; mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /run
+chmod 1777 /tmp /dev/shm; mkdir -p /run/lock
+mount -o remount,rw / 2>/dev/null
+# Der Name der VM aus der Webseite, so steht er im Prompt
+n=$(arg name); n=${n:-glappa}; hostname "$n"; echo "$n" > /etc/hostname; printf '127.0.0.1 localhost %s\n' "$n" > /etc/hosts
+chmod 666 /dev/ttyS0
+# Ohne doas gehen weder sudo noch startx. Was ein Paket oder ein Versehen daran
+# verstellt hat, wird bei jedem Start wieder gerade gerueckt.
+[ -e /etc/alpine-release ] && {
+	mkdir -p /etc/doas.d; chmod 755 / /etc /etc/doas.d /usr/local/bin; chown 0:0 /usr/bin/doas; chmod 4755 /usr/bin/doas
+	f=/etc/doas.d/glappa.conf; r='permit nopass :wheel
+permit nopass user'
+	[ "$(cat $f 2>/dev/null)" = "$r" ] || echo "$r" > $f; chown 0:0 $f; chmod 600 $f
+}
+# Geaendertes zuegig auf die Platte, sonst fehlt es nach dem Schliessen des Tabs
+echo 100 > /proc/sys/vm/dirty_writeback_centisecs; echo 100 > /proc/sys/vm/dirty_expire_centisecs
+mount -t 9p -o trans=virtio,version=9p2000.L,access=any host9p /mnt/austausch 2>/dev/null
+chgrp input /dev/input/event* 2>/dev/null; chmod 660 /dev/input/event* 2>/dev/null
+# Firefox und andere fragen ueber DBus nach der Kennung des Rechners
+[ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+date -s "@$(arg time)" >/dev/null 2>&1; tz=$(arg tz); [ -n "$tz" ] && echo "export TZ='$tz'" > /run/tz
+# modesetting kann die Aufloesung im Betrieb aendern, die Webseite passt sie dem Fenster an (ctl groesse)
+drv=fbdev; [ -e /dev/dri/card0 ] && drv=modesetting
+sed -e "s/@KB@/$(arg kb)/" -e "s/@DRV@/$drv/" /etc/glappa/xorg.conf > /run/xorg.conf
+# Netz: gibt es nur fuer HTTP, der Browser holt die Seiten. Pakete kommen ueber
+# die Spiegel-Pfade der Webseite (Apache reicht sie an die Originale weiter).
+# netz=voll: auf dem PC laeuft tools/vmnetz.py, dann geht alles wie bei einem normalen Rechner.
+ip link set lo up; ip link set eth0 up 2>/dev/null && { ip addr add 192.168.86.100/24 dev eth0; ip route add default via 192.168.86.1; }
+echo nameserver 192.168.86.1 > /etc/resolv.conf
+m=http://$(arg mirror); a=$m; u=$m; deb=$m
+[ "$(arg netz)" = voll ] && a=http://dl-cdn.alpinelinux.org u=http://archive.ubuntu.com deb=http://deb.debian.org
+case "$(arg os)" in
+# dazu das eigene kleine Repository mit neofetch (siehe Dockerfile), sein Schluessel kommt jedes Mal frisch
+glappa) cp /etc/glappa/apk/glappa.rsa.pub /etc/apk/keys/ 2>/dev/null
+	printf "$a/alpine/v3.22/main\n$a/alpine/v3.22/community\n/etc/glappa/apk\n" > /etc/apk/repositories ;;
+ubuntu) for s in bionic bionic-updates bionic-security; do echo "deb $u/ubuntu $s main universe"; done > /etc/apt/sources.list ;;
+debian) rm -f /etc/apt/sources.list.d/debian.sources
+	printf "deb $deb/debian bookworm main\ndeb $deb/debian bookworm-updates main\ndeb $deb/debian-security bookworm-security main\n" > /etc/apt/sources.list ;;
+esac
+exit 0

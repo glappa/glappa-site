@@ -1,0 +1,54 @@
+#!/bin/sh
+# startx        Desktop nach vorn holen. Im Glappa-Linux laeuft er seit dem Einschalten.
+# startx still  nur dafuer sorgen, dass er laeuft      startx auto  beim Einschalten
+# Andere Oberflaeche: ihren Startbefehl nach ~/.xsession schreiben, z.B.
+#   sudo apt install xfce4 && echo startxfce4 > ~/.xsession
+show() { [ "$1" ] || echo gui > /dev/ttyS0; }
+up() { [ -e /tmp/.X11-unix/X0 ]; }
+up && { show "$1"; exit 0; }
+[ "$(id -u)" = 0 ] || {
+	# Starten muss ihn root. ctl ist root: die Webseite gibt ihm Bescheid, ganz ohne sudo.
+	[ -e /usr/lib/xorg/Xorg ] || [ -e /usr/libexec/Xorg ] || [ -e /usr/lib/Xorg ] || exec sudo /usr/local/bin/startx "$1"
+	echo "gui start" > /dev/ttyS0
+	i=0; until up || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done
+	up || { echo "Der Desktop startet nicht: $(grep -m 1 '(EE)' /tmp/x.log)" >&2; exit 1; }
+	show "$1"; exit 0
+}
+x() { for f in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/lib/Xorg; do [ -x $f ] && echo $f && return; done; }
+[ "$(x)" ] || {
+	[ "$1" = auto ] && exit 0
+	echo "Der Desktop wird einmalig nachinstalliert ..."
+	export DEBIAN_FRONTEND=noninteractive
+	apt-get install -y --no-install-recommends xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev \
+		x11-xserver-utils x11-apps x11-xkb-utils fonts-terminus-otb dwm stterm suckless-tools ||
+	apt-get install -y --no-install-recommends xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev \
+		x11-xserver-utils x11-apps x11-xkb-utils xfonts-terminus dwm stterm suckless-tools || exit 1
+}
+mkdir /run/startx 2>/dev/null || {           # ein anderer ist schon dabei
+	i=0; until up || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done
+	show "$1"; up; exit
+}
+for e in /sys/class/input/event*; do
+	n=$(cat "$e/device/name"); a=$(cat "$e/device/capabilities/abs"); d=/dev/input/${e##*/}
+	case "$n:$a" in
+	*eyboard*:*) ln -sf "$d" /dev/input/kbd ;;
+	*:0)         ln -sf "$d" /dev/input/mouse ;;
+	*)           ln -sf "$d" /dev/input/abs ;;      # zeigt dahin, wo auch der Zeiger im Browser ist
+	esac
+done
+[ -e /dev/input/abs ] || ln -sf mouse /dev/input/abs
+mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
+# -nocursor: den Mauszeiger zeigt der Browser, der ist schneller als die VM
+[ -e /usr/lib/xorg/modules/drivers/modesetting_drv.so ] || sed -i 's/"modesetting"/"fbdev"/' /run/xorg.conf
+xstart() {
+	"$(x)" :0 -ac -nolisten tcp -nocursor -config /run/xorg.conf vt7 >/tmp/x.log 2>&1 & p=$!
+	i=0; until up || [ $i -ge 300 ] || ! kill -0 $p 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+	up
+}
+# Klappt modesetting nicht, tut es das alte fbdev auch (nur ohne Groesse aendern)
+xstart || { grep -q '"modesetting"' /run/xorg.conf && sed -i 's/"modesetting"/"fbdev"/' /run/xorg.conf && xstart; }
+rmdir /run/startx
+up || { echo "Der Desktop startet nicht: $(grep -m 1 '(EE)' /tmp/x.log)" >&2; exit 1; }
+su user -c "DISPLAY=:0 /etc/glappa/xsession $1" >/tmp/xsession.log 2>&1 &
+echo desktop > /dev/ttyS0
+show "$1"

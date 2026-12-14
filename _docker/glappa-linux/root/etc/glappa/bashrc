@@ -1,0 +1,39 @@
+# Glappa-Teil der Shell. ~/.bashrc gehoert dir.
+# Ein Leerzeichen vor dem Befehl, und er steht nicht im Verlauf (ignoreboth).
+[ -n "$PS1" ] || return
+. /etc/glappa/umgebung
+HISTCONTROL=ignoreboth HISTSIZE=2000
+PROMPT_COMMAND='history -a'
+shopt -s histappend checkwinsize globstar
+export GPG_TTY=$(tty)
+PS1='\[\e[96m\]\u@\h\[\e[0m\]:\[\e[93m\]\w\[\e[95m\]\$\[\e[0m\] '
+alias ls='ls --color=auto' ll='ls -l' la='ls -la' grep='grep --color=auto' ..='cd ..'
+command -v sudo >/dev/null || alias sudo=doas
+# Programme mit Fenstern holen den Desktop von selbst und laufen im Hintergrund, damit
+# die Shell frei bleibt. Erkannt wird, ob das Programm (oder das Skript) eine
+# X-Bibliothek nennt; das Ergebnis merkt sich G. extdebug: Rueckgabe 1 heisst, dass
+# bash den Befehl selbst nicht mehr ausfuehrt. Mit `command xcalc` geht es wie ueblich.
+declare -A G
+gui() {
+	local c=${1%% *} f
+	case $c in sudo|nohup|exec|time) c=${1#* }; c=${c%% *} ;; esac
+	[ "${G[$c]}" ] || { f=$(type -P "$c") && grep -qE 'libX11|libImlib2|libgtk|libQt|libxcb|libfltk' "$f" 2>/dev/null && G[$c]=1 || G[$c]=0; }
+	[ "${G[$c]}" = 1 ] || return 0
+	# Grosse Browser brauchen viel Arbeitsspeicher, sonst steht die ganze VM. Einstellen laesst er sich
+	# auf der Webseite (Alt+1, bei der VM auf ⋮, Bearbeiten). `command firefox` startet ihn trotzdem.
+	case $c in firefox|firefox-esr|falkon|epiphany|qutebrowser|chromium)
+		local m=$(awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
+		[ "$m" -ge 900 ] || { printf '%s braucht mindestens 1 GB Arbeitsspeicher, diese VM hat %s MB.\nMehr gibt es auf der Webseite: Alt+1, bei der VM auf ⋮, „Bearbeiten …“, 1 GB wählen, dann aus- und wieder einschalten.\nViel schneller geht netsurf: sudo apk add netsurf\n' "$c" "$m" >&2; return 1; } ;;
+	esac
+	startx still || return 1
+	# Meldungen nur zeigen, wenn es gleich wieder abstuerzt
+	( { s=$SECONDS; eval "$1" < /dev/null 2> "/tmp/$c.log" || [ $((SECONDS - s)) -gt 3 ] || tail -n 3 "/tmp/$c.log"; } & )
+	local t=$(sed -n 's/.*glappa\.tag=\([0-9]*\).*/\1/p' /proc/cmdline)
+	case $(tty) in /dev/hvc*) echo "$c öffnet sich auf dem Desktop (oben die ${t:-3}, Alt+${t:-3})." ;; esac
+	return 1
+}
+shopt -s extdebug; set +T
+trap 'case $BASH_COMMAND in startx*|add-shell*|glappa*|history*|command*|*=*) ;; *) gui "$BASH_COMMAND" ;; esac' DEBUG
+
+[ "$(tty)" = /dev/hvc0 ] && [ "$SHLVL" = 1 ] && glappa
+true

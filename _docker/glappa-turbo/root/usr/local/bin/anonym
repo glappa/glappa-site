@@ -1,0 +1,12 @@
+#!/bin/bash
+# anonym        ein zweiter Firefox, der nur ueber Tor ins Netz geht: eigenes Profil, immer privat,
+#               gegen Wiedererkennung gehaertet. Alt+Umschalt+w.     anonym aus: Tor wieder stoppen
+# Ehrlich gesagt: Das ist kein Tor-Browser. Der ist noch genauer gegen Wiedererkennung gebaut.
+# Wer wirklich anonym sein muss, nimmt den Tor-Browser von torproject.org.
+if [ "$1" = aus ]; then doas /etc/glappa/tordienst aus; exit; fi
+p=~/.mozilla/anonym
+mkdir -p "$p"
+cp /etc/glappa/anonym.js "$p/user.js"
+doas /etc/glappa/tordienst an           # laeuft er schon, tut das nichts
+for i in $(seq 120); do (echo > /dev/tcp/127.0.0.1/9050) 2>/dev/null && break; sleep 0.5; done
+exec firefox-esr --no-remote --profile "$p" "${1:-https://check.torproject.org/}"

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Fuer die Leiste der Webseite
+while sleep 2; do
+	p=$(cat /run/torstand 2>/dev/null)
+	[ "$p" = 100 ] && t='Tor verbunden' || t="Tor verbindet ${p:-0} %"
+	[ -e /run/daten ] && s='deine Dateien sind verschlüsselt' || s='nichts wird gespeichert'
+	echo "stat $t | $s" > /run/glappa/raus
+done

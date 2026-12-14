@@ -1,0 +1,12 @@
+# Fuer die Shell im anonymen System (nur mit Speicher, siehe daten). ~/.bashrc gehoert dir.
+[ -n "$PS1" ] || return
+. /etc/glappa/umgebung
+. /etc/glappa/farben; farben
+# curl, gpg und andere, die sich daran halten, gehen ueber Tor. Alle anderen kommen gar nicht hinaus.
+export all_proxy=socks5h://127.0.0.1:9050 HTTP_PROXY= HTTPS_PROXY=
+HISTFILE= HISTSIZE=2000
+shopt -s checkwinsize globstar
+PS0='\e]0;$(HISTTIMEFORMAT= history 1 | sed "s/^ *[0-9]* *//; s/ .*//")\a'
+PS1='\[\e]0;Terminal \w\a\]\[\e[95m\]anonym\[\e[0m\]:\[\e[93m\]\w\[\e[95m\]\$\[\e[0m\] '
+alias ls='ls --color=auto' ll='ls -l' la='ls -la' grep='grep --color=auto' ..='cd ..'
+true

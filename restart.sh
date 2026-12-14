@@ -328,7 +328,7 @@ build_shell_guest_image() {
     [ "$COMPOSE" = "$VPS_COMPOSE" ] || return 0
     [ -f "_docker/shellvm/Dockerfile" ] || return 0
     say "baue Gast-Image glappa-shellvm:latest (real-shell)..."
-    if $SUDO docker build -t glappa-shellvm:latest _docker/shellvm; then
+    if $SUDO docker build -t glappa-shellvm:latest -f _docker/shellvm/Dockerfile _docker; then
         ok "Gast-Image glappa-shellvm:latest gebaut"
     else
         warn "Gast-Image-Build fehlgeschlagen — real-shell startet keine Sitzungen (ImageNotFound)."

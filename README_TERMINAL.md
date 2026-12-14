@@ -1,118 +1,381 @@
-# 🖥️ HACKER TERMINAL - GLAPPA
+# 🖥️ GLAPPA TERMINAL
 
-Retro Terminal Simulator with Matrix Rain Effects
+Alles in einem Fenster, bedient wie [dwm](https://dwm.suckless.org):
 
-## Features
+| Tag | Was | Wo es laeuft |
+|:---|:---|:---|
+| `1` bis `9` | lauter gleiche Desktops. Was man startet, Programm oder VM, geht auf dem auf, den man gerade ansieht (`rules` in `term/wm.js`), in der Leiste stehen Name und Logo der VM dabei | in der VM / im Browser |
+| VM-Uebersicht | die eigenen Rechner des Besuchers, ein Fenster wie jedes andere: Rechtsklick auf den Hintergrund oder `Alt+P`, `vm-übersicht`. Bei jedem stehen Kerne, RAM und Platte, laeuft er, auch was er davon gerade braucht | im Browser (v86 / QEMU, `term/vm.js`) oder auf dem PC |
 
-### 🎯 Three Modes
+Der **Helfer** (`term/helfer.js`, `term/ki.js`) hat keinen festen Platz mehr: `Alt+P` und `helfer`
+(oder Rechtsklick auf einen freien Desktop) holt ihn als ganz normales Fenster dorthin, wo man
+gerade ist, `Alt+Umschalt+C` schliesst ihn.
 
-1. **Console Mode** (default)
-   - Interactive command-line interface
-   - Command history with ↑/↓ arrows
-   - Tab autocomplete for commands
-   - Scrollable output history
+Dazu kommt die eine **Server-VM** auf dem VPS (`term/server.js`). Sie steht in derselben Uebersicht und
+bedient sich genauso, aber erst, wenn man sie auf der SUPER Secret Page freigeschaltet hat (siehe unten).
 
-2. **Matrix Rain Mode** ⛈️
-   - Classic falling Katakana characters
-   - Multiple colors cycling through rain
-   - 400px canvas overlay
-   - Perfect Matrix aesthetic!
+Der VPS liefert nur Dateien aus und reicht Pakete durch. KI und VM rechnen beim Besucher,
+nach dem ersten Laden auch ohne Internet (`terminal-sw.js`).
 
-3. **Hacked Mode** 🔓
-   - Simulated system compromise screen
-   - Green text on black background
-   - Glitch effects coming soon!
+## Bedienung
 
-## Commands
+| Tasten | |
+|:---|:---|
+| `Alt+1…9` / `Alt+Umschalt+1…9` | Desktop ansehen / Fenster dorthin legen |
+| `Alt+J` `Alt+K` | naechstes / voriges Fenster |
+| `Alt+Enter` | Fenster in den grossen Bereich holen |
+| `Alt+T` `Alt+M` `Alt+F` | Kacheln / Monocle / schwebend |
+| `Alt+H` `Alt+L` · `Alt+I` `Alt+D` | Teilung schieben · mehr/weniger grosse Fenster |
+| `Alt+P` | ein Menue fuer alles (dmenu): tippen, Enter. Ueberall gleich, auch in einer VM: Befehle der Seite (weiss) und die Programme der laufenden Glappa-Linux (tuerkis) |
+| `Alt+Umschalt+Enter` / `Alt+Umschalt+C` | noch eine Shell daneben (auch `add-shell`) / Fenster schliessen |
+| `Alt+Umschalt+M` | Fenster maximieren und zurueck |
+| `Strg` + Mausrad | dieses Fenster vergroessern, `Alt` `+` `-` alle |
+| Rechtsklick in der Leiste | Menue zum Fenster: maximieren, Groesse, Desktop, beenden, kill |
+| Rechtsklick auf freien Desktop | Terminal, Programme, Helfer, eigenes Hintergrundbild (Datei waehlen, fuellen/einpassen/kacheln, abdunkeln), Roehrenbild, Neon-Leuchten, Anordnung, Schrift, Leiste, Vollbild (`term/ansicht.js`) |
+| `Alt+Umschalt+Leertaste` / `Alt+Umschalt+F` | schweben an/aus / Vollbild |
+| `Alt` + Maus | verschieben (links), Groesse (rechts) |
+| `Alt` + Pfeiltasten | andocken wie `Win` + Pfeil: links/rechts halbe Seite, hoch ganz gross, runter zurueck; klebt es an einer Seite, machen hoch/runter ein Viertel daraus |
+| Titelleiste (schwebende Fenster) | ziehen; an den Rand: halbe Seite, in eine Ecke: Viertel, ganz nach oben: gross. Knoepfe (einrasten, gross, schliessen) erscheinen, wenn die Maus auf der Leiste ist |
+| `Strg+Alt+G` | ein Desktop-Fenster gibt die Tasten wieder frei |
 
-| Command | Description |
-|---------|-------------|
-| `help` | List all available commands |
-| `clear` | Clear console output |
-| `date` | Show current date/time |
-| `whoami` | Return user info |
-| `pwd` | Print working directory |
-| `ls` | List files in directory |
-| `cat [file]` | Show file contents |
-| `echo [text]` | Print text to console |
-| `hostname` | Show hostname |
-| `uptime` | System uptime |
-| `load average` | Load averages |
-| `neofetch` | Retro system info display |
-| `glappa-chat [frage]` | Mit der Glappa-KI (LLM auf der VPS) chatten |
+Alles geht auch per Maus in der Leiste, auf dem Handy durch Tippen und langes Druecken.
+Alt allein faengt die Seite ab, damit Firefox beim Loslassen nicht seine Menueleiste aufklappt (AltGr bleibt).
+Ein neues Terminal laeuft immer in einer VM: ist keine an, sagt eine Meldung das (`hinweis()` in `wm.js`),
+statt still eine einzuschalten. Neue schnelle VMs gehen auf dem Desktop auf, auf dem man gerade ist.
+Beim Kacheln folgt der Fokus der Maus (wie bei dwm), schwebt ein Fenster, waehlt es erst ein Klick (wie bei
+Windows), auch im dwm der VM (`einbau.sh`, `enternotify`). Eine Titelleiste bleibt immer zu greifen: wer ein
+Fenster hinausschiebt, oben oder seitlich, bekommt es so weit zurueck, dass 80 Punkte davon zu sehen sind
+(`rein()` in `term/rahmen.js`, fuer VM-Fenster `hinsetzen()` in `vm.js`). Was dabei draussen lag, hat die VM
+nie gezeichnet; damit es beim Zurueckholen nicht leer oder durchsichtig ist, merkt sich die Seite das Abbild,
+das beim Hinausschieben mitflog (da war das Fenster noch ganz zu sehen), und malt nur den sichtbaren Teil
+frisch darueber (`d.abbild` in `rand()`); ohne Abbild fuellt die Fensterfarbe. Nach dem Loslassen zeichnet
+die VM das Fenster ganz neu.
 
-## 🤖 GLAPPA-CHAT (LLM-Chatbot)
+**Ein Menue (`Alt+P`)**: neben den Befehlen der Seite stehen darin die Programme der laufenden Glappa-Linux,
+so wie ihr eigenes dmenu sie kennt (`dmenu_path`). Die 64-Bit schickt ihre Liste ueber den Draht, die 32-Bit
+legt sie in den Austausch-Ordner (`pfade()` in `vm.js`, alle 30 s neu, falls man etwas installiert hat). Was
+die 64-Bit hat, geht dort auf, sonst in der 32-Bit; was man frei eintippt, ebenso. Es geht auf dem Desktop
+auf, auf dem man gerade ist. Programme mit eigenem Fenster (ihr `.desktop`-Eintrag, oder die VM findet beim
+Start X11, GTK, Qt oder SDL im Programm) starten direkt, alle anderen (htop, nnn, Skripte) in einem
+Terminal, das danach offen bleibt und den Namen des Programms traegt. Der Befehl an die VM muss eine Zeile
+bleiben, beide lesen ihren Draht zeilenweise.
+Angepasst wird im Quelltext, oben in `term/wm.js` stehen Tags, Regeln, Layouts und Tasten
+als Tabellen.
 
-`glappa-chat` öffnet einen Chat-Modus mit GLAPPA-BOT — einem kleinen LLM, das
-auf der VPS läuft. `glappa-chat <frage>` stellt eine Einzelfrage ohne den
-Modus zu betreten. Im Chat-Modus beendet `exit` (oder `quit`/`bye`) den Chat.
+## Die VMs
 
-**Architektur:**
+Man kann beliebig viele haben und mehrere zugleich laufen lassen. In der VM-Uebersicht stehen alle als
+alte PCs mit ihrem Logo (an = der Bildschirm leuchtet), `+` legt eine neue an. Vorher kommt ein Blatt fuer alle
+Systeme (`einrichten()` in `vm.js`, nach dem Vorbild des Virtual Machine Manager): Name, **Daten behalten oder alles weg
+beim Ausschalten**, Passwort fuer die Platte, Arbeitsspeicher, Kerne, Plattengroesse. Nur die Wegwerf-VM startet sofort.
+
+- **Glappa-Linux**: Alpine 32 Bit mit dwm, st, dmenu. Startet in Sekunden, siehe unten.
+- **Wegwerf-VM**: dasselbe, aber die Platte liegt nur im Arbeitsspeicher. Ausschalten, alles weg.
+- **Alpine Linux (64-Bit)**: x86_64 (hiess bis Dezember 2026 „Linux 64 Bit“). v86 kann nur 32 Bit, darum rechnet hier QEMU als WebAssembly
+  ([qemu-wasm](https://github.com/ktock/qemu-wasm), GPL-2.0, `term/qemu/`), in einem eigenen
+  Rahmen (`term/qemu/vm64.html`). Nur Shell, kein Desktop, langsamer. Gebaut aus
+  `_docker/glappa-linux64/` (Kernel und initramfs nach `term/vm64/`), QEMU mit
+  `_docker/qemu-wasm/`. Die Platte ist dieselbe Art wie bei den anderen VMs, liegt waehrend des
+  Laufs aber ganz im Speicher, weil QEMU synchron liest. Das Netz ist dasselbe wie bei den
+  32-Bit-VMs (siehe unten), `apk add` geht also: QEMU reicht die Rahmen seiner Netzwerkkarte
+  heraus (`-netdev socket`, im Browser ein WebSocket, den `vm64.js` abfaengt), und `term/vm.js`
+  haengt sie an das Netz von v86 (`net64`). Ports in der VM sind von aussen nicht zu erreichen,
+  dafuer fehlt ihr der Draht zu ctl. Was sie der Seite sagt (Werte fuer die Leiste unter der Shell, `exit`), schickt sie als
+  Steuerzeichen auf der Konsole mit (OSC 7771). Ihr serieller Anschluss meldet jede Taste einzeln (`rx_trig_bytes` in
+  `rc`), sonst wirkte die letzte erst beim naechsten Tastendruck.
+- **Ubuntu 18.04 / Debian 12**: stehen nicht mehr bei „Neue VM“. Vorhandene VMs laufen weiter.
+- **Eigenes System**: ISO, Disketten- oder Festplatten-Image vom eigenen Rechner, 64 oder 32 Bit. Was es ist, verraet
+  der Name oder das Abbild selbst (`EFI/BOOT/BOOTX64.EFI`, `look()` in `term/bilder.js`), aendern kann man es beim
+  Einrichten. Dort waehlt man auch, wo es laeuft: auf dem PC (schnell, siehe unten) oder im Browser (v86, nur 32 Bit, gut
+  fuer Windows 98 und FreeDOS). Das Logo kommt aus dem Namen oder aus dem Icon auf der CD.
+
+Jede laufende VM hat in der Uebersicht einen Reiter, dort liegt auch ihre Shell. Ihr Bildschirm kommt auf den Desktop,
+auf dem man sie einschaltet, auch wenn dort schon etwas liegt (Alpine hat keinen). Glappa-Linux (32-Bit) belegt keinen: ihr Bildschirm zeigt
+sich erst mit ihrem ersten Fenster, auf dem Desktop, auf dem man gerade ist, und nur dort, wo sie Fenster hat. Ihr Name steht im Prompt (`user@glappa-2`). Unter der Shell zeigt
+eine Leiste wie bei TermDeck CPU (mit Verlauf), RAM, Netz, Laufzeit und Platte; die Werte schickt
+die VM selbst (`/etc/glappa/stat`), nur solange der Reiter zu sehen ist. `exit` schliesst den
+Reiter. Hat die VM dann nichts mehr offen, geht sie aus, sonst laufen ihre Fenster weiter und
+ein Klick in der Uebersicht holt die Shell zurueck. Bis Dezember 2026
+gab es nur eine VM, sie wird beim ersten Besuch samt Platte uebernommen.
+Ist die Shell schmaler als die Leiste, laesst sich die Leiste seitlich schieben (Mausrad, Ziehen,
+Wischen), die Raender laufen dort weich aus, wo noch etwas kommt.
+
+**Bearbeiten** (bei der VM auf ⋮, Rechtsklick auf ihren Reiter, oder `vm-bearbeiten`): alles auf
+einem Blatt wie die Einstellungen bei VMware. Name, System, Emulator, Zustand; Arbeitsspeicher
+(v86 128 MB bis 1,5 GB, mit 2 GB bleibt v86 im BIOS haengen; QEMU 256 MB bis 1,5 GB), Prozessoren (QEMU 1 bis 4 Kerne, jeder ein eigener
+Thread mit MTTCG; v86 rechnet mit einem Kern, dafuer laesst sich seine **Rechenzeit** auf 75, 50
+oder 25 % begrenzen, das gilt sofort), Platte und Verschluesselung, Bildschirm, Tastatur, Netz
+(Karte, Anschluss, IP, Router, MAC, Adresse und Ports im lokalen Netz) und der Speicherort: die
+IndexedDB-Datenbank und der uebliche Ordner im Browser-Profil. RAM und Kerne gelten ab dem
+naechsten Einschalten. Gemessen (Dezember 2026, 28-Thread-PC): v86 schafft rund 380 MIPS;
+laeuft etwas Grafisches wie cmatrix auf dem Desktop, frisst das Hin und Her zwischen Programm,
+st und X den Kern (Schrift, Schatten-Puffer und Farbtiefe von X aendern daran nichts).
+Firefox braucht in der VM mindestens 1 GB, darunter sagt die Shell das, statt ihn zu starten;
+`/etc/firefox/policies/policies.json` macht ihn schlank. NetSurf ist viel schneller.
+
+Jede Platte (4 GB, belegt wird nur, was drin ist) liegt in IndexedDB im Browser des
+Besuchers (`term/platte.js`). Je VM im Menue `⋮`: umbenennen, Passwort, sichern, CD, loeschen.
+Im Menue (`Alt+P`) dasselbe fuer die zuletzt benutzte VM: `vm-neu`, `vm-übersicht`, `vm-sichern`,
+`vm-laden`, `vm-passwort`, `vm-wegwerf`, `vm-löschen`, `vm-aus`, `vm-umbenennen`, `vm-cd`. In der VM:
+`runterladen <datei>`, rein kommen Dateien per Ziehen ins Fenster.
+
+**Passwort fuer die Platte** (freiwillig, beim Einrichten oder spaeter mit `vm-passwort`):
+jeder Block ist mit AES-GCM verschluesselt. Der Schluessel ist gewuerfelt, das Passwort
+(PBKDF2, 600.000 Runden) schliesst nur ihn auf. Sicherungen bleiben verschluesselt.
+Eingelegte CDs und Disketten sind es nicht. Wer das Passwort vergisst, kommt nicht mehr dran.
+
+**Programme mit Fenster** startet man einfach aus der Shell (`xcalc`), die Shell bleibt frei.
+Sie gehen auf dem Bildschirm der VM auf und kacheln sich dort wie bei dwm. Zieht man ein Fenster
+(sein Schild oben in der Leiste, oder aus dem Fenster heraus) auf eine andere Nummer, liegt es
+dort allein und gross, bis man mehr dazuzieht. Die neun Tags des dwm in der VM SIND die Tags
+der Seite (`makedesk()` in `vm.js`, `_docker/glappa-linux/desktops.h`). Leere Desktops zeigen den Sternenhimmel
+und Knoepfe fuer Programme oder weitere VMs. Ubuntu und Debian bringen ihr eigenes dwm mit,
+dort liegt der ganze Desktop auf einem Tag. Wer eine andere Oberflaeche will, schreibt ihren
+Startbefehl nach `~/.xsession`.
+
+**Privat ab Werk:** Glappa-Linux enthaelt so wenig wie moeglich und nichts, das nach Hause
+telefoniert. Anfragen aus der VM gehen ohne Cookies, Herkunft und Cache hinaus, Namen loest
+kein fremder DNS-Server auf. Dazu kleine Werkzeuge in `/usr/local/bin`: `geheim` (Dateien mit
+Passwort abschliessen, ganz normales GnuPG), `spurlos` (Ort, Kamera und Datum aus Fotos),
+`passwort` (wuerfelt eins). Dateien: `nnn`, Text: `nano`, Bilder: `nsxiv`.
+
+Netz gibt es von selbst nur fuer HTTP ueber den Browser: `apk` und `apt` gehen (ueber die
+Spiegel-Pfade im Apache), andere Seiten nur, wenn sie fremde Zugriffe erlauben (CORS).
+
+**Im lokalen Netz wie ein normaler PC:** Ein Browser darf weder lauschen noch rohe Verbindungen
+aufbauen. Das macht `tools/vmnetz.py` auf dem PC des Besuchers (nur Python, keine Adminrechte,
+lauscht nur im Heimnetz, nicht im VPN, und nimmt Befehle nur von glappa.de). Laeuft es, kommt
+die VM mit TCP ueberall hin, und jeder Port, auf dem in ihr jemand lauscht, ist unter der Adresse
+des PCs offen. In der VM: `netz`, `netz teilen` (Ordner als Webseite), `netz ssh`. Auf
+glappa.de schaltet man es im Menue mit `vm-netz` ein, beim lokalen Testen ist es immer an.
+
+## Schnelle VMs: echtes QEMU auf dem PC
+
+Im Browser bleibt jede VM langsam: Eine Webseite kommt nicht an die Virtualisierung des Prozessors,
+v86 und QEMU-WASM muessen jeden Befehl nachmachen (v86 rund 380 MIPS auf einem Kern, gemessen
+Dezember 2026). Darum gibt es oben bei „Neue VM“ die **schnellen VMs**: Linux Mint, Ubuntu (LTS),
+Debian oder ein eigenes ISO, 64 Bit, mit Desktop und Firefox. Sie rechnen in echtem QEMU auf dem PC
+des Besuchers, mit KVM (Linux, unter Windows in WSL), WHPX (Windows) oder HVF (Intel-Mac), so vielen
+Kernen und so viel Arbeitsspeicher, wie er im Bearbeiten-Blatt einstellt (vorgeschlagen: die Haelfte
+der Kerne, ein Viertel des Speichers). Der Bildschirm kommt per VNC und noVNC in den Reiter.
+
+Das macht `tools/vmturbo.py`, ein Teil von `tools/vmnetz.py` (lokal steckt beides in
+`terminal-lokal.py`), alles unter `/netz/turbo/` mit derselben Herkunftspruefung:
+- holt das System immer in der neuesten Fassung von der offiziellen Quelle und prueft es gegen
+  deren SHA-256-Liste (Mint: kernel.org-Spiegel, Ubuntu: releases.ubuntu.com, Debian: cdimage),
+  eigene ISOs laedt die Seite hoch,
+- legt die Platte als qcow2 in `~/glappa-vms` an (unter Windows in WSL), die CD bleibt drin: ist
+  auf der Platte ein System, startet das, sonst die CD. Hat man „Alles weg beim Ausschalten“ gewaehlt, loescht es die
+  Platte, sobald die VM aus ist oder ihr keiner mehr zusieht (`zuschauen()`, `ID.fluechtig`),
+- Linux bekommt virtio-Hardware, ein ISO mit Windows-Logo SATA, e1000 und VGA (dem Windows-
+  Installer fehlen virtio-Treiber), alles mit 32 Bit einen alten PC mit IDE, RTL8139 und hoechstens 3 GB,
+- misst, was jede VM den PC gerade kostet (`last`), fuer die Uebersicht und die Leiste. Das geht mit jedem System darin,
+- merkt sich nichts ueber den PC: laeuft es nicht, zeigt die Seite den Startbefehl, den es ihr beim letzten Mal genannt
+  hat (`glappaTurbo` im Browser), und geht von selbst weiter, sobald es wieder da ist,
+- VNC und QMP lauschen nur auf 127.0.0.1, ans Bild kommt man nur ueber den WebSocket des
+  Hilfsprogramms. Ausschalten ist der Ein-Aus-Knopf (ACPI), nach 90 Sekunden der Stecker.
+
+**Dateien** zieht man einfach in das Fenster einer schnellen VM (oder ⋮, „Dateien hineingeben …“). Glappa-Linux (64-Bit)
+nimmt sie ueber einen eigenen Anschluss (virtio `glappa.post`, `/etc/glappa/post`, laeuft als der Benutzer) und legt sie
+nach `~/Downloads`, gemessen 300 MB in gut 2 s. `runterladen DATEI` gibt sie als Download an den Browser zurueck. Jedes
+andere System bekommt sie als CD ins Laufwerk (`cd_abbild()` in `vmturbo.py`, ISO 9660 mit Joliet), dafuer braucht darin nichts
+installiert zu sein. Ordner muss man vorher packen.
+
+**Im lokalen Netz:** Von selbst ist eine schnelle VM nicht zu erreichen. Im Bearbeiten-Blatt traegt man Ports ein, in
+Glappa-Linux (64-Bit) gehen auch `netz teilen`, `netz ssh`, `netz auf PORT` und `netz zu PORT`. Geoeffnet wird genau dieser
+Port an drei Stellen: in der Firewall der VM (`offen` in `/etc/glappa/draht`), in QEMU (`hostfwd`, nur 127.0.0.1) und auf der
+Adresse des PCs im Heimnetz (`Tuer` in `vmturbo.py`). Ist die VM aus, ist alles wieder zu.
+
+**Glappa-Linux (64-Bit)** (ganz oben bei den schnellen): unser eigenes System in 64 Bit, gebaut aus
+`_docker/glappa-turbo/` (`build.sh`, Alpine x86_64). Es kommt nicht als ISO, sondern als Grundplatte
+(`~/glappa-vms/basis/glappa64-FASSUNG/`, qcow2 plus Kernel und initramfs); jede VM bekommt darueber
+ihre eigene Platte, die nur haelt, was sich aendert, und startet in Sekunden. QEMU startet den
+Kernel direkt und gibt Name, Tastatur und Zeitzone der Seite mit (`glappa.*` wie im Browser).
+Der Kernel gehoert in der VM deshalb nicht `apk`: `sudo apk upgrade` aktualisiert alles ausser ihm.
+Gibt es eine neuere Grundplatte, wird eine bestehende VM beim Einschalten auf deren Stand gebracht (etwa
+3 s): `umzug()` in `vmturbo.py` startet kurz das neue System mit der Platte der VM daneben, und
+`/etc/glappa/umzug` tauscht dwm, st, `/etc/glappa`, unsere Befehle und die Kernelmodule. Dateien,
+Programme und Einstellungen des Users bleiben, vorher gibt es einen Schnappschuss, der bei einem Fehler zurueckkommt.
+Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
+- **Ein Fenstermanager fuer alles:** Das dwm in der VM hat keine eigene Leiste, seine neun Tags sind die
+  Desktops 1 bis 9 der Seite (`_docker/glappa-linux/desktops.h`, wie im Glappa-Linux im Browser). Jedes
+  Fenster hat oben sein Schild: auf eine Zahl ziehen oder Alt+Umschalt+Zahl legt es dorthin. CPU, RAM und
+  Netz stehen auch oben. Der Draht dazwischen ist ein virtio-Anschluss: `/etc/glappa/draht` in der VM,
+  `vmturbo.py` (`/netz/turbo/draht`), `fenster()` in `term/vm.js`. VMs ohne diesen Draht (Mint, eigene
+  ISOs, aeltere Grundplatten) sind als Ganzes ein Fenster und lassen sich genauso verschieben.
+- st mit Zurueckblaettern (Umschalt+Bild auf/ab, Mausrad) und Zoom (Strg+Mausrad), dmenu. Alt+w Firefox,
+  Alt+Umschalt+w Firefox ueber Tor, Alt+e nnn, Druck Bildschirmfoto (Alt+Druck Ausschnitt). `glappa` zeigt alles.
+- Das Bild folgt dem Fenster: noVNC meldet die Groesse, QEMU gibt sie der Grafikkarte als beste
+  Aufloesung, `/etc/glappa/anpassen` stellt sie ein (Xfce in Mint und Debian tut das nicht selbst).
+- Schon das Hochfahren fuellt das Fenster: `modules=virtio_gpu` laedt den Grafiktreiber zuerst, und die
+  Seite gibt beim Start die auf den Punkt genaue Groesse mit. Weicht sie auch nur um 2 Punkte ab, faellt
+  die Textkonsole (und Mint) auf 1024 x 768 zurueck; darum meldet die Seite 15 s lang keine neue.
+- Die Tastatur der VM: Chromium sagt sie (Keyboard-API). Firefox nicht, dort verraet sie die erste Taste, auf
+  der Y, Z, Q oder Oe steht (gemerkt in `glappaTastatur`), bis dahin die Sprache des Browsers, sonst die
+  Zeitzone (Berlin: QWERTZ). Aendert sie sich, stellt die Seite eine laufende VM sofort um (`setxkbmap`).
+- **Einrichten wie ein neuer PC:** Wer eine schnelle VM anlegt, wird gefragt: Platte verschluesseln? Dann
+  bekommt das qcow2 LUKS (AES-256, von QEMU), das Passwort bleibt nur im Speicher der Seite und erreicht QEMU
+  als Datei, die nur der eigene Benutzer lesen kann und die nach dem Start sofort wieder weg ist; beim
+  Einschalten fragt die Seite danach, ein falsches lehnt QEMU ab. Bei Glappa-Linux (64-Bit) dazu der
+  Benutzer: Name, Passwort, sudo ja/nein, beim Start anmelden ja/nein. Das geht nur beim allerersten Start
+  ueber QEMUs `fw_cfg` hinein, `/etc/glappa/konto` richtet ihn ein (der Benutzer bleibt uid 1000, er wird
+  nur umbenannt), `/etc/glappa/anmelden` fragt vor dem Desktop. Mit Passwort fragt `sudo` (doas) danach.
+  Tor starten darf jeder ohne Passwort (`/etc/glappa/tordienst`).
+- Ist kein Fenster mehr offen (etwa `exit` im letzten Terminal), geht die VM still aus.
+- `neofetch` zeigt unser Logo (die Dose aus `img/favicon.ico`, weichgezeichnet, in echten Farben) und „Glappa OS (basiert auf
+  Alpine Linux)“ (`/etc/glappa/neofetch.conf`).
+- Tasten: Sie gehen an die VM, nur Alt+1 bis 9 (auch mit Umschalt) immer an die Seite. Strg+Alt+G gibt
+  sie alle der Seite zurueck, bis man in die VM klickt oder den Tag
+  wechselt. Beim Verlassen laesst die Seite Strg, Alt und Umschalt in der VM los, sonst klemmen sie.
+- Gemeinsame Zwischenablage (Text, auch in Mint, Ubuntu, Debian nach `sudo apt install spice-vdagent`):
+  QEMU reicht sie ueber `qemu-vdagent` (ab 6.1) an noVNC. PC -> VM geht nur bei Strg+V, die VM kann die
+  Zwischenablage des PCs nicht belauschen; VM -> PC, sobald man in der VM kopiert. `term/turbo.js` holt den
+  Text ueber das normale Einfuegen des Browsers (keine Erlaubnis noetig, auch in Firefox) und packt ihn
+  selbst: QEMU verwirft seit der Korrektur zu CVE-2023-3255 (bis Version 9) Text ohne zlib-Ende, und
+  noVNC schickt keins.
+- Ausschalten ist der Ein-Aus-Knopf (ACPI), die VM faehrt in etwa 4 s sauber herunter. Schaltet man
+  sie sofort wieder ein, wartet das Hilfsprogramm, bis sie ganz aus ist. `poweroff` in der VM geht auch.
+- Firefox ist die ESR-Fassung von Alpine 3.25 auf Deutsch (Sprachpaket von Mozilla, gegen dessen
+  SHA256SUMS geprueft), `firefox` und `web` starten dasselbe. Er sieht aus wie glappa.de: Sternenhimmel,
+  Neonfarben, Comic-Schrift (`/usr/share/glappa/firefox.css`, geladen von `glappa.cfg` fuer jedes Profil).
+  Das gilt nur fuer Firefox selbst und seine about:-Seiten; die Schrift (Comic Neue, OFL) laedt nur das
+  Stylesheet, systemweit installiert koennten Webseiten sie sehen.
+- Privatsphaere ab Werk: Firefox-Regeln (`/etc/firefox/policies/policies.json`: keine Telemetrie,
+  uBlock Origin, strenger Tracking-Schutz, nur HTTPS, kein WebRTC, Suche ueber search.glappa.de),
+  DNS fuer das ganze System nur verschluesselt (unbound, TLS an Quad9 und Mullvad, DNSSEC), Firewall
+  (nftables, nichts kommt herein), `anonym`: ein zweiter Firefox nur ueber Tor, eigenes Profil,
+  gegen Wiedererkennung gehaertet, aber ausdruecklich kein Tor-Browser.
+- Besucher laden die Grundplatten fertig von GitHub (Release `grundplatten-...`, nicht vom VPS). Das
+  Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh`, die
+  Dateien aus `~/glappa-vms/basis/NAME-FASSUNG/` in ein `NAME-FASSUNG.tar` packen, als Release hochladen,
+  `FERTIG` und `FERTIG_VON` anpassen. Fuer "Privat surfen" regelmaessig, darin steckt der Tor Browser.
+- Neben jeder Platte liegt `ID.karte` mit Name und Einstellungen. So findet jeder Browser und jede Adresse dieser
+  Seite (localhost, home.glappa.de) die VMs wieder, die auf dem PC liegen.
+- Chrome fragt auf home.glappa.de einmal, ob die Seite auf Programme auf dem Geraet zugreifen darf. Ohne das Ja
+  erreicht sie das Hilfsprogramm nicht.
+
+**Privat surfen** (neben Glappa-Linux (64-Bit)): ein anonymes Linux mit dem Tor Browser, gebaut aus
+`_docker/glappa-privat/` (`build.sh`). Tor verbindet sich, der Browser geht auf (rund 15 s). Beim Einrichten sucht man sich aus:
+- **Alles weg beim Ausschalten** (Vorgabe, auch `Alt+P`, `privat surfen`): nur der Tor Browser, alles im Arbeitsspeicher.
+- **Behalten** („Anonymes Linux“, nach dem Vorbild von Tails): Das System bleibt nur lesbar und ist bei jedem Start frisch
+  (und damit immer die neueste Fassung). Dazu kommt eine zweite Platte, immer verschluesselt (LUKS, die Seite fragt jedes
+  Mal nach dem Passwort), auf der nur liegt: der Ordner des Benutzers, Downloads, die Lesezeichen und die
+  Einstiegsrechner von Tor (`/etc/glappa/daten`). Das Profil des Tor Browsers kommt jedes Mal frisch aus dem Abbild.
+  Es gibt Terminal, `nnn`, `nano`, `geheim`, `spurlos`, `passwort` (`anonym` zeigt alles); Programme im Terminal kommen nur
+  ueber Tor hinaus (`all_proxy`, 127.0.0.1:9050), alles andere sperrt die Firewall. Geprueft: an Tor vorbei gehen weder TCP
+  noch UDP, DNS oder ping, Zeitzone UTC, Rechnername `localhost`, kein sudo. Tab zu: nach 25 s faehrt es herunter.
+- Warum eine schnelle VM und nicht die im Browser: Den Tor Browser gibt es fuer Linux nur in 64 Bit.
+- Er ist unveraendert (jede Extra-Haertung machte erkennbar), nur seine Leisten, Menues und eigenen Seiten
+  tragen den glappa.de-Look (`userChrome.css`/`userContent.css`, nur `chrome://` und seine about:-Seiten,
+  nie `about:blank`: davon sieht keine Webseite etwas). Er fuellt das Fenster (dwm zeigt dort immer ein Fenster
+  gross, ohne Rand und Luecke), Webseiten bekommen aber immer genau 1400 x 900, die Groesse der meisten
+  Tor-Nutzer (`letterboxing.dimensions` in `user.js`, um die Seite ein Rand). Dafuer hat der Bildschirm der VM
+  die Form des Fensters und mindestens 1410 x 1040 (`privatgroesse` in `term/turbo.js`), ein kleineres Fenster
+  zeigt ihn verkleinert. Gemessen mit coveryourtracks.eff.org: mit 1400 x 900 1 von 599, mit der Groesse des
+  Fensters (gerundet) 1 von 45774.
+- Ohne Speicher: Ist der Tor Browser zu, endet die Sitzung, und die VM schaltet sich aus (`/etc/glappa/desktop` der Privat-VM).
+- Die Haertung sitzt aussen: Er laeuft in bubblewrap ganz ohne Netzwerk, hinaus fuehrt nur ein Socket zu
+  Tor. Die Firewall laesst nur Tor per TCP ins Internet (kein DNS, kein UDP, kein Heimnetz). Kein sudo.
+- Die Platte des Systems ist nur lesbar (`readonly=on`, `overlaytmpfs=yes`), alles liegt im Arbeitsspeicher der VM.
+  Ohne Speicher gilt: Tab zu, neu geladen oder abgestuerzt, und sie ist nach etwa 5 s aus.
+- Updates holt sich der Tor Browser bei jedem Start selbst (ueber Tor). Ab und zu `build.sh` laufen
+  lassen, dann ist die neueste Fassung gleich drin (Unterschrift wird gegen den Schluessel des Tor-Projekts geprueft).
+- Grenzen: Der Internet-Anbieter sieht, DASS jemand Tor benutzt, nicht wofuer. Wer sich irgendwo mit Namen
+  anmeldet, ist dort bekannt. Jede Sitzung waehlt neue Einstiegsrechner (wie Tails). Der Arbeitsspeicher
+  der VM koennte unter Windows in die Auslagerungsdatei von WSL geraten.
+
+Ohne Hilfsprogramm zeigt „Neue VM“, wie man es einrichtet (was schon da ist, hat einen Haken), die VMs im Browser gehen weiter.
+Unter WSL muss der Benutzer einmal in die Gruppe `kvm` (`wsl -u root usermod -aG kvm <name>`),
+sonst rechnet QEMU ohne Beschleunigung; die Seite sagt das dann.
+
+Glappa-Linux neu bauen (braucht Docker), Ergebnis landet in `term/vm/`:
+
+```bash
+_docker/glappa-linux/build.sh
+```
+
+## Lokal testen
+
+```bash
+python tools/terminal-lokal.py
+```
+
+Dann <http://localhost:8088/terminal.html>. Aenderungen sind nach F5 da. Mit Docker (unter
+Windows in WSL) startet auch die Server-VM, aus denselben Dateien wie auf dem VPS. Ihr Passwort
+steht im Fenster und in `tools/server-vm-passwort.txt`. Nur die Seite, ohne Browserstart und
+Docker: `python tools/terminal-lokal.py 8088`.
+
+## 🤖 Helfer
+
+Ohne KI beantwortet die Tabelle `wissen` in `term/helfer.js` haeufige Fragen sofort. Neue
+Antwort = neue Zeile: Stichwort-Gruppen, dann der Text. Hat der Besucher die KI geladen,
+antwortet immer sie und bekommt passende Zeilen der Tabelle als Wissen dazu. Was auf einer
+Zeile nach `$ ` steht, wird ein Knopf, der den Befehl in die VM tippt (Enter drueckt der
+Besucher selbst).
+
+**Die KI** (`term/ki.js`) ist Gemma 4 E2B (Apache-2.0), gerechnet von llama.cpp als WebAssembly
+(`term/wllama/`): auf der Grafikkarte, wenn der Browser WebGPU kann, sonst auf dem Prozessor.
+Sie kommt erst nach einem Klick, einmalig 3,2 GB von huggingface.co, und bleibt dann im Browser.
+`ki-löschen` im Menue entfernt sie.
+
+**Dateien** (`term/dateien.js`) bekommt sie ueber die Bueroklammer, durch Ziehen oder Einfuegen:
+Text und Code, PDF, Bilder, Ton. Aus Videos werden Einzelbilder und der Ton. Gesprochenes
+schreibt sie erst mit. Alles bleibt im Browser.
+
+**Sicherheit:** Die KI hat keine Werkzeuge. Sie sieht nur das Gespraech, die Tabelle und Dateien,
+die ihr jemand selbst gibt, nie VM, Server oder Passwoerter. Das ist der eigentliche Schutz.
+Dazu kommen feste Sperren vor der KI (`tabu`) und eine Liste von Befehlen, die sich nicht
+anklicken lassen (`gefahr`).
+
+Der VPS braucht Ollama damit nur noch fuer Uebersetzer und Zusammenfasser
+(`home/werkzeuge.html`, `app.py /ki`). Das Modell geht 5 Minuten nach der letzten Anfrage
+aus dem Speicher.
+
+## Server-VM
+
+Genau eine: ein Ubuntu im Container, mit demselben dwm und demselben Draht zur Seite wie Glappa-Linux (64-Bit).
+Darum geht alles genauso: einzelne Fenster auf beliebigen Desktops, `Alt+P`, Terminals, Dateien hineinziehen und mit
+`runterladen` heraus (je bis 4 GB), Zwischenablage, Ton, Ein und Aus, RAM und Kerne unter "Bearbeiten".
+
+**Hinein:** SUPER Secret Page, Pilz oben rechts, PIN, darunter "Server-VM freischalten" und ihr Passwort. Ab da
+steht sie auf diesem Geraet dort und in der Uebersicht, bis man sich abmeldet oder 90 Tage nicht da war. Das
+Passwort speichert der Browser nie: Er bekommt einen unterschriebenen Ausweis als Cookie (HttpOnly, nur fuer
+`/api/shell`), den `_docker/shellgate/zugang.py` prueft. Ein neues Passwort sperrt alle Geraete aus.
+
+| Dienst | Was | Darf |
+|:---|:---|:---|
+| `_docker/shellgate` | an, aus, RAM und Kerne, neu aufsetzen | docker.sock |
+| `_docker/displaygate` | Anmeldung, Bild, Ton, Fenster, Dateien | nichts Besonderes, laeuft ohne root |
+| `_docker/shellvm` | die VM: Xvnc, dwm, LibreWolf, `etc/glappa/draht` | nur ins interne Netz |
+| `_docker/shell-egress` | ihr einziger Weg ins Internet: Tor, DNS verschluesselt | |
+
+- Sie bleibt an, solange eine Seite sie offen hat. 10 Minuten danach haelt shellgate sie samt Tor-Proxy an
+  (`SHELL_SLEEP_AFTER`), dann kostet sie auf dem VPS nichts mehr.
+- `/home/fallen` liegt in einem eigenen Volume (`glappa-shell-home`) und uebersteht jedes Update. Aendert sich das
+  Image, entsteht der Container beim naechsten Einschalten neu, nur nachinstallierte Programme sind dann weg. Dateien
+  aus der Zeit vor dem Volume ziehen beim ersten Einschalten von selbst um.
+- Mehr RAM oder Kerne als `SHELL_MAX_MEM` und `SHELL_MAX_CPUS` (2 GB, 2 Kerne) gibt die Seite ihr nicht, ueber
+  `_docker/.env` aendern.
+
+## Dateien
 
 ```
-terminal.html ──POST /api/chat──> Apache (home.glappa.de:443)
-                                    └──> Flask app.py /chat (:8080)
-                                           └──> Ollama (Container glappa-ollama, intern :11434)
+terminal.html               nur das Markup
+terminal-sw.js              haelt die Seite fuer offline bereit
+term/helfer.js              Helfer: Wissenstabelle, Gespraech, Sperren
+term/ki.js                  die KI: Modell laden, antworten, zuhoeren
+term/dateien.js             Dateien fuer die KI aufbereiten
+term/wm.js                  Fensterverwaltung, nach dwm
+term/st.js                  Terminal-Fenster (xterm.js)
+term/vm.js                  die VMs: Uebersicht, Reiter, Start, Bildschirme, Sicherung
+term/platte.js              ihre Platten und das Passwort darauf
+term/bilder.js              ihre Logos (icons.png, pc.png), Icon aus einer ISO
+term/netz.js                Anschluss ans lokale Netz (Gegenstueck: tools/vmnetz.py)
+term/turbo.js               Anschluss an die schnellen VMs (Gegenstueck: tools/vmturbo.py)
+term/server.js              Anschluss an die Server-VM
+term/wllama/  term/pdfjs/   KI und PDF (Fremdcode, siehe README dort)
+term/v86/                   Emulator (Fremdcode, siehe README dort)
+term/vm/                    gebautes Glappa-Linux, NICHT von Hand aendern
+_docker/glappa-linux/       Bauplan dazu
+_docker/shellgate/ displaygate/ shellvm/ shell-egress/     die Server-VM, siehe oben
 ```
-
-- Zwei Modelle, automatisch gewählt je nach Prompt: `qwen3:4b-instruct-2507`
-  (FAST, Default, ~3 GB RAM, bleibt per keep_alive 24h im RAM) für kurze/simple
-  Nachrichten, `qwen2.5:14b` (SMART, Default, ~9 GB RAM) für Code/Erklärungen/
-  lange Nachrichten — Server-Heuristik in `_chat_pick_model` (`home/app.py`),
-  keine Nutzer-Auswahl nötig. Änderbar via `GLAPPA_CHAT_MODEL` (SMART) /
-  `GLAPPA_CHAT_MODEL_FAST` (FAST) in `_docker/docker-compose.vps.yml`.
-- Damit der KV-Cache zwischen den Nachrichten wiederverwendet wird, steht im
-  System-Prompt nur das Datum, keine Uhrzeit (die würde den Prompt-Präfix jede
-  Minute ändern). Uhrzeit-Fragen beantwortet ein Server-Hint, wie Datumsfragen.
-- Persona/Limits (Rate-Limit 10 Nachrichten/Minute pro IP, max. 500 Zeichen)
-  stecken in `home/app.py`.
-- Der System-Prompt wird pro Request gebaut und enthält Datum/Uhrzeit
-  (Europe/Berlin). Datumsfragen („welcher Wochentag ist in 11 Tagen?",
-  „morgen", „am 15.07.?") erkennt der Server per Regex und rechnet die
-  Antwort selbst aus — das Mini-Modell muss sie nur noch im Glappa-Ton
-  formulieren, statt (falsch) zu rechnen.
-- Deploy: `bash _docker/setup-home-apache.sh` auf der VPS — baut die Container
-  (inkl. `glappa-ollama`), zieht das Modell und lädt den neuen Apache-vhost
-  mit dem `/api/chat`-Proxy. Beim ersten Lauf einmalig
-  `sudo a2ensite home.glappa.de && sudo systemctl reload apache2` falls der
-  vhost neu installiert wurde (macht das Skript selbst).
-- Von glappa.de (Webhoster) aus geht der Chat cross-origin auf
-  `https://home.glappa.de/api/chat` (CORS-Allowlist in app.py).
-
-## Special Features
-
-✨ **Cursor Glitter** - Sparkle trail follows your mouse  
-📜 **Marquee Messages** - Random retro phrases scroll above  
-🎨 **Retro Styling** - Neon green/pink/yellow/cyan glow effects  
-⌨️ **Keyboard Shortcuts**:
-  - `↑` / `↓` - Command history navigation
-  - `Tab` - Autocomplete commands
-
-## Tech Stack
-
-- Vanilla JavaScript (ES6+)
-- Canvas API for Matrix rain
-- CSS Grid/Flexbox layout
-- No frameworks, pure retro!
-
-## File Structure
-
-```
-glappa-site/
-├── terminal.html          # Terminal page (new!)
-├── index.html             # Updated with Terminal link
-├── style.css              # Shared styles
-└── script.js              # Shared JS effects
-```
-
-## Deployment
-
-Upload `terminal.html` to your web server via FTP along with all shared assets. No backend required - runs entirely in browser! 🚀
-
-## Credits
-
-Made with ❤️ for Glappa.de  
-Retro aesthetics inspired by:
-- Matrix (1999)
-- Neo-terminal (Windows 95/98)
-- Classic GeoCities web design

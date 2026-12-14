@@ -1,0 +1,54 @@
+#!/bin/busybox sh
+# sda = Glappa-Linux (nur lesen), sdb = Platte des Besuchers. glappa.os sagt, was laeuft:
+#   glappa                sdb liegt als Schicht ueber sda
+#   ubuntu, debian        sdb ist ein ganzes System fuer sich, beim ersten Mal aus einem Archiv
+/bin/busybox --install -s /bin
+mkdir -p /tmp
+mount -t devtmpfs dev /dev; mount -t proc proc /proc; mount -t sysfs sys /sys
+while read -r m; do insmod /mod/"$m" 2>/dev/null; done < /mod/order
+os=$(sed -n 's/.*glappa\.os=\([^ ]*\).*/\1/p' /proc/cmdline)
+i=0; while [ ! -b /dev/sdb ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+mount -t ext4 -o ro,noatime /dev/sda /base || exec sh
+# commit=1: hoechstens eine Sekunde Verlust, wenn jemand den Tab zumacht
+disk() { mount -t ext4 -o noatime,commit=1 /dev/sdb /disk 2>/dev/null; }
+disk || {
+	echo "Neue Platte wird angelegt ..."
+	mount --bind /dev /base/dev
+	chroot /base /sbin/mke2fs -q -F -t ext4 -m 0 -i 32768 -J size=4 -L daten \
+		-E nodiscard,assume_storage_prezeroed=1 /dev/sdb
+	umount /base/dev
+	disk || exec sh
+}
+# Unsere Skripte bei jedem Start auf den neuesten Stand bringen, nur was sich geaendert hat.
+same() { for f in "$1"/*; do [ -f "$f" ] && ! cmp -s "$f" "$2/${f##*/}" && cp -a "$f" "$2/"; done; return 0; }
+fresh() {
+	mkdir -p /disk/etc/glappa /disk/usr/local/bin
+	same /base/etc/glappa /disk/etc/glappa
+	cmp -s /base/etc/inittab /disk/etc/inittab || cp /base/etc/inittab /disk/etc/
+	same /base/usr/local/bin /disk/usr/local/bin
+}
+if [ "$os" = glappa ]; then
+	mkdir -p /disk/up /disk/work
+	mount -t overlay -o lowerdir=/base,upperdir=/disk/up,workdir=/disk/work overlay /new || exec sh
+	init=/sbin/init
+else
+	[ -e /disk/etc/glappa/ok ] || {
+		echo "Das System wird ausgepackt ..."
+		mkdir -p /tausch; mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144 host9p /tausch
+		tar xf /tausch/rootfs.tar -C /disk || exec sh
+		umount /tausch
+		g=/disk/usr/local/lib/glappa; mkdir -p $g/bin
+		cp /bin/busybox $g/busybox; ln -s busybox $g/init
+		for a in $(busybox --list); do ln -s ../busybox $g/bin/$a; done
+		fresh
+		for d in dev proc sys; do mkdir -p /disk/$d; mount --bind /$d /disk/$d; done
+		chroot /disk /etc/glappa/setup "$os"; sync
+		for d in dev proc sys; do umount /disk/$d; done
+	}
+	fresh
+	mount --move /disk /new
+	init=/usr/local/lib/glappa/init
+fi
+mkdir -p /new/dev /new/proc /new/sys
+for d in dev proc sys; do mount --move /$d /new/$d; done
+exec switch_root /new $init

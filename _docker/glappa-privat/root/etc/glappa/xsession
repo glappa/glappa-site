@@ -1,0 +1,19 @@
+#!/bin/bash
+# Privat surfen: verbinden, dann der Tor Browser. Ist er zu, endet diese Sitzung, und desktop schaltet die VM
+# aus: alles weg, auch die Wege durchs Tor-Netz. Eine neue Identitaet ist ein neues "Privat surfen".
+# Mit Speicher (daten) ist es ein kleines System: Terminal, Dateien, Tor Browser, so oft man will. Dann endet die Sitzung
+# mit dwm, und sind alle Fenster zu, schaltet die Webseite die VM aus.
+. /etc/glappa/umgebung
+cd
+kb=$(arg kb); setxkbmap "${kb:-us}"
+xsetroot -cursor_name left_ptr -bitmap /etc/glappa/stars.xbm -fg '#66ccaa' -bg '#000000'
+/etc/glappa/anpassen &
+/etc/glappa/status &
+spice-vdagent -x &
+[ -e /run/daten ] && {
+	{ st -t 'Tor verbindet' -e /etc/glappa/verbinden; terminal -t Willkommen -e bash -c 'anonym; exec bash' & tor-browser >/dev/null 2>&1; } &
+	exec dwm
+}
+dwm &
+st -t 'Tor verbindet' -e /etc/glappa/verbinden
+/etc/glappa/browser >/dev/null 2>&1

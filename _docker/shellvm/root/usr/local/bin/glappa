@@ -1,0 +1,31 @@
+#!/bin/sh
+# glappa        diese Uebersicht (hoechstens 60 Zeichen breit: passt auch neben ein zweites Fenster)
+g='\033[92m' c='\033[96m' y='\033[93m' p='\033[95m' r='\033[0m'
+printf "
+ ${g}SERVER-VM$r  ${c}$(. /etc/os-release; echo "$PRETTY_NAME") auf dem Glappa-Server$r
+
+  ${y}Alt+w$r               LibreWolf
+  ${y}Alt+Umschalt+Enter$r  Terminal
+  ${y}Alt+p$r               Programm starten
+  ${y}Alt+e$r               Dateien (nnn)
+  ${y}Druck$r, ${y}Alt+Druck$r    Bildschirmfoto, Ausschnitt
+  ${y}Alt+1 … 9$r           Desktops, mit Umschalt: Fenster dorthin
+                      oder sein Schild oben auf die Zahl ziehen
+  ${y}Alt+Umschalt+c$r      Fenster schließen
+  ${y}Umschalt+Bild↑$r      im Terminal zurück, auch Mausrad
+  ${y}Strg+Umschalt+C$r, ${y}V$r  kopieren, einfügen, auch vom PC
+  ${y}Dateien$r             vom PC ins Fenster ziehen (~/Downloads)
+  ${y}runterladen ..$r      Datei aus der VM an den PC
+  ${y}Strg+Alt+G$r          Tasten an die Webseite zurückgeben
+
+ ${p}Gut zu wissen$r
+  Ins Internet geht es nur über Tor, DNS ist verschlüsselt.
+  Das gilt für alle Programme, auch für apt und curl.
+  Die VM bleibt an, solange du die Seite offen hast.
+  10 Minuten danach schaltet sie sich aus.
+  Deine Dateien in ~ bleiben immer.
+
+  ${y}sudo apt update$r, ${y}sudo apt install ..$r   Programme
+  ${y}such ..$r   im Netz suchen      ${y}htop  cmatrix  xcalc$r
+
+"

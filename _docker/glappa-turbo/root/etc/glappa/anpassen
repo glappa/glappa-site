@@ -1,0 +1,20 @@
+#!/bin/sh
+# Das Bild so gross wie das Fenster auf der Webseite.
+#   anpassen jetzt BREITE HOEHE   sofort (das sagt die Webseite ueber den Draht, mit genau dieser Groesse)
+#   anpassen jetzt                sofort, so wie die Grafikkarte es meldet
+#   anpassen                      laeuft mit: meldet die Grafikkarte etwas Neues, umstellen
+# Die Meldung der Grafikkarte (noVNC sagt QEMU die Groesse, xrandr zeigt sie mit +) kommt ueber eine Sekunde
+# spaeter, darum der direkte Weg. Danach sagt sie dasselbe, und es aendert sich nichts mehr.
+lies() { set -- $(xrandr 2>/dev/null | awk '/ connected/ { o = $1; next } /^[^ ]/ { o = "" } o && /^   / { if (/\+/ && !p) p = $1; if (/\*/ && !c) { c = $1; sub(/^g/, "", c) } } END { print o, p, c }'); aus=$1 soll=$2 ist=$3; }
+passt() { lies; [ -n "$soll" ] && [ "$soll" != "$ist" ] && xrandr --output "$aus" --mode "$soll"; }
+if [ "$1" = jetzt ] && [ "$3" ]; then
+	lies; n=$2x$3
+	[ "$n" = "$ist" ] && exit
+	# Eigene Groessen heissen g1234x567: ein Name, den es bei der Grafikkarte schon einmal gab, geht nicht nochmal
+	for i in "$n" "g$n"; do xrandr --output "$aus" --mode "$i" 2>/dev/null && exit; done
+	xrandr --newmode "g$n" $(awk -v w="$2" -v h="$3" 'BEGIN { printf "%.2f %d %d %d %d %d %d %d %d", (w + 48) * (h + 6) * 60 / 1e6, w, w + 8, w + 24, w + 48, h, h + 1, h + 3, h + 6 }')
+	xrandr --addmode "$aus" "g$n" && xrandr --output "$aus" --mode "g$n"
+	exit
+fi
+[ "$1" = jetzt ] && { for i in 1 2 3 4 5 6 7 8; do passt && exit; sleep 0.08; done; exit; }
+while :; do lies; [ "$soll" = "$war" ] || { war=$soll; passt; }; sleep 2; done

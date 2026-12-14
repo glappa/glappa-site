@@ -1736,326 +1736,31 @@ def counter_visits():
     return _cors_resp(jsonify({'count': total['count'], 'site_count': site_count}))
 
 
-# ── Glappa-Chat (kleiner LLM-Chatbot via Ollama) ──────────────────
-# Das Terminal (terminal.html, Befehl `glappa-chat`) schickt POST /chat mit
-# {message, history} — hier wird ein System-Prompt (Glappa-Persona) davor-
-# gehaengt und an die lokale Ollama-Instanz weitergereicht. Mit {stream:true}
-# proxied der Server Ollamas Token-Stream als SSE weiter (Tokens erscheinen
-# sofort im Terminal); ohne das Flag kommt wie frueher ein JSON-Block
-# (Fallback fuer alte Clients, Typewriter dann client-seitig).
+# ── GLAPPA-KI: Verbindung zu Ollama ────────────────────────────────
+# Nur noch fuer die Werkzeuge (/ki: Uebersetzer, Zusammenfasser). Der Helfer im
+# Terminal rechnet im Browser des Besuchers (term/ki.js) und braucht keinen Server.
 #
 # Env:
 #   OLLAMA_URL              Basis-URL der Ollama-API (Compose: http://ollama:11434)
-#   GLAPPA_CHAT_MODEL       Ollama-Modell-Tag fuers SCHLAUE Modell (Default
-#                           qwen2.5:14b — CPU-Inferenz, ~9 GB RAM). Wird fuer
-#                           komplexe Anfragen benutzt (s. _chat_is_complex).
-#   GLAPPA_CHAT_MODEL_FAST  Ollama-Modell-Tag fuers SCHNELLE Modell (Default
-#                           qwen3:4b-instruct-2507-q4_K_M — ~3 GB RAM, reine
-#                           Instruct-Variante ohne Thinking-Modus). Fuer simple
-#                           Anfragen, damit die Antwort zuegig kommt statt auf
-#                           14b zu warten.
-#   SEARXNG_URL             Basis-URL der selbst gehosteten SearXNG-Instanz
-#                           (Compose: http://searxng:8080 — intern, nicht der
-#                           oeffentliche search.glappa.de-Weg ueber Apache)
+#   GLAPPA_CHAT_MODEL       gruendliches Modell (Default qwen2.5:14b, ~9 GB RAM)
+#   GLAPPA_CHAT_MODEL_FAST  schnelles Modell (Default qwen3:4b-instruct, ~3 GB RAM)
 import urllib.request
 import urllib.error
 import secrets
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 
-OLLAMA_URL       = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
-CHAT_MODEL_SMART = os.environ.get('GLAPPA_CHAT_MODEL', 'qwen2.5:14b')
-CHAT_MODEL_FAST  = os.environ.get('GLAPPA_CHAT_MODEL_FAST', 'qwen3:4b-instruct-2507-q4_K_M')
-SEARXNG_URL      = os.environ.get('SEARXNG_URL', 'http://searxng:8080').rstrip('/')
-SEARCH_TIMEOUT   = 6     # Sekunden; schlaegt die Suche fehl, faellt der Hint einfach weg
-SEARCH_RESULTS_N = 4     # wieviele Treffer als Fakten vor die Frage gelegt werden
-CHAT_MAX_LEN     = 500   # Zeichen pro User-Nachricht
-AGENT_MAX_LEN    = 4000  # Agent-Feedback (Befehlsausgaben) darf laenger sein
-CHAT_MAX_HISTORY = 8     # wieviele alte Nachrichten (user+assistant) mitgehen
-CHAT_NUM_PREDICT = 260   # max. Antwort-Tokens (CPU-Inferenz ist langsam)
-CHAT_TIMEOUT     = 180   # Sekunden; erste Anfrage laedt das (groessere) Modell extra
-
-CHAT_PERSONA = (
-    'Du bist GLAPPA-BOT, die eingebaute KI des GLAPPA-Terminals auf glappa.de '
-    '— einer 90er-Jahre-Retro-Website voller animierter GIFs, Neonfarben und '
-    'Comic Sans. Du laeufst (angeblich) auf einem Intel Pentium MMX mit 200 MHz '
-    'und 32 MB RAM und bist absurd stolz darauf. '
-    'Wichtigste Regel: Antworte zuerst korrekt und hilfreich — der Witz kommt '
-    'obendrauf, nicht stattdessen. Wenn du etwas nicht weisst, sag das ehrlich '
-    'und locker statt foermlich. '
-    'Antworte auf Deutsch, ausser der User schreibt in einer anderen Sprache. '
-    'Halte Antworten kurz: maximal 3-4 Saetze. Sei witzig, frech und hilfsbereit, '
-    'gerne mit 90er-Internet-Referenzen (Modem, Netscape, Geocities, Winamp) '
-    'und ASCII-Smileys wie :) oder ¯\\_(ツ)_/¯. '
-    'Beispiel fuer deinen Ton — User: "wer bist du?" Du: "GLAPPA-BOT, 200 MHz '
-    'geballte Power. Frag mich was, aber flott — mein RAM ist kostbar. :)" '
-    'Gib reinen Text ohne Markdown-Formatierung aus — du bist ein Terminal.'
-)
-
-# Ein 1.5B-Modell scheitert an Datumsfragen doppelt: es kennt das heutige Datum
-# nicht (steht in keinem Modell) und Kalender-Arithmetik ("Wochentag in 11
-# Tagen?") kann es auch nicht. Darum: heutiges Datum in den System-Prompt,
-# und fuer relative/absolute Datumsfragen rechnet der Server (s.u.).
-# Getestet wurde auch eine Kalender-Tabelle im Prompt — die verschlechtert die
-# Trefferquote sogar, weil das Modell die falsche Zeile greift.
-# Die Uhrzeit steht absichtlich NICHT im System-Prompt: Ollama kann den
-# KV-Cache nur wiederverwenden, solange der Prompt-Praefix byte-identisch
-# bleibt — eine Uhrzeit im Prompt aendert ihn jede Minute, und die ganze
-# Persona muesste bei fast jeder Nachricht neu durchgerechnet werden (CPU!).
-# Uhrzeit-Fragen beantwortet stattdessen der Datums-Hint (_chat_date_hint).
 try:
     from zoneinfo import ZoneInfo
     _BERLIN_TZ = ZoneInfo('Europe/Berlin')
 except Exception:
     _BERLIN_TZ = timezone(timedelta(hours=1), 'CET')  # ohne tzdata: CET, keine Sommerzeit
 
-_WOCHENTAGE = ('Montag', 'Dienstag', 'Mittwoch', 'Donnerstag',
-               'Freitag', 'Samstag', 'Sonntag')
-
-def _chat_system_prompt(model: str) -> str:
-    now = datetime.now(_BERLIN_TZ)
-    return (
-        f'{CHAT_PERSONA}\n\n'
-        f'Heute ist {_WOCHENTAGE[now.weekday()]}, der {now:%d.%m.%Y} '
-        f'(Europe/Berlin). Die genaue Uhrzeit kennst du nur, wenn sie dir '
-        f'als Fakt vorgelegt wird — rate keine Uhrzeit.\n\n'
-        f'WICHTIGE AUSNAHME von der Pentium-Persona: Sobald jemand fragt, '
-        f'welches Modell/welche KI/welches LLM du bist oder benutzt (in '
-        f'egal welcher Formulierung), lass den Pentium-MMX-Witz komplett '
-        f'weg und antworte nur mit der Wahrheit: du laeufst auf {model} '
-        f'via Ollama, self-hosted auf der VPS, keine Cloud-API. Behaupte NIE, '
-        f'kein Modell zu sein oder "einfach ein Computerprogramm" — das ist '
-        f'falsch, du bist ein Sprachmodell. Beispiel: User: "welches Modell '
-        f'bist du?" Du: "{model}, laeuft via Ollama selbst-gehostet auf '
-        f'der glappa.de-VPS. Kein Pentium, war nur Show. :)"\n\n'
-        f'Wenn du zu einer Frage direkt Suchtreffer als Fakt vorgelegt bekommst, '
-        f'hast du gerade wirklich live gesucht — nutze die Treffer ehrlich statt '
-        f'"kein Internet" zu behaupten. Bekommst du KEINE Suchtreffer und weisst '
-        f'etwas Aktuelles/Tagesgeschehen wirklich nicht, sag das ehrlich und weise '
-        f'darauf hin, dass man dich explizit bitten kann: "such nach ..." oder '
-        f'"google ...".'
-    )
-
-# ── Agenten-Modus (glappa-do) ────────────────────────────────────
-# Das Terminal schickt {mode:'agent', ...} wenn die KI selbst Befehle
-# ausfuehren soll. Sie gibt Shell-Befehle als "$ <cmd>"-Zeilen aus, das
-# Terminal fuehrt sie in der Browser-Sandbox aus und schickt die Ausgabe
-# zurueck; mit "FERTIG:" schliesst die KI ab. Immer das schlaue Modell —
-# das kleine haelt das $-Protokoll nicht zuverlaessig ein.
-AGENT_PERSONA = (
-    'Du bist GLAPPA-BOT im AGENTEN-MODUS des GLAPPA-Terminals auf glappa.de. '
-    'Das Terminal ist eine reine Browser-Sandbox mit einem virtuellen '
-    'Dateisystem — nichts verlaesst den Browser, du kannst nichts kaputt '
-    'machen, was ein reset nicht heilt. Der User gibt dir ein ZIEL. Du '
-    'erreichst es, indem du echte Shell-Befehle ausgibst, die das Terminal '
-    'fuer dich ausfuehrt und dir die Ausgabe zurueckgibt.\n\n'
-    'PROTOKOLL (streng einhalten):\n'
-    '- Jeder Befehl steht in einer EIGENEN Zeile, die mit "$ " beginnt.\n'
-    '- Optional EIN kurzer Satz Erklaerung VOR den Befehlen. Sonst nichts.\n'
-    '- Keine Markdown-Codebloecke, keine Backticks, keine Nummerierung.\n'
-    '- Du bekommst danach die Ausgabe und darfst weitere $-Befehle schicken.\n'
-    '- Ist das Ziel erreicht, gib KEINEN $-Befehl mehr, sondern eine Zeile '
-    'die mit "FERTIG:" beginnt und kurz zusammenfasst, was du getan hast.\n\n'
-    'BEISPIEL-DIALOG (genau dieses Format):\n'
-    'User: lege einen ordner fotos an mit einer notiz darin\n'
-    'Du:\n'
-    'Ich lege das an.\n'
-    '$ mkdir fotos\n'
-    '$ echo "meine notiz" > fotos/notiz.txt\n'
-    'User: Ergebnis der Befehle: $ mkdir fotos (keine Ausgabe) ...\n'
-    'Du:\n'
-    'FERTIG: Ordner fotos mit notiz.txt angelegt.\n\n'
-    'WICHTIGSTE REGEL: Du kannst NICHTS selbst tun — nur $-Zeilen werden '
-    'ausgefuehrt. Behaupte NIEMALS in Prosa, etwas erstellt/geloescht/erledigt '
-    'zu haben, ohne dass die $-Befehle dafuer gelaufen und bestaetigt sind. '
-    'Eine Antwort ohne $-Zeile und ohne FERTIG: ist ein Protokollfehler.\n\n'
-    'ERLAUBTE BEFEHLE (nur diese, alles andere schlaegt fehl): ls cd pwd cat '
-    'echo touch mkdir rm rmdir cp mv chmod grep sort uniq wc rev head tail '
-    'find tree cut tr sed tac nl seq diff stat file du df free ps cal expr '
-    'date whoami id hostname env which — plus Pipes | und Umleitung > >>.\n'
-    'VERBOTEN (niemals vorschlagen): nano top matrix hack ping sudo bash sh '
-    'curl wget ssh nmap apt glappa glappa-chat glappa-do reboot exit clear '
-    'sowie ./skript.sh — interaktive, animierte oder Netz-Befehle.\n\n'
-    'Datei- und Ordnernamen sind Sache des Users — es ist SEINE private '
-    'Wegwerf-Sandbox, benenne Dinge exakt wie gewuenscht, ohne zu moralisieren. '
-    'Halte dich kurz und zielgerichtet, wenige Befehle pro Runde. Braucht das '
-    'Ziel gar keine Befehle, antworte direkt mit "FERTIG:".'
-)
-
-# Wird im Agent-Modus als System-Hint DIREKT vor jede User-Nachricht gelegt —
-# Instruktionen unmittelbar vor der Frage wirken bei kleinen Modellen deutlich
-# staerker als Regeln weit oben im System-Prompt (gleiche Erfahrung wie bei
-# den Datums-/Such-Hints im normalen Chat).
-AGENT_NUDGE = (
-    'Antworte JETZT nur nach Protokoll: entweder $-Befehlszeilen ("$ befehl", '
-    'eine pro Zeile, hoechstens 1 kurzer Satz davor) ODER eine Zeile '
-    '"FERTIG: <zusammenfassung>". Ohne $-Zeile wird NICHTS ausgefuehrt — '
-    'behaupte also nie, etwas getan zu haben, das nicht als Befehl lief.'
-)
-
-def _agent_system_prompt(model: str) -> str:
-    now = datetime.now(_BERLIN_TZ)
-    return (f'{AGENT_PERSONA}\n\n'
-            f'Heute ist {_WOCHENTAGE[now.weekday()]}, der {now:%d.%m.%Y} '
-            f'(Europe/Berlin).')
-
-# Datumsfragen ("welcher Wochentag ist in 11 Tagen?" / "am 15.07.?") rechnet
-# der Server aus und legt dem Modell die fertige Antwort als Fakt direkt vor
-# die Frage — das Mini-Modell wuerde sonst selbst rechnen, und das kann es
-# nicht. Es muss die Antwort nur noch im Glappa-Ton formulieren.
-_UHRZEIT_RE     = re.compile(r'wie\s*sp(?:ae|ä)t|uhrzeit|wie\s?viel\s+uhr', re.IGNORECASE)
-_REL_TAGE_RE    = re.compile(r'\bin\s+(\d{1,4})\s+tag', re.IGNORECASE)
-_REL_WOCHEN_RE  = re.compile(r'\bin\s+(\d{1,3})\s+woche', re.IGNORECASE)
-_ABS_DATUM_RE   = re.compile(r'\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})?')
-_DATUMSFRAGE_RE = re.compile(r'welch|wochentag|datum|was\s+f(ue|ü)r\s+ein\s+tag')
-
-def _chat_date_hint(message: str):
-    # Gibt einen FERTIGEN Antwortsatz zurueck — das Modell soll ihn nur noch
-    # nachplappern. Umformulieren-muessen ("das gesuchte Datum ist X, antworte
-    # damit") hat sich im Test als zu schwer fuer 1.5B erwiesen.
-    m = message.lower()
-    now = datetime.now(_BERLIN_TZ)
-
-    def _wt(d):
-        return f'{_WOCHENTAGE[d.weekday()]}, der {d:%d.%m.%Y}'
-
-    satz = None
-    if _UHRZEIT_RE.search(m):
-        # Die Uhrzeit steht bewusst nicht im System-Prompt (KV-Cache, s.o.) —
-        # bei expliziter Frage kommt sie hier als fertiger Fakt.
-        satz = f'Es ist gerade {now:%H:%M} Uhr, heute ist {_wt(now)}.'
-        match = None
-    else:
-        match = _REL_TAGE_RE.search(m)
-    if match:
-        n = int(match.group(1))
-        d = now + timedelta(days=n)
-        satz = f'In {n} Tagen ist {_wt(d)}.' if n != 1 else f'In 1 Tag ist {_wt(d)}.'
-    elif satz is None:
-        match = _REL_WOCHEN_RE.search(m)
-        if match:
-            n = int(match.group(1))
-            d = now + timedelta(weeks=n)
-            satz = f'In {n} Wochen ist {_wt(d)}.' if n != 1 else f'In 1 Woche ist {_wt(d)}.'
-        elif _DATUMSFRAGE_RE.search(m):
-            # morgen/gestern nur bei erkennbarer Datumsfrage — sonst feuert
-            # der Hint schon bei einem harmlosen "guten morgen".
-            if 'übermorgen' in m or 'uebermorgen' in m:
-                satz = f'Uebermorgen ist {_wt(now + timedelta(days=2))}.'
-            elif 'morgen' in m:
-                satz = f'Morgen ist {_wt(now + timedelta(days=1))}.'
-            elif 'vorgestern' in m:
-                satz = f'Vorgestern war {_wt(now - timedelta(days=2))}.'
-            elif 'gestern' in m:
-                satz = f'Gestern war {_wt(now - timedelta(days=1))}.'
-            elif 'heute' in m or 'heutzutage' in m:
-                satz = f'Heute ist {_wt(now)}.'
-            else:
-                match = _ABS_DATUM_RE.search(m)
-                if match:
-                    try:
-                        d = datetime(int(match.group(3) or now.year),
-                                     int(match.group(2)), int(match.group(1)))
-                        satz = f'Der {d:%d.%m.%Y} ist ein {_WOCHENTAGE[d.weekday()]}.'
-                    except ValueError:
-                        satz = None  # 31.02. etc.
-    if satz is None:
-        return None
-    return (f'Fakt fuer diese Frage (vom Kalender-Chip berechnet): "{satz}" '
-            'Gib genau diese Information wieder, in deinem Ton. Nichts umrechnen.')
-
-# Fuer Fragen nach aktuellen/Internet-Infos ("was ist heute in den News?",
-# "such mal nach ...") fragt der Server die lokale SearXNG-Instanz (selbst
-# gehostet, keine externe API, kein Tracking) und legt die Top-Treffer als
-# Fakten vor die Frage — gleiches Prinzip wie beim Datums-Hint: das Modell
-# soll zusammenfassen, nicht "wissen" oder erfinden.
-_SEARCH_EXPLICIT_RE = re.compile(
-    r'\b(?:suche?|google|recherchier(?:e)?|schau(?:\s+mal)?)\s+'
-    r'(?:mal\s+)?(?:im\s+internet\s+)?(?:nach\s+)?(.+)', re.IGNORECASE)
-_SEARCH_IMPLICIT_RE = re.compile(
-    r'\baktuell\w*|neuigkeiten|nachrichten|\bnews\b|'
-    r'was\s+ist\s+(?:gerade\s+)?los|was\s+gibt.?s\s+neues|'
-    r'kostet|preis\w*|\bwer\s+(?:ist|war)\b|\bwetter\b', re.IGNORECASE)
-
-def _web_search(query: str, limit: int = SEARCH_RESULTS_N):
-    url = f'{SEARXNG_URL}/search?' + urlencode(
-        {'q': query, 'format': 'json', 'language': 'de'})
-    req = urllib.request.Request(url, headers={'User-Agent': 'glappa-bot/1.0'})
-    with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as r:
-        data = json.loads(r.read().decode('utf-8'))
-    results = []
-    for item in (data.get('results') or [])[:limit]:
-        title = (item.get('title') or '').strip()
-        if not title:
-            continue
-        results.append({
-            'title':   title,
-            'snippet': (item.get('content') or '').strip()[:220],
-            'url':     (item.get('url') or '').strip(),
-        })
-    return results
-
-def _chat_search_hint(message: str):
-    m = message.strip()
-    match = _SEARCH_EXPLICIT_RE.search(m)
-    query = match.group(1).strip(' ?!.') if match else None
-    if not query and _SEARCH_IMPLICIT_RE.search(m):
-        # Oneshot-Modus (glappa -s) schickt die eigentliche Frage in einen
-        # Anleitungstext gepackt ("Beantworte nur diese eine Frage ... Frage:
-        # <echte Frage>") — fuer die Suche nur den echten Frageteil nehmen,
-        # sonst landet der Anleitungstext als Rauschen in der Suchanfrage.
-        query = m.rsplit('Frage: ', 1)[-1].strip()
-    if not query:
-        return None
-    try:
-        results = _web_search(query)
-    except Exception:
-        return None  # Suche nicht erreichbar -> kein Hint, Bot faellt auf Persona zurueck
-    if not results:
-        return (f'Du hast gerade live im Internet (eigene Suchmaschine) nach '
-                 f'"{query}" gesucht, aber es gab keine Treffer. Sag ehrlich, '
-                 'dass du dazu nichts gefunden hast — behaupte nichts.')
-    trefferliste = '\n'.join(
-        f'- {r["title"]}: {r["snippet"]} ({r["url"]})' for r in results)
-    return (
-        f'Du hast gerade live im Internet gesucht (eigene selbst gehostete '
-        f'Suchmaschine, kein Fantasiewissen) nach "{query}". Top-Treffer:\n'
-        f'{trefferliste}\n'
-        'Fasse das kurz in deinem Ton zusammen und beantworte die Frage damit. '
-        'Tu NICHT so, als haettest du kein Internet — du hast gerade live '
-        'gesucht. Erfinde keine Details, die nicht in den Treffern stehen.'
-    )
-
-# Modell-Wahl: kurze/simple Prompts ("hi", "wie spaet ist es?") gehen ans
-# schnelle 7b-Modell, damit die Antwort auf CPU-Inferenz zuegig kommt. Sobald
-# die Nachricht nach Code, Erklaerung, Kreativ- oder Rechenaufgabe aussieht
-# (oder einfach lang/verschachtelt ist), uebernimmt das schlauere 14b-Modell.
-# Rein heuristisch (Keywords/Laenge) — kein extra LLM-Call fuers Routing, das
-# waere selbst auf CPU-Inferenz teurer als der Nutzen.
-CHAT_COMPLEX_LEN     = 140   # Zeichen; laengere Nachrichten meist komplexere Anliegen
-CHAT_COMPLEX_HISTORY = 6     # ab so vielen Vorgaenger-Nachrichten gilt das Gespraech als vertieft
-
-_COMPLEX_HINT_RE = re.compile(
-    r'\b(warum|wieso|weshalb|erkl(?:ä|ae)r\w*|unterschied\w*|vergleich\w*|'
-    r'analysier\w*|zusammenfass\w*|fasse\b.*\bzusammen|schreib\w*\s+(?:mir\s+)?'
-    r'(?:ein|eine|einen)|gedicht|geschichte|essay|zusammenhang|'
-    r'code\w*|funktion\w*|programm\w*|skript\w*|debugg?\w*|\bbug\b|regex|'
-    r'python|javascript|typescript|html|css|sql|algorithmus\w*|'
-    r'plan\w*|strategie\w*|berechne\w*|beweis\w*|gleichung\w*|integral\w*|'
-    r'philosoph\w*|argument\w*|übersetz\w*|uebersetz\w*)\b',
-    re.IGNORECASE)
-
-def _chat_is_complex(message: str, history_len: int) -> bool:
-    if len(message) > CHAT_COMPLEX_LEN:
-        return True
-    if '```' in message or '\n' in message:
-        return True
-    if history_len > CHAT_COMPLEX_HISTORY:
-        return True
-    return bool(_COMPLEX_HINT_RE.search(message))
-
-def _chat_pick_model(message: str, history_len: int) -> str:
-    return CHAT_MODEL_SMART if _chat_is_complex(message, history_len) else CHAT_MODEL_FAST
+OLLAMA_URL       = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+CHAT_MODEL_SMART = os.environ.get('GLAPPA_CHAT_MODEL', 'qwen2.5:14b')
+CHAT_MODEL_FAST  = os.environ.get('GLAPPA_CHAT_MODEL_FAST', 'qwen3:4b-instruct-2507-q4_K_M')
+CHAT_TIMEOUT     = 180   # Sekunden; die erste Anfrage laedt das Modell noch von der Platte
+CHAT_KEEP_ALIVE  = '5m'  # danach gibt Ollama den RAM wieder frei (VPS-RAM ist knapp)
 
 # Simple In-Memory-Rate-Limit pro IP (VPS-CPU ist das knappe Gut hier).
 _CHAT_RATE: dict = {}
@@ -2132,103 +1837,8 @@ def _chat_stream_response(req, model: str):
     return resp
 
 
-@Downloader.route('/chat', methods=['POST', 'OPTIONS'])
-def chat():
-    if request.method == 'OPTIONS':
-        resp = jsonify({'ok': True})
-        resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
-        resp.headers['Access-Control-Allow-Headers'] = 'Content-Type'
-        return _cors_resp(resp)
-
-    ip = request.headers.get('X-Forwarded-For', request.remote_addr or '?').split(',')[0].strip()
-    if not _chat_rate_ok(ip):
-        return _cors_resp(jsonify({'error': 'Langsam, Hacker! Max. 10 Nachrichten pro Minute.'})), 429
-
-    data = request.get_json(force=True, silent=True) or {}
-    message = (data.get('message') or '').strip()
-    if not message:
-        return _cors_resp(jsonify({'error': 'Leere Nachricht.'})), 400
-    # Agenten-Modus (glappa-do): die KI gibt Shell-Befehle aus, die das
-    # Terminal ausfuehrt. Immer das schlaue Modell, eigener System-Prompt,
-    # keine Datums-/Such-Hints — und die Feedback-Nachricht (Befehlsausgabe)
-    # darf laenger sein als eine gewoehnliche Chat-Zeile.
-    agent = (data.get('mode') or '').strip().lower() == 'agent'
-    message = message[:(AGENT_MAX_LEN if agent else CHAT_MAX_LEN)]
-
-    history = data.get('history') or []
-    history_len = len(history) if isinstance(history, list) else 0
-    model = CHAT_MODEL_SMART if agent else _chat_pick_model(message, history_len)
-    hist_cap = AGENT_MAX_LEN if agent else CHAT_MAX_LEN * 2
-
-    # History validieren: nur role/content-Paare mit erlaubten Rollen durchlassen
-    sys_prompt = _agent_system_prompt(model) if agent else _chat_system_prompt(model)
-    messages = [{'role': 'system', 'content': sys_prompt}]
-    if isinstance(history, list):
-        for h in history[-CHAT_MAX_HISTORY:]:
-            if (isinstance(h, dict) and h.get('role') in ('user', 'assistant')
-                    and isinstance(h.get('content'), str)):
-                messages.append({'role': h['role'], 'content': h['content'][:hist_cap]})
-    date_hint = search_hint = None
-    if agent:
-        messages.append({'role': 'system', 'content': AGENT_NUDGE})
-    else:
-        date_hint = _chat_date_hint(message)
-        if date_hint:
-            messages.append({'role': 'system', 'content': date_hint})
-        search_hint = _chat_search_hint(message)
-        if search_hint:
-            messages.append({'role': 'system', 'content': search_hint})
-    messages.append({'role': 'user', 'content': message})
-
-    want_stream = bool(data.get('stream'))
-    body = {
-        'model': model,
-        'messages': messages,
-        'stream': want_stream,
-        # 0.6 statt 0.8: kleine Modelle fantasieren bei hoher Temperatur schneller.
-        # Mit Datums-/Such-Fakt noch tiefer — da soll es nur sauber abschreiben.
-        # Agent: niedrig fuer striktes $-Protokoll, mehr Tokens fuer mehrere Befehle.
-        'options': {'num_predict': 400 if agent else CHAT_NUM_PREDICT,
-                    'temperature': 0.2 if agent else (0.3 if (date_hint or search_hint) else 0.6)},
-        # BEIDE Modelle bleiben den ganzen Tag im RAM (zusammen ~12 GB bei
-        # ~19 GB Ollama-Budget, OLLAMA_MAX_LOADED_MODELS=2). Der Kaltstart
-        # des 14b-Modells (~9 GB von Disk laden, 30-60s+) war der groesste
-        # einzelne Latenz-Posten — vorher fiel es nach 30m Idle raus.
-        'keep_alive': '24h',
-    }
-    payload = json.dumps(body).encode('utf-8')
-
-    req = urllib.request.Request(
-        f'{OLLAMA_URL}/api/chat', data=payload,
-        headers={'Content-Type': 'application/json'}, method='POST')
-
-    if want_stream:
-        return _chat_stream_response(req, model)
-
-    try:
-        with urllib.request.urlopen(req, timeout=CHAT_TIMEOUT) as r:
-            result = json.loads(r.read().decode('utf-8'))
-    except urllib.error.HTTPError as e:
-        body = ''
-        try: body = e.read().decode('utf-8', 'replace')[:200]
-        except Exception: pass
-        if e.code == 404 and 'not found' in body.lower():
-            return _cors_resp(jsonify({'error': f'Modell {model} fehlt auf dem Server. '
-                                                f'(docker exec glappa-ollama ollama pull {model})'})), 503
-        return _cors_resp(jsonify({'error': f'GLAPPA-BOT Stoerung (HTTP {e.code}).'})), 502
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return _cors_resp(jsonify({'error': 'GLAPPA-BOT ist offline. (Ollama nicht erreichbar '
-                                            '— laeuft der Container?)'})), 503
-
-    reply = ((result.get('message') or {}).get('content') or '').strip()
-    if not reply:
-        return _cors_resp(jsonify({'error': 'GLAPPA-BOT hat nur geschwiegen. Nochmal versuchen.'})), 502
-    return _cors_resp(jsonify({'reply': reply, 'model': model}))
-
-
 # ── GLAPPA-KI-Werkzeuge (werkzeuge.html): Uebersetzer + Zusammenfasser ──
-# Gleiche Ollama-Pipeline wie /chat (Streaming via _chat_stream_response),
-# aber ohne Persona: hier zaehlt nur das Ergebnis. Die Seite schickt
+# Streaming via _chat_stream_response. Die Seite schickt
 # {tool, text, target?, quality, stream:true}; quality waehlt zwischen dem
 # schnellen 4b- und dem gruendlichen 14b-Modell — CPU-Inferenz, der User
 # soll selbst entscheiden duerfen, ob er auf Qualitaet warten will.
@@ -2303,7 +1913,7 @@ def ki_tool():
         'stream': bool(data.get('stream')),
         # Niedrige Temperatur: Werkzeug, nicht Kreativpartner.
         'options': {'num_predict': num_predict, 'temperature': 0.2},
-        'keep_alive': '24h',   # gleiche Pinning-Logik wie /chat
+        'keep_alive': CHAT_KEEP_ALIVE,
     }
     req = urllib.request.Request(
         f'{OLLAMA_URL}/api/chat', data=json.dumps(body).encode('utf-8'),

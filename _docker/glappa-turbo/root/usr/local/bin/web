@@ -1,0 +1,3 @@
+#!/bin/sh
+# web           Firefox mit Privatsphaere ab Werk (/etc/firefox/policies/policies.json). Alt+w
+exec firefox-esr "$@"

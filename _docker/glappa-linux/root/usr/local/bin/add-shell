@@ -1,0 +1,8 @@
+#!/bin/sh
+# add-shell           noch eine Shell, wie Alt+Umschalt+Enter
+# add-shell PFAD...   das Original: traegt Shells in /etc/shells ein
+[ $# -gt 0 ] && exec /usr/sbin/add-shell "$@"
+case $(tty) in
+/dev/hvc*) echo neu > /dev/ttyS0 ;;      # in der Webseite: ein Fenster daneben
+*)         exec $(command -v st || command -v stterm) ;;     # im Desktop: daneben gekachelt
+esac

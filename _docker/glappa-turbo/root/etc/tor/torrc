@@ -1,0 +1,4 @@
+# Tor, nur fuer den anonymen Firefox (anonym). Startet erst, wenn man ihn braucht.
+SocksPort 127.0.0.1:9050
+DataDirectory /var/lib/tor
+Log notice syslog

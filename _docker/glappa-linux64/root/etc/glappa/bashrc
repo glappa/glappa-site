@@ -1,0 +1,12 @@
+# Glappa-Teil der Shell. ~/.bashrc gehoert dir.
+[ -n "$PS1" ] || return
+. /run/tz 2>/dev/null
+. /run/groesse 2>/dev/null
+export EDITOR=nano PAGER=less LESS=-R DO_NOT_TRACK=1
+HISTCONTROL=ignoreboth HISTSIZE=2000
+PROMPT_COMMAND='history -a'
+shopt -s histappend checkwinsize globstar
+PS1='\[\e[96m\]\u@\h\[\e[0m\]:\[\e[93m\]\w\[\e[95m\]\$\[\e[0m\] '
+alias ls='ls --color=auto' ll='ls -l' la='ls -la' grep='grep --color=auto' ..='cd ..' sudo=doas
+[ "$SHLVL" = 1 ] && glappa
+true

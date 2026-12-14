@@ -1,0 +1,6 @@
+#!/bin/sh
+# Das erste Terminal nach dem Einschalten, sobald dwm da ist. Abschalten: touch ~/.config/glappa/still
+[ -e ~/.config/glappa/still ] && exit
+for i in $(seq 50); do pgrep -x dwm >/dev/null && break; sleep 0.1; done
+sleep 0.5
+exec terminal -t Willkommen -e bash -c 'glappa; exec bash'

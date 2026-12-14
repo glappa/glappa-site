@@ -1,0 +1,25 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "UserMessaging": { "WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "UrlbarInterventions": false, "SkipOnboarding": true, "MoreFromMozilla": false },
+    "FirefoxHome": { "TopSites": false, "SponsoredTopSites": false, "Highlights": false, "Pocket": false, "SponsoredPocket": false, "Snippets": false },
+    "Preferences": {
+      "dom.ipc.processCount": { "Value": 1, "Status": "default" },
+      "dom.ipc.processCount.webIsolated": { "Value": 1, "Status": "default" },
+      "dom.ipc.processPrelaunch.enabled": { "Value": false, "Status": "default" },
+      "browser.startup.homepage": { "Value": "about:blank", "Status": "default" },
+      "browser.newtabpage.enabled": { "Value": false, "Status": "default" },
+      "browser.sessionstore.interval": { "Value": 60000, "Status": "default" },
+      "general.smoothScroll": { "Value": false, "Status": "default" },
+      "ui.prefersReducedMotion": { "Value": 1, "Status": "default" },
+      "layout.frame_rate": { "Value": 30, "Status": "default" },
+      "gfx.webrender.software": { "Value": true, "Status": "default" }
+    }
+  }
+}

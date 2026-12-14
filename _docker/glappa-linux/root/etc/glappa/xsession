@@ -1,0 +1,10 @@
+#!/bin/sh
+# Sternenhimmel und dwm, mehr nicht. Alt+Umschalt+Enter oeffnet ein Terminal, Alt+P das Menue.
+# Wer etwas anderes will: ~/.xsession
+. /etc/glappa/umgebung
+cd; mkdir -p ~/.cache
+[ -e ~/.xsession ] && exec sh ~/.xsession
+xsetroot -cursor_name left_ptr -bitmap /etc/glappa/stars.xbm -fg '#66ccaa' -bg '#000000'
+# Ubuntu und Debian haben ihr eigenes dwm mit Leiste, da gehoert die Uhr hinein
+[ -e /etc/alpine-release ] || while xsetroot -name " Alt+p Programme | $(date '+%d.%m. %H:%M') "; do sleep 30; done &
+while [ -e /tmp/.X11-unix/X0 ]; do dwm; done

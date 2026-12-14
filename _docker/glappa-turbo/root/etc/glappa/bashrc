@@ -1,0 +1,12 @@
+# Glappa-Teil der Shell. ~/.bashrc gehoert dir.
+[ -n "$PS1" ] || return
+. /etc/glappa/umgebung
+. /etc/glappa/farben; farben
+HISTCONTROL=ignoreboth HISTSIZE=5000
+PROMPT_COMMAND='history -a'
+shopt -s histappend checkwinsize globstar
+# Der Titel des Fensters (oben in der Leiste): der Ordner, und solange etwas laeuft, das Programm
+PS0='\e]0;$(HISTTIMEFORMAT= history 1 | sed "s/^ *[0-9]* *//; s/^\(sudo\|doas\) *//; s/ .*//")\a'
+PS1='\[\e]0;Terminal \w\a\]\[\e[96m\]\u@\h\[\e[0m\]:\[\e[93m\]\w\[\e[95m\]\$\[\e[0m\] '
+alias ls='ls --color=auto' ll='ls -l' la='ls -la' grep='grep --color=auto' ..='cd ..' sudo=doas
+true

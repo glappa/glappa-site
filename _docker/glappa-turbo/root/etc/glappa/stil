@@ -1,0 +1,17 @@
+#!/bin/bash
+# stil NAME=WERT ...    Aussehen von der Webseite (ueber den Draht, als root): Farben RRGGBB, Masse in Punkten.
+# Merkt es sich in /run/glappa/stil (fuer neue Terminals), sagt es dwm und stellt die offenen Terminals um.
+declare -A w=([akzent]=00ff00 [zweit]=00ffff [rahmen]=ff00ff [ruhe]=005500 [text]=00ff00 [grund]=000000 [dicke]=1 [luecke]=0 [schrift]=15)
+for x; do
+	n=${x%%=*} v=${x#*=}
+	case $n in
+	akzent|zweit|rahmen|ruhe|text|grund) [[ $v =~ ^[0-9a-fA-F]{6}$ ]] && w[$n]=$v ;;
+	dicke|luecke|schrift) [[ $v =~ ^[0-9]{1,3}$ ]] && w[$n]=$v ;;
+	esac
+done
+alt=$(sed -n 's/^schrift=//p' /run/glappa/stil 2>/dev/null)
+for n in "${!w[@]}"; do echo "$n=${w[$n]}"; done > /run/glappa/stil.neu; chmod 644 /run/glappa/stil.neu; mv /run/glappa/stil.neu /run/glappa/stil
+echo "stil ${w[ruhe]} ${w[rahmen]} ${w[dicke]} ${w[luecke]} ${w[grund]} ${w[akzent]}" > /run/glappa/rein
+. /etc/glappa/farben
+[ "${w[schrift]}" = "$alt" ] && gross= || gross=$'\e]7770;'${w[schrift]}$'\a'    # nur wenn sie sich aendert: wer mit Strg+Mausrad gezoomt hat, behaelt das
+for t in /dev/pts/[0-9]*; do { farben; printf %s "$gross"; } > "$t" 2>/dev/null; done

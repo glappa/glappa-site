@@ -1,0 +1,28 @@
+#!/bin/sh
+# Start: so wenig wie moeglich
+arg() { sed -n "s/.*glappa\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+mkdir -p /dev/pts /dev/shm; mount -t devpts -o gid=5,mode=620 devpts /dev/pts; mount -t tmpfs tmpfs /dev/shm; mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /run
+chmod 1777 /tmp /dev/shm
+mount -o remount,rw / 2>/dev/null
+n=$(arg name); n=${n:-glappa64}; hostname "$n"; echo "$n" > /etc/hostname; printf '127.0.0.1 localhost %s\n' "$n" > /etc/hosts
+echo 100 > /proc/sys/vm/dirty_writeback_centisecs; echo 100 > /proc/sys/vm/dirty_expire_centisecs
+[ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+date -s "@$(arg time)" >/dev/null 2>&1; tz=$(arg tz); [ -n "$tz" ] && echo "export TZ='$tz'" > /run/tz
+# Die Seite kennt die Groesse ihres Fensters, die serielle Leitung nicht
+s=$(arg groesse); [ -n "$s" ] && echo "stty cols ${s%x*} rows ${s#*x} 2>/dev/null" > /run/groesse
+# Netz wie bei den 32-Bit-VMs: die Seite spielt den Router (192.168.86.1). Ohne Hilfsprogramm geht
+# nur HTTP, der Browser holt die Seiten, Pakete kommen ueber die Spiegel-Pfade der Webseite.
+# netz=voll: auf dem PC laeuft tools/vmnetz.py, dann geht alles wie bei einem normalen Rechner.
+ip link set lo up; ip link set eth0 up 2>/dev/null && { ip addr add 192.168.86.100/24 dev eth0; ip route add default via 192.168.86.1; }
+echo nameserver 192.168.86.1 > /etc/resolv.conf
+a=http://$(arg mirror); [ "$(arg netz)" = voll ] && a=http://dl-cdn.alpinelinux.org
+# Dazu das eigene kleine Repository mit neofetch (siehe Dockerfile), sein Schluessel kommt jedes Mal frisch
+cp /etc/glappa/apk/glappa.rsa.pub /etc/apk/keys/ 2>/dev/null
+[ "$a" = http:// ] || printf "$a/alpine/v3.22/main\n$a/alpine/v3.22/community\n/etc/glappa/apk\n" > /etc/apk/repositories
+# Die Uebersicht kommt wie dieses Skript bei jedem Start frisch
+ln -sf /etc/glappa/uebersicht /usr/local/bin/glappa
+# Jede Taste gleich melden. Sonst wartet der Anschluss auf mehr (8 Zeichen oder eine Pause), und die Pause merkt
+# QEMU im Browser erst beim naechsten Tastendruck: Enter wirkte einen Druck zu spaet.
+echo 1 > /sys/class/tty/ttyS0/rx_trig_bytes
+/etc/glappa/stat </dev/null >/dev/null 2>&1 &
+exit 0

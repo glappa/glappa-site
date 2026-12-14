@@ -1,0 +1,5 @@
+# Fuer die Shell und den Desktop. arg NAME: Wert, den die Webseite beim Start mitgibt (glappa.NAME=).
+arg() { sed -n "s/.*glappa\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+for p in /usr/local/bin /usr/sbin /sbin; do case :$PATH: in *:$p:*) ;; *) PATH=$p:$PATH ;; esac; done
+[ -e /run/tz ] && . /run/tz
+export PATH DISPLAY=${DISPLAY:-:0} EDITOR=nano PAGER=less LESS=-R DO_NOT_TRACK=1 XENVIRONMENT=/etc/glappa/Xresources

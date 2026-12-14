@@ -22,7 +22,7 @@ Klick-Sounds und ein Glitzer-Cursor. Keine Werbung, kein Tracking, nur Vibes.
 | &nbsp; | Seite | Was es ist |
 |:---:|:---|:---|
 | 🏠 | **[Start](https://glappa.de)** | Neon-Hub mit Besucherzähler und Glitzer-Cursor |
-| 💻 | **[Terminal](https://glappa.de/terminal.html)** | Boot-Animation und eine kleine Browser-Shell |
+| 💻 | **[Terminal](https://glappa.de/terminal.html)** | Ein eigenes Linux mit Desktop, das im Browser läuft, und ein Helfer für Fragen dazu |
 | 🟣 | **[Bounce](https://glappa.de/bounce.html)** | DVD-Logo-Bildschirmschoner |
 | 🎵 | **[Tunes](https://home.glappa.de/home/tunes.html)** | Musik-Player mit Spektrum- und Fraktal-Visualizer |
 | ⬇️ | **[YT.DL](https://home.glappa.de:8080/)** | YouTube-Videos als MP3 oder MP4 laden |

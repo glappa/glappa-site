@@ -1,0 +1,254 @@
+/* turbo.js - schnelle VMs: sie rechnen nicht im Browser, sondern in echtem QEMU auf dem PC des
+ * Besuchers, mit KVM, WHPX oder HVF, echten Kernen und viel Arbeitsspeicher. Das erledigt
+ * tools/vmturbo.py, ein Teil von tools/vmnetz.py (beim lokalen Testen steckt es in terminal-lokal.py).
+ * Hier: fragen, was der PC kann, Betriebssystem holen, starten, stoppen, Bildschirm per noVNC. */
+const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const base = (local ? location.origin : "http://localhost:8087") + "/netz/turbo/";
+/* Auf der echten Seite nur, wenn der Besucher das Hilfsprogramm eingeschaltet hat (wie beim Netz, netz.js) */
+const wanted = () => (localStorage.getItem("glappaNetz") ?? (local ? "1" : "0")) === "1";
+
+/* Chrome fragt den Besucher seit Ende 2025, ob eine Seite aus dem Internet mit Programmen auf seinem PC reden darf:
+ * "granted", "prompt" (er wird gleich gefragt) oder "denied". Andere Browser fragen nicht. */
+export async function erlaubt() {
+	if (!local) for (const name of ["loopback-network", "local-network-access"]) try { return (await navigator.permissions.query({ name })).state; } catch { /* kennt er nicht */ }
+	return "granted";
+}
+/* Was der PC kann, null ohne Hilfsprogramm. jetzt: die letzte Antwort, fuer schnelle Blicke. Fragt der Browser gerade
+ * erst um Erlaubnis, gilt eine Anfrage fuer alle und hat Zeit: sonst ginge die Frage nach 4 Sekunden von selbst wieder weg. */
+export let jetzt = null;
+let frage = null;
+export async function frag(neu = false) {
+	if (!wanted()) return jetzt = null;
+	if (frage) return frage;
+	const erst = await erlaubt() === "prompt", f = los(neu, erst ? 120000 : neu ? 40000 : 4000);
+	if (!erst) return f;
+	frage ||= f;
+	return f.finally(() => frage = null);
+}
+async function los(neu, zeit) {
+	jetzt = await fetch(base + "info" + (neu ? "?neu=1" : ""), { signal: AbortSignal.timeout(zeit), cache: "no-store" })
+		.then(r => r.ok ? r.json() : null).catch(() => null);
+	if (jetzt && !jetzt.qemu) jetzt.fehlt = true;
+	if (jetzt && !jetzt.fehlt) localStorage.setItem("glappaTurbo", JSON.stringify({ befehl: jetzt.befehl || "" }));
+	return jetzt;
+}
+/* War es auf diesem PC schon einmal bereit (mit QEMU)? Dann { befehl }, wie man es startet, sonst null */
+export const war = () => JSON.parse(localStorage.getItem("glappaTurbo") || "null");
+export const schick = (was, daten) => fetch(base + was, { method: "POST", body: JSON.stringify(daten), headers: { "Content-Type": "text/plain" } })
+	.then(r => r.json()).catch(() => ({ fehler: "Das Hilfsprogramm antwortet nicht." }));
+
+/* Geht auch noch, waehrend die Seite schon verschwindet */
+export const beende = id => navigator.sendBeacon(base + "stopp", JSON.stringify({ id, hart: true }));
+
+/* Vorschlag fuer eine neue VM: die Haelfte der Kerne, ein Viertel des Speichers, in vernuenftigen Grenzen */
+export const kerne = i => Math.max(2, Math.min(16, Math.floor(i.kerne / 2)));
+export const speicher = i => Math.max(2048, Math.min(8192, Math.floor(i.ram / 4 / 1024) * 1024));
+/* Was sich einstellen laesst */
+export const RAM = i => [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536].filter(v => v <= i.ram - 1024);
+export const BESCHLEUNIGT = { kvm: "KVM", whpx: "Windows-Hypervisor (WHPX)", hvf: "Hypervisor.framework (HVF)", tcg: "ohne, nur nachgemacht (langsam)" };
+
+/* Das Betriebssystem auf den PC holen, falls es dort noch fehlt. art: mint, ubuntu, debian.
+ * sag(text) bekommt den Fortschritt. Gibt den Dateinamen. */
+export async function hole(art, sag, gone) {
+	await schick("laden", { art });
+	for (;;) {
+		const i = await frag();
+		const z = i?.laden?.[art];
+		if (!i || gone()) return null;
+		if (z?.fehler) throw new Error("Laden ging nicht: " + z.fehler);
+		if (z?.fertig) return z.fertig;
+		if (z && z.ganz) sag(`${Math.round(z.teil / z.ganz * 100)} % (${(z.teil / 1e9).toFixed(1)} von ${(z.ganz / 1e9).toFixed(1)} GB)`);
+		else sag("…");
+		await new Promise(r => setTimeout(r, 1000));
+	}
+}
+/* Eigenes ISO auf den PC kopieren, mit Fortschritt */
+export function hochladen(file, sag) {
+	return new Promise((ok, bad) => {
+		const x = new XMLHttpRequest();
+		x.open("POST", base + "iso?name=" + encodeURIComponent(file.name));
+		x.upload.onprogress = e => e.lengthComputable && sag(Math.round(e.loaded / e.total * 100) + " %");
+		x.onload = () => { try { const r = JSON.parse(x.responseText); r.ok ? ok(r.ok) : bad(new Error(r.fehler)); } catch (e) { bad(e); } };
+		x.onerror = () => bad(new Error("Das Hilfsprogramm antwortet nicht."));
+		x.send(new Blob([file], { type: "text/plain" }));
+	});
+}
+/* Eine Datei in die VM legen. Glappa-Linux (64-Bit) bekommt sie in ~/Downloads, jedes andere System als CD
+ * (nr von: die wievielte, bei der letzten legt das Hilfsprogramm die CD ein). sag: Fortschritt in Prozent */
+export function gib(id, file, nr, von, sag) {
+	return new Promise(ok => {
+		const x = new XMLHttpRequest(), aus = fehler => ok({ fehler });
+		x.open("POST", base + "datei?" + new URLSearchParams({ id, name: file.name, nr, von }));
+		x.upload.onprogress = e => e.lengthComputable && sag(Math.round(e.loaded / e.total * 100));
+		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { aus("Das Hilfsprogramm kennt das noch nicht, starte es neu."); } };
+		x.onerror = () => aus("Die Datei kam nicht an.");
+		x.send(new Blob([file], { type: "text/plain" }));
+	});
+}
+/* Was die VM mit "runterladen" herausgibt */
+export const nimm = (id, nr) => fetch(base + "datei?" + new URLSearchParams({ id, nr }), { cache: "no-store" }).then(r => r.ok ? r.blob() : Promise.reject(new Error("weg")));
+/* Was jede laufende VM den PC gerade kostet: { id: { cpu, ram, kerne, mem } } */
+export const last = () => fetch(base + "last", { cache: "no-store" }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+/* Draht zum dwm in der VM: Zeilen hin und her. zeile(befehl, rest) je Zeile, die kommt. leitung: dasselbe an einer
+ * beliebigen Adresse, die Server-VM (server.js) haengt auch daran. pause: so lange warten bis zum naechsten Versuch */
+export const draht = (id, zeile) => leitung(base.replace(/^http/, "ws") + "draht?id=" + encodeURIComponent(id), zeile);
+export function leitung(url, zeile, pause = 1000) {
+	let ws, rest = "", offen = true, da = false, frag;
+	const sag = t => ws.readyState === 1 && ws.send(t + "\n");
+	(function los() {
+		ws = new WebSocket(url);
+		ws.binaryType = "arraybuffer";
+		ws.onopen = () => { da = false; sag("hallo"); clearInterval(frag); frag = setInterval(() => da ? clearInterval(frag) : sag("hallo"), 1500); };   /* sie bootet vielleicht noch */
+		ws.onmessage = e => {
+			const zs = (rest + Array.from(new Uint8Array(e.data), b => String.fromCharCode(b)).join("")).split("\n");
+			rest = zs.pop();
+			for (const z of zs) { const i = z.indexOf(" "), c = i < 0 ? z : z.slice(0, i); if (c === "bereit") da = true; zeile(c, i < 0 ? "" : c === "desk" ? z.slice(5) : lesbar(z.slice(i + 1))); }
+		};
+		ws.onclose = () => { clearInterval(frag); rest = ""; if (offen) setTimeout(() => offen && los(), pause); };
+	})();
+	return { sag, zu() { offen = false; clearInterval(frag); ws.close(); } };
+}
+const lesbar = s => new TextDecoder().decode(Uint8Array.from(s, c => c.charCodeAt(0)));   /* Bytes -> UTF-8 */
+/* Strg, Alt, AltGr und Umschalt in der VM loslassen. Verlaesst man sie per Taste (Strg+Alt+G, in Mint
+ * auch Alt+Ziffer), landet das Loslassen schon auf der Seite, und in der VM wuerden sie klemmen. */
+export function loslassen(r) {
+	for (const [sym, code] of [[0xFFE3, "ControlLeft"], [0xFFE4, "ControlRight"], [0xFFE9, "AltLeft"], [0xFE03, "AltRight"], [0xFFE1, "ShiftLeft"], [0xFFE2, "ShiftRight"], [0xFFEB, "MetaLeft"]])
+		r.sendKey(sym, code, false);
+}
+/* Gemeinsame Zwischenablage. In der VM braucht sie spice-vdagent: Glappa-Linux (64-Bit) hat es,
+ * in Mint, Ubuntu und Debian installiert man es nach.
+ * PC -> VM nur bei Strg+V (auch mit Umschalt): die VM kann die Zwischenablage des PCs also nicht belauschen.
+ *   Den Text holt das gewoehnliche Einfuegen des Browsers in ein verstecktes Feld, das braucht keine
+ *   Erlaubnis. Danach bekommt die VM den Text und erst dann ihr Strg+V.
+ * VM -> PC, sobald in der VM etwas kopiert wird und man gerade in ihr ist. */
+const warte = ms => new Promise(r => setTimeout(r, ms));
+/* Der Text fuer QEMU, als zlib-Strom mit ordentlichem Ende (ungepackte Bloecke, Adler-32). noVNC laesst
+ * das Ende weg, und QEMU verwirft so etwas seit der Korrektur zu CVE-2023-3255 (bis Version 9). Es reicht
+ * den Text auch unveraendert weiter: darum ohne die Null und die \r\n, die noVNC sonst hineinschreibt. */
+function zlib(daten) {
+	const out = [0x78, 0x01];
+	let a = 1, b = 0;
+	for (const x of daten) { a = (a + x) % 65521; b = (b + a) % 65521; }
+	for (let i = 0; i < daten.length; i += 65535) {
+		const t = daten.subarray(i, i + 65535), n = t.length;
+		out.push(i + 65535 >= daten.length ? 1 : 0, n & 255, n >> 8, ~n & 255, ~n >> 8 & 255);
+		for (const x of t) out.push(x);
+	}
+	out.push(b >> 8, b & 255, a >> 8, a & 255);
+	return out;
+}
+const qemus = new WeakSet();              /* nur fuer diese Verbindungen: die Server-VM hat kein QEMU, dort stimmt es so, wie noVNC es macht */
+function richte(RFB) {
+	const m = RFB.messages, alt = m.extendedClipboardProvide;
+	if (alt.qemu) return;
+	m.extendedClipboardProvide = (sock, formate, texte) => {
+		if (!qemus.has(sock)) return alt(sock, formate, texte);
+		const t = new TextEncoder().encode(texte[0]), n = t.length, daten = new Uint8Array(4 + n);
+		daten.set([n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255]);
+		daten.set(t, 4);
+		m.clientCutText(sock, Uint8Array.from([0x10, 0, 0, 1, ...zlib(daten)]), true);   /* liefern, Text */
+	};
+	m.extendedClipboardProvide.qemu = true;
+}
+function ablage(box, r) {
+	const feld = Object.assign(document.createElement("textarea"), { className: "ablage", tabIndex: -1, ariaHidden: "true" });
+	box.append(feld);
+	const gedrueckt = new Set();          /* welche Tasten der Mensch wirklich haelt */
+	let offen = null, lauf = 0, vweg = false;   /* offen: aus der VM, der PC hat es noch nicht */
+	/* Was beide schon haben. Steht auf dem PC noch dasselbe, hat die VM das Neuere (vielleicht ein Bild),
+	 * dann bekommt sie nur ihr Strg+V. Startet sie neu, wechselt die Bildgroesse, und es gilt nicht mehr. */
+	let gleich = null;
+	new MutationObserver(() => gleich = null).observe(box.querySelector("canvas"), { attributes: true, attributeFilter: ["width", "height"] });
+	const raus = () => {
+		const t = offen;
+		if (t !== null) navigator.clipboard?.writeText(t).then(() => { if (offen === t) offen = null; }, () => {});
+	};
+	r.addEventListener("clipboard", e => {
+		offen = gleich = e.detail.text.replace(/\r\n?/g, "\n");
+		if (box.contains(document.activeElement)) raus();
+	});
+	/* Text an die VM, dann dort Strg+V. Strg und Umschalt danach nur loslassen, wenn sie auch hier los sind. */
+	async function hinein(text, umschalt) {
+		const n = ++lauf;
+		feld.value = "";
+		r.focus();
+		text = text.replace(/\r\n?/g, "\n").slice(0, 300000);   /* QEMU nimmt hoechstens 1 MB */
+		if (text && text !== gleich) { gleich = text; r.clipboardPasteFrom(text); await warte(150); }   /* bis der Agent in der VM Bescheid weiss */
+		if (n !== lauf) return;
+		const strg = [0xFFE3, "ControlLeft"], shift = [0xFFE1, "ShiftLeft"], v = [umschalt ? 0x56 : 0x76, "KeyV"];
+		r.sendKey(...strg, true);
+		if (umschalt) r.sendKey(...shift, true);
+		r.sendKey(...v, true);
+		r.sendKey(...v, false);
+		if (umschalt && !gedrueckt.has("ShiftLeft")) r.sendKey(...shift, false);
+		if (!gedrueckt.has("ControlLeft")) r.sendKey(...strg, false);
+	}
+	const taste = e => { if (e.type === "keydown") gedrueckt.add(e.code); else gedrueckt.delete(e.code); };
+	box.addEventListener("keydown", e => {
+		taste(e);
+		if (offen !== null) raus();           /* jetzt, wo eine Taste gedrueckt ist, darf die Seite schreiben */
+		if (e.code !== "KeyV" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+		vweg = true;
+		e.stopPropagation();                  /* noVNC soll das V nicht schicken, der Browser fuegt ins Feld ein */
+		if (e.repeat || offen !== null) { e.preventDefault(); if (!e.repeat) hinein("", e.shiftKey); return; }
+		const n = ++lauf, umschalt = e.shiftKey;
+		feld.focus({ preventScroll: true });
+		feld.onpaste = p => { p.preventDefault(); p.stopPropagation(); hinein(p.clipboardData.getData("text/plain"), umschalt); };
+		setTimeout(() => { if (n === lauf) hinein("", umschalt); }, 200);   /* nichts zum Einfuegen da: dann nur Strg+V */
+	}, true);
+	box.addEventListener("keyup", e => { taste(e); if (e.code === "KeyV" && vweg) { vweg = false; e.stopPropagation(); } }, true);
+	box.addEventListener("pointerdown", () => { if (offen !== null) raus(); }, true);
+	/* Auf dem PC weitergemacht: was dort kopiert wird, ist ab jetzt das Neuere */
+	const weg = () => { gedrueckt.clear(); offen = null; };
+	addEventListener("blur", weg);
+	r.addEventListener("disconnect", () => removeEventListener("blur", weg));
+}
+/* Privat surfen: der Bildschirm hat die Form des Fensters, ist aber mindestens so gross, dass der Tor Browser darin
+ * 1400 x 900 zeigen kann (Leisten oben dazu). Auf genau diese Flaeche legt er die Webseiten fest (Letterboxing, die
+ * Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine Leisten und ein Rand. Ist das
+ * Fenster kleiner, zeigt noVNC das Bild verkleinert. */
+export const privatgroesse = (w, h) => { const f = Math.max(1, 1410 / w, 1040 / h); return [Math.min(3840, Math.round(w * f)), Math.min(2160, Math.round(h * f))]; };
+/* Bildschirm der VM in box. on: { an(), weg(), ruhe }. ruhe: so viele ms meldet die Seite der VM keine neue
+ * Groesse. Beim Booten kann die Textkonsole nicht wachsen und fiele auf 1024 x 768 zurueck, der Desktop kann es. Gibt das RFB-Objekt von noVNC.
+ * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU */
+export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, true);
+export async function schirm(box, url, on, qemu) {
+	const { default: RFB } = await import("../novnc/core/rfb.js");
+	const r = new RFB(box, url, { shared: true });
+	/* Passt immer ins Fenster, und wird das groesser oder kleiner, bekommt die VM das gesagt. Nur solange
+	 * man sie sieht: auf einem anderen Tag ist der Platz 0 x 0, das merkt sich noVNC sonst als Massstab,
+	 * und das Bild bleibt beim Zurueckkommen schwarz. */
+	let ruhe = on.ruhe > 0;
+	if (ruhe) setTimeout(() => { ruhe = false; passend(); }, on.ruhe);
+	const passend = () => {
+		const da = box.clientWidth > 0;
+		if (r.scaleViewport !== da) r.scaleViewport = da;
+		if (on.mass) {                        /* eigene Regel fuer die Groesse (Privat surfen): bestimmt die Seite */
+			clearTimeout(passend.t);
+			if (da && !ruhe) passend.t = setTimeout(() => r._supportsSetDesktopSize && RFB.messages.setDesktopSize(r._sock, ...on.mass(box.clientWidth, box.clientHeight), r._screenID, r._screenFlags), 300);
+		} else if (r.resizeSession !== (da && !ruhe)) r.resizeSession = da && !ruhe;
+	};
+	new ResizeObserver(passend).observe(box);
+	passend();
+	r.background = "#000";
+	r.focusOnClick = true;
+	/* Das BIOS kennt nur 720 x 400 Textzeichen, hochgezogen mit Balken. Das deckt der Starttext zu, bis
+	 * der Grafiktreiber da ist (vmturbo.py laedt ihn zuerst) und das Bild so gross ist wie das Fenster. */
+	if (box.dataset.start) {
+		const schirm = box.querySelector("canvas");
+		let wecker = 0;
+		const bios = () => {
+			const text = schirm.width < 100 || schirm.width === 720 && schirm.height === 400 || schirm.width === 640 && schirm.height === 480;
+			box.classList.toggle("bios", text);
+			clearTimeout(wecker);
+			if (text) wecker = setTimeout(() => box.classList.remove("bios"), 8000);   /* haengt es, will man sehen, woran */
+		};
+		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
+		bios();
+	}
+	if (qemu) { richte(RFB); qemus.add(r._sock); }
+	ablage(box, r);
+	r.addEventListener("connect", () => on.an?.());
+	r.addEventListener("disconnect", e => on.weg?.(e.detail?.clean));
+	return r;
+}

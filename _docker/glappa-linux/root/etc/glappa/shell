@@ -1,0 +1,3 @@
+#!/bin/sh
+# Eine weitere Shell (add-shell), neben der ersten aus login
+exec /bin/login -f user

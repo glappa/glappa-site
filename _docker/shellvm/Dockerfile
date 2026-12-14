@@ -1,4 +1,5 @@
-# Gast-Image fuer die passwortgeschuetzte echte Shell (terminal.html "real-shell").
+# Gast-Image der Server-VM (terminal.html, term/server.js). Der Kontext ist _docker/, weil Fenstermanager, Terminal
+# und Werkzeuge dieselben sind wie in Glappa-Linux (64-Bit):  docker build -f _docker/shellvm/Dockerfile _docker
 #
 # `ubuntu:latest` statt einer festgepinnten Versionsnummer — der offizielle
 # Ubuntu-Image-Maintainer zeigt "latest" IMMER auf das aktuell unterstuetzte
@@ -9,6 +10,15 @@
 # mit erweiterten Rechten — die eigentliche Haertung (cap_drop, Ressourcen-
 # Limits, kein eigenes Docker-Netz zu den anderen Containern) setzt der
 # shellgate-Server beim Erzeugen des Containers (server.py: spawn_container).
+
+# ── dwm, st und dmenu: dieselben wie in Glappa-Linux (64-Bit), hier fuer Ubuntu gebaut ──
+FROM ubuntu:latest AS suckless
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        build-essential pkg-config patch wget ca-certificates ncurses-bin libx11-dev libxft-dev libxinerama-dev libfontconfig-dev >/dev/null
+COPY glappa-turbo/tasten.h glappa-turbo/suckless.sh glappa-linux/desktops.h glappa-linux/aussehen.h glappa-linux/einbau.sh /src/
+RUN sh /src/suckless.sh
+
+# ── Die VM ──
 FROM ubuntu:latest
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -25,12 +35,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 # gettext-base     -> envsubst, fuer das librewolf-Wrapperskript (Proxy-Policy
 #                     wird bei jedem Start frisch aus $http_proxy generiert)
 # tigervnc-standalone-server -> Xvnc (X-Server + VNC-Server in einem Prozess)
-# openbox/dbus-x11/xterm     -> minimaler Desktop fuer die GUI-Anzeige
+# libxft2 libxinerama1 fonts-*, ncurses-term -> fuer dwm, st und dmenu (oben gebaut)
+# dbus-x11, nnn (Dateien), maim + xclip (Bildschirmfoto) -> Desktop wie in Glappa-Linux (64-Bit)
 # x11-apps         -> xeyes/xclock/xcalc: winzige klassische GUI-Testprogramme,
 #                     um den kompletten Desktop-Weg (Xvnc -> displaygate ->
 #                     noVNC im Browser) UNABHAENGIG von LibreWolf zu testen —
 #                     starten in <1s, brauchen kein Netz, kein Profil, nichts
-# supervisor       -> haelt Xvnc+openbox dauerhaft am Leben (ersetzt "sleep
+# supervisor       -> haelt Xvnc+dwm dauerhaft am Leben (ersetzt "sleep
 #                     infinity" als CMD, siehe Dateiende)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         iputils-ping \
@@ -41,9 +52,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         jq \
         gettext-base \
         tigervnc-standalone-server \
-        openbox \
-        dbus-x11 \
-        xterm \
+        libxft2 libxinerama1 fonts-dejavu-core fonts-noto-color-emoji ncurses-term \
+        dbus-x11 nnn maim xclip \
         x11-apps \
         supervisor \
         nano \
@@ -81,7 +91,7 @@ RUN apt-get purge -y popularity-contest ubuntu-report apport whoopsie >/dev/null
 # fuer ASCII-armored zulaessig). Genau daran ist der zweite VPS-Deploy
 # gescheitert. SHA256 gegen die auf der Repo-Seite angegebene Pruefsumme
 # verifiziert:
-#   537df0094eeac2c301e0959b08d48b0fd0e8de507836d8720a4abe46522b70d5
+#   8398142ed02480bfa19192308016c0cc8b4a87d0ec821c4e23decf6f11ce4560
 #
 # REAL_BIN-Suche: der echte Start-Pfad wird beim BUILD aus der Paketliste
 # ermittelt und verifiziert (Build bricht laut ab, falls die Struktur je
@@ -96,7 +106,7 @@ RUN apt-get purge -y popularity-contest ubuntu-report apport whoopsie >/dev/null
 # der Symlink) und /etc (AppArmor).
 RUN mkdir -p /etc/apt/keyrings \
     && wget -O /etc/apt/keyrings/librewolf.gpg https://repo.librewolf.net/keyring.gpg \
-    && echo "537df0094eeac2c301e0959b08d48b0fd0e8de507836d8720a4abe46522b70d5  /etc/apt/keyrings/librewolf.gpg" | sha256sum -c - \
+    && echo "8398142ed02480bfa19192308016c0cc8b4a87d0ec821c4e23decf6f11ce4560  /etc/apt/keyrings/librewolf.gpg" | sha256sum -c - \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/librewolf.gpg] https://repo.librewolf.net librewolf main" \
          > /etc/apt/sources.list.d/librewolf.list \
     && apt-get update \
@@ -123,14 +133,12 @@ RUN useradd -m -s /bin/bash fallen \
 # ── Privacy-Werkzeuge ─────────────────────────────────────────────────
 # such            -> Websuche nur ueber die eigene SearXNG (search.glappa.de)
 # .curlrc/.wgetrc -> generischer User-Agent statt "curl/x" (Anti-Fingerprint)
-# glappa-privacy  -> einmaliger Login-Hinweis auf den Privacy-Modus
 # Der eigentliche Ausgang (Tor/DoH) sitzt im Egress-Proxy, nicht hier — diese
 # Dateien machen die VM nur bewusst "privacy-first" bedienbar.
-COPY such /usr/local/bin/such
-COPY --chown=fallen:fallen curlrc /home/fallen/.curlrc
-COPY --chown=fallen:fallen wgetrc /home/fallen/.wgetrc
-COPY glappa-privacy.sh /etc/profile.d/glappa-privacy.sh
-RUN chmod +x /usr/local/bin/such /etc/profile.d/glappa-privacy.sh
+COPY shellvm/such /usr/local/bin/such
+COPY --chown=fallen:fallen shellvm/curlrc /home/fallen/.curlrc
+COPY --chown=fallen:fallen shellvm/wgetrc /home/fallen/.wgetrc
+RUN chmod +x /usr/local/bin/such
 
 # ── librewolf-Wrapper ────────────────────────────────────────────────
 # /usr/local/bin liegt im PATH VOR /usr/bin — dieses Skript wird also
@@ -139,20 +147,22 @@ RUN chmod +x /usr/local/bin/such /etc/profile.d/glappa-privacy.sh
 # (von shellgate gesetzt, siehe shellgate/server.py: guest_env) — dadurch
 # muss die Egress-Proxy-Adresse hier nicht hart codiert werden und bleibt
 # auch dann korrekt, wenn sie sich mal aendert.
-COPY librewolf-policy.json.template /etc/librewolf/policies/policies.json.template
-COPY librewolf-wrapper.sh /usr/local/bin/librewolf
+COPY shellvm/librewolf-policy.json.template /etc/librewolf/policies/policies.json.template
+COPY shellvm/librewolf-wrapper.sh /usr/local/bin/librewolf
 RUN chmod +x /usr/local/bin/librewolf \
-    && ln -sf /usr/local/bin/librewolf /usr/local/bin/firefox
+    && for n in firefox web anonym; do ln -sf librewolf /usr/local/bin/$n; done
 
-# ── Minimaler Desktop (Xvnc + openbox) fuer die GUI-Anzeige ───────────
-# Rechtsklick-Menue mit LibreWolf + Terminal — reicht als Ausgangspunkt,
-# weitere GUI-Programme lassen sich per apt nachinstallieren und ueber
-# xterm starten. KEIN Autostart von LibreWolf: der Desktop soll im Ruhe-
-# zustand leicht bleiben (wie der Rest dieser dauerhaften VM), der Browser
-# startet nur, wenn ihn wer tatsaechlich anklickt/eintippt.
-COPY openbox-menu.xml /etc/xdg/openbox/menu.xml
-COPY supervisord.conf /etc/supervisord.conf
-RUN mkdir -p /var/log/glappa-desktop && chown fallen:fallen /var/log/glappa-desktop
+# ── Desktop: Xvnc + dwm, mit der Webseite verbunden ─────────────────────
+# Wie in Glappa-Linux (64-Bit): die Leiste hat die Webseite, jedes Fenster laesst sich dort einzeln auf einen anderen
+# Desktop ziehen. root/etc/glappa/draht verbindet beide (Ports 5903 und 5904), displaygate reicht sie durch.
+COPY --from=suckless /out/usr /usr
+COPY glappa-turbo/root/etc/glappa/stil glappa-turbo/root/etc/glappa/farben glappa-linux/root/etc/glappa/Xresources /etc/glappa/
+COPY glappa-turbo/root/usr/local/bin/terminal glappa-turbo/root/usr/local/bin/runterladen glappa-turbo/root/usr/local/bin/foto /usr/local/bin/
+COPY shellvm/root/ /
+COPY shellvm/supervisord.conf /etc/supervisord.conf
+RUN chmod 755 /etc/glappa /etc/glappa/* /usr/local/bin/* \
+    && echo '. /etc/glappa/bashrc' >> /etc/bash.bashrc \
+    && install -d -o fallen -g fallen /var/log/glappa-desktop /run/glappa
 
 # ── Terminal-Klassiker ────────────────────────────────────────────────
 # cmatrix vorinstalliert: wurde live als erstes vermisst ("bash: cmatrix:
@@ -166,11 +176,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmatrix \
 
 # ── VM-Ton: sound passthrough zum Browser ────────────────────────────
 # pulseaudio       -> virtuelle Soundkarte (Null-Sink "speaker"): LibreWolf
-#                     & Co. spielen dahin; module-simple-protocol-tcp bietet
-#                     den Sink-Monitor als rohen PCM-Strom auf :5902 an (nur
-#                     internes Docker-Netz!). displaygate brueckt ihn per
-#                     Ticket-Auth als WebSocket (?chan=audio) zum Browser,
-#                     dort spielt ihn ein AudioWorklet ab (shell-audio.js).
+#                     & Co. spielen dahin, /etc/glappa/draht gibt den Ton auf
+#                     :5902 weiter (nur internes Docker-Netz), displaygate von
+#                     dort als WebSocket (?chan=audio) an den Browser, ein
+#                     AudioWorklet spielt ihn ab (shell-audio.js).
 #                     Details/Begruendungen: glappa-pulse.pa.
 # pulseaudio-utils -> pactl/paplay zum Testen in der VM (pactl info,
 #                     pactl list sinks, paplay datei.wav)
@@ -180,21 +189,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         pulseaudio pulseaudio-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# JEDER Prozess in der VM (Text-Terminal-Exec, openbox-Menue, librewolf)
+# JEDER Prozess in der VM
 # findet den Pulse-Server ueber diese EINE feste Adresse — ENV gilt fuer
 # das CMD (supervisord samt Kindern) UND fuer jede docker-exec-Sitzung,
 # keine XDG_RUNTIME_DIR-Raterei (docker exec setzt das nie).
-ENV PULSE_SERVER=unix:/tmp/pulse-native
-COPY glappa-pulse.pa /etc/pulse/glappa.pa
+ENV PULSE_SERVER=unix:/tmp/pulse-native DISPLAY=:1 LANG=C.UTF-8 USER=fallen SHELL=/bin/bash EDITOR=nano XENVIRONMENT=/etc/glappa/Xresources
+COPY shellvm/glappa-pulse.pa /etc/pulse/glappa.pa
 
 USER fallen
 WORKDIR /home/fallen
 
-# supervisord haelt Xvnc + openbox dauerhaft am Leben (Details siehe
-# supervisord.conf) — laeuft komplett als "fallen", keine root-Rechte
-# noetig. Der Text-Terminal-Zugang (terminal.html "terminal-boot") haengt
-# sich weiterhin per `docker exec -it <container> bash` separat rein
-# (server.py); shellgate setzt dort DISPLAY=:1, GUI-Programme, die man im
-# Text-Terminal startet, tauchen also auf demselben Desktop auf, den
-# desktop-boot anzeigt.
+# supervisord haelt Xvnc, dwm und den Draht zur Seite am Leben (Details in supervisord.conf), alles als "fallen",
+# keine root-Rechte noetig.
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf", "-n"]

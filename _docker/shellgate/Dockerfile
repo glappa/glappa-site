@@ -9,9 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-COPY requirements.txt .
+COPY shellgate/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py .
+COPY shellgate/server.py shellgate/zugang.py ./
 
 # Bewusst ROOT (kein USER hier): der gemountete docker.sock ist ohnehin
 # host-root-aequivalent — die In-Container-UID einzuschraenken taeuscht

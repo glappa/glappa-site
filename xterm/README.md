@@ -1,10 +1,7 @@
-# xterm.js — echter Terminal-Emulator fuer shell.html ("real-shell")
+# xterm.js — echter Terminal-Emulator fuer terminal.html (VMs im Browser)
 
-Wird NUR von `shell.html` benutzt (nicht von `terminal.html` — das
-Uebungs-Terminal hat seinen eigenen, einfachen Zeilen-Renderer).
-shell.html braucht einen ECHTEN Terminal-Emulator, weil dort eine
-ECHTE Bash-Session (Docker-Container auf dem VPS, siehe
-`_docker/shellgate/`) laeuft: Cursor-Bewegung, Vollbild-Programme
+Geladen von `term/st.js`, erst wenn eine VM im Browser aufgeht.
+Dort laeuft eine ECHTE Shell, darum ein ECHTER Terminal-Emulator: Cursor-Bewegung, Vollbild-Programme
 (vim, htop), Tab-Vervollstaendigungs-Menues usw. kann ein simpler
 Zeilen-Renderer nicht sauber darstellen.
 

@@ -1,0 +1,20 @@
+! Farben und Schrift fuer die alten X-Programme wie xcalc und xclock (XENVIRONMENT)
+*font:					-misc-dejavu sans mono-medium-r-normal--18-*-*-*-*-*-iso8859-1
+*background:				#0a0a0a
+*foreground:				#00ff00
+*borderColor:				#005500
+XCalc*ti.Command.background:		#001a00
+XCalc*ti.Command.borderColor:		#00aa00
+XCalc*bevel.background:			#005500
+XCalc*bevel.screen*background:		#000000
+XCalc*bevel.screen.LCD.foreground:	#00ffff
+XCalc*ti.button3.font:			-misc-dejavu sans mono-medium-r-normal--18-*-*-*-*-*-iso8859-1
+XCalc*ti.button3.label:			sqrt
+XCalc*ti.button21.font:			-misc-dejavu sans mono-medium-r-normal--18-*-*-*-*-*-iso8859-1
+XCalc*ti.button21.label:		pi
+XCalc*ti.button35.font:			-misc-dejavu sans mono-medium-r-normal--18-*-*-*-*-*-iso8859-1
+XCalc*ti.button35.label:		/
+XClock*hourColor:			#00ff00
+XClock*minuteColor:			#00ff00
+XClock*majorColor:			#ff00ff
+XClock*minorColor:			#00ffff

@@ -17,7 +17,8 @@ services:
       - YT_COOKIE_FILE=/cookies/youtube.txt
       - DOWNLOADER_HOST=0.0.0.0
       - DOWNLOADER_PORT=8080
-      # Glappa-Chat (terminal.html `glappa-chat`): app.py proxied /chat an Ollama
+      # KI der Werkzeuge (Uebersetzer, Zusammenfasser): app.py /ki fragt Ollama.
+      # Der Helfer im Terminal braucht den Server nicht, er rechnet im Browser.
       - OLLAMA_URL=http://ollama:11434
       # Zwei Modelle: simple Prompts -> FAST (schnelle Antwort), komplexe
       # Prompts (Code/Erklaerungen/lange Nachrichten) -> SMART. app.py waehlt
@@ -125,9 +126,9 @@ services:
         max-size: "1m"
         max-file: "3"
 
-  # ── Ollama: LLMs fuer den glappa-chat im Terminal ─────────────────
+  # ── Ollama: LLMs fuer die Werkzeuge (home/werkzeuge.html) ────
   # Kein ports:-Mapping — nur intern vom glappa-Container erreichbar
-  # (app.py /chat proxied dahin, Apache proxied /api/chat zu app.py).
+  # (Apache /api/ki -> app.py /ki -> hier).
   # Zwei Modelle werden gezogen (siehe setup-home-apache.sh):
   #   docker exec glappa-ollama ollama pull qwen2.5:14b                  (SMART, ~9 GB RAM)
   #   docker exec glappa-ollama ollama pull qwen3:4b-instruct-2507-q4_K_M (FAST, ~3 GB RAM)
@@ -141,10 +142,9 @@ services:
     image: ollama/ollama:latest
     container_name: glappa-ollama
     environment:
-      - OLLAMA_KEEP_ALIVE=30m        # nur Fallback — app.py pinnt BEIDE Modelle
-                                     # per Request-keep_alive 24h im RAM (der
-                                     # 14b-Kaltstart war der groesste Latenz-
-                                     # Posten, s. /chat in home/app.py)
+      - OLLAMA_KEEP_ALIVE=5m         # danach ist der RAM wieder frei (app.py:
+                                     # CHAT_KEEP_ALIVE). Ein Kaltstart kostet
+                                     # 10-60 s, dauerhaft belegt waeren es 12 GB.
       - OLLAMA_NUM_PARALLEL=1
       - OLLAMA_MAX_LOADED_MODELS=2
       - OLLAMA_CONTEXT_LENGTH=4096
@@ -168,20 +168,20 @@ services:
   # haengt den Gast an ein INTERNES Netz ohne Internet — Ausgang nur ueber den
   # Proxy (Tor/DoH, Anti-Tracking). Siehe shellgate/server.py + shell-egress/.
 
-  # ── shellgate: passwortgeschuetzte ECHTE Ubuntu-Shell im Browser ──
-  # terminal.html "real-shell" -> Apache /api/shell/ws -> hier. Siehe
-  # shellgate/server.py fuer die volle Architektur-Begruendung (eigener
-  # Dienst, eigenes Docker-Netz, Ressourcen-/Capability-Limits pro
-  # Gast-Container).
+  # ── shellgate: schaltet die Server-VM ein und aus ──────────────
+  # terminal.html (term/server.js) -> Apache /api/shell/ws -> hier. Siehe
+  # shellgate/server.py.
   #
   # docker.sock ist NUR HIER gemountet — bewusst NICHT im Haupt-
-  # "glappa"-Container, der oeffentliche URLs verarbeitet (yt-dlp).
+  # "glappa"-Container, der oeffentliche URLs verarbeitet (yt-dlp), und
+  # nicht in displaygate.
   #
   # SHELL_PASSWORD_HASH kommt aus _docker/.env (siehe .env.example) —
   # NIEMALS das Klartext-Passwort committen, nur den SHA-256-Hash.
   shellgate:
     build:
-      context: shellgate
+      context: .
+      dockerfile: shellgate/Dockerfile
     image: glappa-shellgate:latest
     container_name: glappa-shellgate
     ports:
@@ -195,8 +195,14 @@ services:
       # dauerhaften Proxy hoch und bindet den Gast per internem Netz nur an
       # ihn. Defaults stehen in server.py; hier nur zur Auffindbarkeit.
       - SHELL_EGRESS_IMAGE=glappa-shell-egress:latest
-      - SHELL_IDLE_TIMEOUT=1800
-      - SHELL_MAX_SESSIONS=5
+      # Keine Seite hat die VM mehr offen -> nach 10 Min. anhalten (Daten bleiben).
+      - SHELL_SLEEP_AFTER=${SHELL_SLEEP_AFTER:-600}
+      # So viel bekommt die VM, und so viel kann man ihr auf der Seite
+      # hoechstens geben ("Bearbeiten").
+      - SHELL_MEM=${SHELL_MEM:-1024}
+      - SHELL_MAX_MEM=${SHELL_MAX_MEM:-2048}
+      - SHELL_CPUS=${SHELL_CPUS:-1}
+      - SHELL_MAX_CPUS=${SHELL_MAX_CPUS:-2}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
@@ -206,50 +212,39 @@ services:
         max-size: "2m"
         max-file: "3"
 
-  # ── displaygate: GUI-Anzeige der Gast-VM im Browser (noVNC) ────────
-  # desktop.html -> Apache /api/shell/vnc-auth + /api/shell/vnc -> hier.
-  # Bruecke zwischen WebSocket (Browser) und dem Xvnc-Port der Gast-VM
-  # (siehe displaygate/server.py). ANDERS als shellgate: KEIN docker.sock
-  # noetig — displaygate erzeugt keine Container, sondern verbindet sich
-  # nur per normalem TCP zum bereits laufenden Gast, deshalb auch ohne
-  # root (siehe Dockerfile). Muss dafuer im selben internen Docker-Netz
-  # haengen wie der Gast (glappa-shell-lan, s.u.) — Namensaufloesung
-  # ueber Dockers eingebauten DNS.
+  # ── displaygate: Anmeldung, Bild, Ton, Fenster und Dateien der Server-VM ──
+  # Apache /api/shell/vnc (WebSocket) und /api/shell/{anmelden,abmelden,ich,
+  # datei} (HTTP) -> hier (siehe displaygate/server.py). ANDERS als
+  # shellgate: KEIN docker.sock noetig — displaygate erzeugt keine Container,
+  # sondern verbindet sich nur per normalem TCP zum bereits laufenden Gast,
+  # deshalb auch ohne root (siehe Dockerfile). Muss dafuer im selben
+  # internen Docker-Netz haengen wie der Gast (glappa-shell-lan, s.u.) —
+  # Namensaufloesung ueber Dockers eingebauten DNS.
   displaygate:
     build:
-      context: displaygate
+      context: .
+      dockerfile: displaygate/Dockerfile
     image: glappa-displaygate:latest
     container_name: glappa-displaygate
     # default MUSS hier ZUSAETZLICH zum internen Netz stehen:
     # glappa-shell-lan ist internal=true, und fuer Container, die NUR an
     # internen Netzen haengen, veroeffentlicht Docker KEINE Ports — die
     # 127.0.0.1:8766/8767-Mappings unten wurden still ignoriert (leere
-    # PORTS-Spalte in `docker compose ps`), Apache lief beim Proxy auf
-    # 127.0.0.1:8767 ins Leere und lieferte eine HTML-Fehlerseite
-    # ("JSON.parse: unexpected character" in desktop.html, live gesehen).
-    # Ueber default kommen die localhost-Ports an den Host, ueber
-    # glappa-shell-lan erreicht displaygate den Gast (Xvnc :5901).
+    # PORTS-Spalte in `docker compose ps`), Apache lief beim Proxy ins
+    # Leere. Ueber default kommen die localhost-Ports an den Host, ueber
+    # glappa-shell-lan erreicht displaygate den Gast.
     networks:
       - default
       - glappa-shell-lan
     ports:
       # NUR localhost — von aussen ausschliesslich ueber Apache, wie shellgate.
-      - "127.0.0.1:8766:8766"   # WebSocket (VNC-Bytes)
-      - "127.0.0.1:8767:8767"   # Ticket-Auth (POST /auth)
+      - "127.0.0.1:8766:8766"   # WebSocket (Bild, Ton, Fenster)
+      - "127.0.0.1:8767:8767"   # HTTP (Anmeldung, Dateien)
     environment:
-      # Dasselbe Geheimnis wie shellgate — EIN Passwort fuer Text-Terminal
-      # UND Desktop.
+      # Dasselbe Geheimnis wie shellgate, daraus entsteht auch der Schluessel
+      # fuer die Ausweise (shellgate/zugang.py).
       - SHELL_PASSWORD_HASH=${SHELL_PASSWORD_HASH}
       - SHELL_CONTAINER_NAME=glappa-shell-persistent
-      - GUEST_VNC_PORT=5901
-      # VM-Ton (sound passthrough): roher PCM-Strom vom Pulse-Abgriff im
-      # Gast (shellvm/glappa-pulse.pa) — gleicher WS-Endpunkt, Kanalwahl
-      # per ?chan=audio (siehe displaygate/server.py).
-      - GUEST_AUDIO_PORT=5902
-      - DISPLAYGATE_IDLE_TIMEOUT=1800
-      # Angehoben von 5: ein offener Desktop MIT Ton belegt jetzt ZWEI
-      # Sessions (VNC- + Audio-Kanal zaehlen beide in denselben Zaehler).
-      - DISPLAYGATE_MAX_SESSIONS=8
     restart: unless-stopped
     logging:
       driver: json-file

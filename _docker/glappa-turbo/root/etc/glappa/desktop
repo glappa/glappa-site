@@ -1,0 +1,7 @@
+#!/bin/sh
+# Der Desktop: X laeuft als root (wie im Glappa-Linux im Browser), alles darin als der Benutzer (uid 1000, sein
+# Name kommt beim Einrichten von der Webseite, konto). Wollte er beim Start nach dem Passwort gefragt werden: erst das.
+# Endet die Sitzung (Alt+Umschalt+q in dwm), startet init ihn neu.
+u=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)
+[ -e /var/lib/glappa/anmelden ] && /etc/glappa/anmelden "$u"
+exec xinit /bin/su -l "$u" -c 'DISPLAY=:0 exec /etc/glappa/xsession' -- /usr/bin/Xorg :0 vt1 -nolisten tcp -ac -keeptty -quiet

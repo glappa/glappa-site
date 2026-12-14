@@ -1,0 +1,38 @@
+#!/bin/bash
+# tor          Tor starten (als Dienst, mit den noetigen Rechten), zeigen, wie weit es ist, dann Firefox ueber Tor
+# tor aus      wieder stoppen          tor status   laeuft es, und mit welcher Adresse sieht man dich?
+# Alles andere geht unveraendert an das echte Programm: tor --version, tor -f meine.torrc
+# Ob Tor laeuft, sagt der Dienst (tordienst laeuft), nicht pgrep -x tor: das faende dieses Skript selbst.
+g=$'\e[92m' c=$'\e[96m' y=$'\e[93m' r=$'\e[0m'
+stand() { doas /etc/glappa/tordienst stand; }
+adresse() { curl -s -m 15 --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip | sed 's/.*"IsTor":true.*"IP":"\([^"]*\)".*/\1/; /[{}]/d'; }
+case $1 in
+''|an|start) ;;
+aus|stop|stopp) doas /etc/glappa/tordienst aus; echo "Tor ist aus."; exit ;;
+status) doas /etc/glappa/tordienst laeuft || { echo "Tor ist aus. Starten: tor"; exit 1; }
+	a=$(adresse); [ "$a" ] && echo "Tor läuft. Webseiten sehen die Adresse $a, nicht deine." || echo "Tor läuft, ist aber noch nicht verbunden ($(stand) %)."; exit ;;
+*) exec /usr/bin/tor "$@" ;;
+esac
+doas /etc/glappa/tordienst an || { echo "  ${y}Tor lässt sich nicht starten.$r Nachsehen: doas tail /var/log/messages"; exit 1; }
+for i in $(seq 240); do
+	s=$(stand); s=${s:-0}; b=$((s * 30 / 100))
+	printf '\r  Tor verbindet  %s%s%s%s %3d %% ' "$g" "$(printf '%*s' $b '' | sed 's/ /█/g')" "$(printf '%*s' $((30 - b)) '' | sed 's/ /░/g')" "$r" "$s"
+	[ "$s" = 100 ] && break
+	sleep 0.5
+done
+echo
+[ "$s" = 100 ] || { echo "  ${y}Tor kommt nicht durch.$r Manche Netze sperren es. Es versucht es im Hintergrund weiter (tor status)."; exit 1; }
+[ -n "$DISPLAY" ] && { setsid anonym >/dev/null 2>&1 & }
+printf "
+  ${g}Tor läuft.$r Firefox über Tor geht auf (anonym).
+
+  ${y}anonym$r        noch einmal Firefox über Tor (auch Alt+Umschalt+w)
+  ${y}tor status$r    mit welcher Adresse man dich sieht
+  ${y}tor aus$r       wieder stoppen
+
+  Andere Programme nehmen den SOCKS-Anschluss ${c}127.0.0.1:9050$r, zum Beispiel:
+  curl --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip
+
+  Ganz ohne Spuren geht es mit „Privat surfen“ auf der Webseite (Neue VM).
+
+"

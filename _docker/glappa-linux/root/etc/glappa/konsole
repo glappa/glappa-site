@@ -1,0 +1,10 @@
+#!/bin/sh
+# Die erste Shell (hvc0, der Reiter auf Alt+2). Ueber getty, weil das Terminal so eingerichtet ist,
+# wie login es erwartet (das von util-linux haengt sonst). xterm-256color: so heisst das
+# Terminal der Webseite (xterm.js), dann gibt es alle Farben und die Maus, etwa in htop.
+bb=$(command -v busybox || echo /usr/local/lib/glappa/busybox)
+# Laeuft das hier zum zweiten Mal, war vorher exit: die Webseite schliesst den Reiter.
+# Neu angemeldet wird erst, wenn er wieder aufgeht (ctl auf).
+[ -e /run/konsole ] && { echo zu > /dev/ttyS0; rm -f /run/auf; mkfifo /run/auf && read -r _ < /run/auf; }
+touch /run/konsole
+exec $bb getty -n -l /etc/glappa/login 0 hvc0 xterm-256color

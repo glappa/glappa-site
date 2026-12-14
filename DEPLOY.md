@@ -21,27 +21,33 @@ glappa-site/
 ├── mp3/             hoch
 ├── mp4/             hoch
 ├── secret/          hoch (nur pilzskip.html — GIFs liegen jetzt in img/gif/)
-├── xterm/           <-- NICHT hochladen — nur fuer shell.html, s.u.
+├── term/            hoch (Fensterverwaltung, "Meine VM" samt Glappa-Linux)
+├── xterm/           hoch (Terminal-Emulator fuer VM und Server-Shell)
 ├── bounce.html      hoch
 ├── favicon.ico      hoch (Browser-Konvention bleibt im Root)
 ├── index.html       hoch
 ├── page1.html       hoch
 ├── script.js        hoch
-├── shell.html       <-- NICHT hochladen — s.u.
+├── shell.html       hoch (leitet nur noch auf terminal.html um)
 ├── style.css        hoch
 └── terminal.html    hoch
 ```
 
-**shell.html + xterm/ bewusst NICHT auf glappa.de:** Die echte Shell
-braucht den shellgate-Dienst, den es NUR auf home.glappa.de gibt (das
-Repo direkt als DocumentRoot, kein separates Hochladen noetig — landet
-dort automatisch mit `git pull`/`restart.sh --pull`). Auf glappa.de
-(reines FTP-Static-Hosting) wuerde die Seite eh nur "nicht verfuegbar"
-zeigen — sie dort erst gar nicht abzulegen haelt die Sache etwas
-unauffaelliger (kein Eintrag in irgendeinem FTP-Verzeichnis, den
-jemand zufaellig findet). Der Befehl `terminal-boot` im Terminal ist
-zudem bewusst nirgends gelistet (nicht in `help`, nicht in der Tab-
-Vervollstaendigung) — nur wer ihn kennt, kommt hin.
+**Die VMs im Terminal brauchen auf dem VPS einmalig die neue Apache-Datei:** Sie
+laufen im Browser der Besucher und holen Pakete ueber die Pfade `/alpine/`,
+`/ubuntu/`, `/ubuntu-base/`, `/debian/` und `/debian-security/`. Das sind reine
+Durchreichen zu den Original-Archiven (`_docker/apache/home.glappa.de.conf`).
+`restart.sh` uebernimmt sie. Ohne das
+startet Glappa-Linux trotzdem, nur `apk`/`apt` fehlen.
+
+**Beim ersten Mal auf dem VPS:** `home/app.py` und die Dienste aendern sich, also reicht
+`git pull` nicht: `bash restart.sh --pull` (braucht sudo). Das baut die Images neu, uebernimmt auch die
+Apache-Datei und startet die Dienste. Die Server-VM entsteht beim naechsten Einschalten einmal neu: ihre
+Dateien (`/home/fallen`) ziehen von selbst mit um, nachinstallierte Programme nicht.
+
+**Server-VM:** weiterhin genau EINE, hinter dem Passwort (shellgate/displaygate).
+Kein Besucher kann auf dem Server eine VM anlegen. Freischalten: SUPER Secret Page, PIN, darunter das
+Passwort der VM. Danach steht sie auf diesem Geraet auch in der Uebersicht des Terminals.
 
 ## NICHT anfassen auf dem Webserver
 

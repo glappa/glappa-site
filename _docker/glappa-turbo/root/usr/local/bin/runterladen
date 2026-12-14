@@ -1,0 +1,11 @@
+#!/bin/sh
+# runterladen DATEI...  gibt Dateien aus der VM als Download an den Browser auf deinem PC
+[ $# -gt 0 ] || { echo "Benutzung: runterladen <datei...>"; exit 1; }
+q=/run/glappa/post i=0
+[ -d $q ] || { echo "Geht erst, wenn die VM einmal aus und wieder an war."; exit 1; }
+for f; do
+	[ -d "$f" ] && { echo "$f ist ein Ordner. Vorher packen: tar czf x.tgz ordner"; continue; }
+	[ -r "$f" ] || { echo "$f: gibt es nicht, oder du darfst es nicht lesen"; continue; }
+	while i=$((i + 1)); [ -e $q/$$$i ]; do :; done
+	ln -s "$(readlink -f "$f")" $q/$$$i && echo "datei $$$i $(basename "$f")" > /run/glappa/raus && echo "$(basename "$f") geht an deinen Browser."
+done

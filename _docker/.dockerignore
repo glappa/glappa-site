@@ -35,5 +35,6 @@ docker-compose.yml
 setup-wsl.sh
 deploy.sh
 README-DEPLOY.md
+.env
 cookies/*.txt
 cookies/README.md

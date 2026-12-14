@@ -1,0 +1,27 @@
+#!/bin/sh
+# netz          wie diese VM im lokalen Netz zu erreichen ist
+# netz teilen   diesen Ordner als Webseite freigeben, Strg+C beendet es
+# netz ssh      Anmeldung per ssh erlauben
+read -r ip ports < /run/lan 2>/dev/null || {
+	echo "Diese VM haengt nur am Browser: Pakete installieren geht, sonst kommt sie nicht ins Netz."
+	echo "Voller Anschluss: im Menue (Alt+P) auf vm-netz."
+	exit 1
+}
+su=$(command -v doas || command -v sudo)
+need() { command -v "$1" >/dev/null || $su apt-get install -y "$2"; }
+case $1 in
+teilen)
+	need darkhttpd darkhttpd
+	echo "Dieser Ordner steht jetzt im lokalen Netz: http://$ip:8000     Strg+C beendet es."
+	exec darkhttpd . --port 8000 --no-listing-footer >/dev/null 2>&1 || exec darkhttpd . --port 8000 >/dev/null ;;
+ssh)
+	need dropbear dropbear-bin
+	$su grep -q '^user:[^!*:]' /etc/shadow || { echo "Erst ein Passwort fuer die Anmeldung:"; $su passwd user || exit 1; }
+	$su mkdir -p /etc/dropbear
+	pgrep dropbear >/dev/null || $su dropbear -R
+	echo "Von jedem Geraet im lokalen Netz:  ssh user@$ip   (Port siehe: netz)" ;;
+*)
+	echo "Dieser Rechner ist im lokalen Netz unter $ip erreichbar."
+	[ "$ports" ] || echo "Es lauscht noch kein Dienst. Zum Ausprobieren: netz teilen   oder   netz ssh"
+	for p in $ports; do echo "  Port ${p%:*}  ->  $ip:${p#*:}"; done ;;
+esac

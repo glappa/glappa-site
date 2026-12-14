@@ -1,0 +1,4 @@
+#!/bin/sh
+# spurlos BILD...  entfernt Ort, Kamera, Datum und Kommentare aus Fotos (jpg, png, webp, tiff)
+[ $# -gt 0 ] || { echo "Benutzung: spurlos <bild...>"; exit 1; }
+for f; do exiv2 rm "$f" && echo "$f: sauber"; done

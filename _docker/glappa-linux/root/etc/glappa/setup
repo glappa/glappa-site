@@ -1,0 +1,27 @@
+#!/bin/sh
+# Einmalig nach dem Auspacken von Ubuntu oder Debian, noch ohne Netz.
+mkdir -p /etc/sudoers.d /mnt/austausch
+groupadd -rf input
+useradd -m -s /bin/bash -G sudo,tty user; usermod -aG input user
+# Dienste nicht starten: es gibt hier kein systemd
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
+cat > /etc/apt/apt.conf.d/90glappa <<'E'
+Acquire::http::Pipeline-Depth "0";
+Acquire::Languages "none";
+Acquire::Retries "3";
+E
+rm -f /etc/apt/apt.conf.d/docker-*
+cat > /etc/glappa/first <<'E'
+#!/bin/sh
+export DEBIAN_FRONTEND=noninteractive
+echo "Das System holt seine Paketliste und die Grundausstattung. Das dauert ein paar Minuten."
+echo "Danach ist es fertig eingerichtet und startet jedes Mal sofort."
+apt-get update && apt-get install -y --no-install-recommends sudo nano less htop curl ca-certificates bash-completion procps gpg gpg-agent exiv2 nnn
+E
+chmod +x /etc/glappa/first
+echo 'user ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/glappa; chmod 440 /etc/sudoers.d/glappa
+echo '. /etc/glappa/bashrc' >> /home/user/.bashrc
+# Eine Anmelde-Shell liest nur .bash_profile, die muss .bashrc mitnehmen
+grep -qs bashrc /home/user/.bash_profile /home/user/.profile || echo '. ~/.bashrc' >> /home/user/.bash_profile
+chown -R user:user /home/user
+touch /etc/glappa/ok

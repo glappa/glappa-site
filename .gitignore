@@ -33,3 +33,6 @@ CLAUDE.local.md
 vps.local.ps1
 *.local.ps1
 .claude/launch.json
+
+# Passwort der lokalen Test-VM (tools/server-vm-lokal.sh)
+tools/server-vm-passwort.txt

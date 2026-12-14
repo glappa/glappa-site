@@ -1,0 +1,24 @@
+#!/bin/busybox sh
+# vda = Platte des Besuchers (in IndexedDB, term/qemu/). Beim ersten Start wird sie angelegt und
+# das System darauf ausgepackt, danach startet es direkt. /etc/glappa kommt jedes Mal frisch.
+/bin/busybox --install -s /bin
+mkdir -p /tmp
+mount -t devtmpfs dev /dev; mount -t proc proc /proc; mount -t sysfs sys /sys
+# virtio_net ohne TX-NAPI, so wie im Netz-Beispiel von qemu-wasm
+while read -r m; do a=; [ "$m" = virtio_net.ko ] && a=napi_tx=0; insmod /mod/"$m" $a 2>/dev/null; done < /mod/order
+i=0; while [ ! -b /dev/vda ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+disk() { mount -t ext4 -o noatime,commit=1 /dev/vda /disk 2>/dev/null; }
+disk || {
+	echo "Neue Platte wird angelegt ..."
+	/sbin/mke2fs -q -F -t ext4 -m 0 -i 32768 -J size=4 -L daten -E nodiscard /dev/vda
+	disk || exec sh
+}
+[ -e /disk/etc/glappa/ok ] || {
+	echo "Das System wird ausgepackt ..."
+	tar xzf /rootfs.tar.gz -C /disk || exec sh
+	touch /disk/etc/glappa/ok
+}
+for f in /glappa/*; do t=/disk/etc/glappa/${f##*/}; [ -d "$f" ] && rm -rf "$t"; cmp -s "$f" "$t" 2>/dev/null || cp -a "$f" /disk/etc/glappa/; done
+mkdir -p /disk/dev /disk/proc /disk/sys
+for d in dev proc sys; do mount --move /$d /disk/$d; done
+exec switch_root /disk /sbin/init

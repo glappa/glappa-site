@@ -1,0 +1,6 @@
+# Fuer die Shell und fuer Programme, die die Webseite startet. Auch fuer den Desktop: ein
+# Terminal dort ist keine Anmelde-Shell, ohne das fehlten startx und Co. (/usr/local/bin)
+case :$PATH: in *:/usr/local/bin:*) ;; *) PATH=/usr/local/bin:$PATH ;; esac
+export PATH
+. /run/tz 2>/dev/null
+export EDITOR=nano PAGER=less LESS=-R DISPLAY=:0 DO_NOT_TRACK=1 XENVIRONMENT=/etc/glappa/Xresources NNN_OPENER=/usr/local/bin/xdg-open

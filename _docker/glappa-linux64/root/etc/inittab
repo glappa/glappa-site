@@ -1,0 +1,3 @@
+::sysinit:/etc/glappa/rc
+ttyS0::respawn:/sbin/getty -n -l /etc/glappa/login 0 ttyS0 xterm-256color
+::shutdown:/bin/sync

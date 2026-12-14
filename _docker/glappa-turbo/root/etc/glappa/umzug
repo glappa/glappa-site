@@ -1,0 +1,24 @@
+#!/bin/sh
+# Bringt eine VM auf den Stand dieser Grundplatte. vmturbo.py startet dafuer kurz dieses System (nur lesbar,
+# alles Weitere im Arbeitsspeicher) mit umzug als erstem Programm und der Platte der VM als /dev/vdb. Ersetzt
+# wird nur, was zum System gehoert: dwm, st, dmenu, /etc/glappa und was daran haengt. Das Zuhause des Users,
+# seine Programme und Einstellungen bleiben. Antwort auf der seriellen Schnittstelle: UMZUG OK oder FEHLER.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc 2>/dev/null; mount -t sysfs sys /sys 2>/dev/null; mount -t devtmpfs dev /dev 2>/dev/null
+exec >/dev/ttyS0 2>&1
+ende() { echo "UMZUG $1"; sync; sleep 0.3; poweroff -f; sleep 5; }
+p=/dev/vdb z=/mnt
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $p ] && break; sleep 0.2; done
+e2fsck -p $p; [ $? -le 2 ] || ende 'FEHLER Dateisystem'
+mount -t ext4 $p $z || ende 'FEHLER einhaengen'
+[ -d $z/etc/glappa ] || { umount $z; ende 'FEHLER kein Glappa-Linux'; }
+cp -a /usr/bin/dwm /usr/bin/st /usr/bin/dmenu /usr/bin/dmenu_run /usr/bin/dmenu_path /usr/bin/stest $z/usr/bin/ &&
+cp -a /etc/glappa/. $z/etc/glappa/ && cp -a /etc/inittab $z/etc/inittab &&
+cp -a /etc/acpi/. $z/etc/acpi/ && cp -a /etc/X11/xorg.conf.d/. $z/etc/X11/xorg.conf.d/ &&
+cp -a /etc/firefox/. $z/etc/firefox/ && cp -a /usr/share/glappa/. $z/usr/share/glappa/ &&
+cp -a /usr/lib/firefox-esr/glappa.cfg $z/usr/lib/firefox-esr/ && cp -a /usr/lib/firefox-esr/defaults/pref/glappa.js $z/usr/lib/firefox-esr/defaults/pref/ || { umount $z; ende 'FEHLER kopieren'; }
+cp -a /usr/local/bin/. $z/usr/local/bin/ || { umount $z; ende 'FEHLER Programme'; }   # alle unsere, auch neue (anzeige fehlte so)
+# Tor starten ging bisher ueber "doas rc-service": aeltere VMs haben dafuer "permit nopass :wheel", das reicht auch fuer tordienst
+k=$(uname -r); [ -d $z/lib/modules/$k ] || { rm -rf $z/lib/modules/*; cp -a /lib/modules/$k $z/lib/modules/ || { umount $z; ende 'FEHLER Module'; }; }
+umount $z || ende 'FEHLER aushaengen'
+ende OK

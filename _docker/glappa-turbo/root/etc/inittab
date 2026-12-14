@@ -1,0 +1,10 @@
+# Glappa-Linux (64-Bit): Start, dann gleich der Desktop auf tty1. Auf tty2 eine Anmeldung, falls er klemmt.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::respawn:/etc/glappa/draht
+::respawn:/etc/glappa/post
+tty1::respawn:/etc/glappa/desktop
+tty2::respawn:/sbin/getty 38400 tty2
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

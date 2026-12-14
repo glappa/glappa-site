@@ -1,0 +1,11 @@
+#!/bin/sh
+# Oeffnet eine Datei mit dem passenden Programm. Auch nnn benutzt das.
+case $(echo "$1" | tr A-Z a-z) in
+*.png|*.jpg|*.jpeg|*.gif|*.webp|*.bmp) startx still; nsxiv -a "$1" > /dev/null 2>&1 & ;;
+*.pdf|*.epub) command -v mupdf >/dev/null || { echo "Dafuer fehlt ein Programm: sudo apk add mupdf-x11   (Ubuntu, Debian: sudo apt install mupdf)"; read -r _; exit 1; }
+	startx still; mupdf "$1" > /dev/null 2>&1 & ;;
+*.gpg) exec geheim "$1" ;;
+*.tar|*.tar.*|*.tgz) tar tf "$1" | less ;;
+*.zip) unzip -l "$1" | less ;;
+*) exec "${EDITOR:-nano}" "$1" ;;
+esac

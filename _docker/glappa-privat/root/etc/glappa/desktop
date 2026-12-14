@@ -1,0 +1,4 @@
+#!/bin/sh
+# Privat surfen: X als root, alles darin als user. Endet die Sitzung (der Tor Browser ist zu), geht die VM aus.
+xinit /bin/su -l user -c 'DISPLAY=:0 exec /etc/glappa/xsession' -- /usr/bin/Xorg :0 vt1 -nolisten tcp -ac -keeptty -quiet
+exec poweroff

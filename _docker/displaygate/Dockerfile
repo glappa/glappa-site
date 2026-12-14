@@ -1,3 +1,4 @@
+# Kontext ist _docker/ (docker-compose.vps.yml): die Pruefung des Ausweises teilt er sich mit shellgate.
 # displaygate — Bruecke zwischen dem Browser (noVNC ueber WebSocket) und dem
 # Xvnc-Port der dauerhaften Gast-VM (siehe server.py fuer die Architektur-
 # Begruendung). Schwester-Dienst zu shellgate, aber bewusst OHNE docker.sock:
@@ -13,9 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-COPY requirements.txt .
+COPY displaygate/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py .
+COPY displaygate/server.py shellgate/zugang.py ./
 
 # Kein docker.sock, keine Host-Mounts -> non-root ist hier ein echter,
 # nicht nur symbolischer Gewinn (anders als bei shellgate, s. dessen

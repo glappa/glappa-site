@@ -1,0 +1,34 @@
+#!/bin/sh
+# netz          wie diese VM im lokalen Netz zu erreichen ist
+# netz auf P    Port P fuer das lokale Netz oeffnen        netz zu P    und wieder zu
+# netz teilen   diesen Ordner als Webseite freigeben, Strg+C beendet es
+# netz ssh      Anmeldung per ssh erlauben
+# Von selbst kommt nichts herein. Geoeffnet wird je Port, an drei Stellen: in der Firewall der VM (draht), in QEMU
+# und auf dem PC (vmturbo.py). Die Webseite merkt sich, welche offen sind (Bearbeiten ... zeigt sie auch).
+wo() { sed -n "s/^\([^ ]*\) \(.* \)*$1:\([0-9]*\).*/\1:\3/p" /run/lan 2>/dev/null; }
+sag() {
+	echo "ports $1$2" > /run/glappa/raus
+	for i in $(seq 60); do [ "$1$(wo "$2")" = - ] || { [ "$1" = + ] && [ "$(wo "$2")" ]; } && return; sleep 0.1; done
+	echo "Das Hilfsprogramm auf dem PC antwortet nicht. Ist die Webseite mit der VM offen?"; return 1
+}
+need() { command -v "$1" >/dev/null || { echo "Installiere $1 ..."; doas apk add -q "$1"; }; }
+case "$1 $2" in
+"auf "[1-9]*) sag + "$2" && echo "Offen: $(wo "$2") fuehrt zu Port $2 in dieser VM." ;;
+"zu "[1-9]*)  sag - "$2" && echo "Port $2 ist wieder zu." ;;
+"teilen "*)
+	need darkhttpd && sag + 8000 || exit 1
+	trap 'sag - 8000; exit' INT TERM
+	echo "Dieser Ordner steht jetzt im lokalen Netz: http://$(wo 8000)     Strg+C beendet es."
+	darkhttpd . --port 8000 >/dev/null ; sag - 8000 ;;
+"ssh "*)
+	need dropbear || exit 1
+	doas grep -q "^$(id -un):[^!*:]" /etc/shadow || { echo "Erst ein Passwort fuer die Anmeldung:"; doas passwd "$(id -un)" || exit 1; }
+	doas mkdir -p /etc/dropbear; pgrep -x dropbear >/dev/null || doas dropbear -R
+	sag + 22 && a=$(wo 22) && echo "Von jedem Geraet im lokalen Netz:  ssh -p ${a#*:} $(id -un)@${a%:*}     Wieder zu: netz zu 22" ;;
+" ")
+	read -r ip ports < /run/lan 2>/dev/null
+	[ "$ports" ] || { echo "Aus dem lokalen Netz kommt nichts in diese VM. Oeffnen: netz teilen, netz ssh oder netz auf PORT"; exit; }
+	echo "Aus dem lokalen Netz erreichbar:"
+	for p in $ports; do echo "  $ip:${p#*:}  ->  Port ${p%:*} hier"; done ;;
+*) sed -n '2,5s/^# //p' "$0" ;;
+esac

@@ -1,0 +1,5 @@
+#!/bin/sh
+# foto          Bildschirmfoto nach ~/Bilder und in die Zwischenablage. Druck: alles,
+# foto auswahl  Alt+Druck: einen Ausschnitt mit der Maus aufziehen
+d=~/Bilder; mkdir -p "$d"; f="$d/$(date +%Y-%m-%d_%H-%M-%S).png"
+case $1 in auswahl) maim -s "$f" ;; *) maim "$f" ;; esac && xclip -selection clipboard -t image/png -i "$f"

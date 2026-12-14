@@ -1,0 +1,17 @@
+#!/bin/sh
+# Mit Speicher: die zweite Platte (vdb, QEMU verschluesselt sie mit dem Passwort von der Webseite) ist nur fuer das da, was
+# bleiben soll. Beim ersten Mal wird sie angelegt. Laeuft vor Tor. Ohne sie tut das hier nichts, dann bleibt nichts.
+#   home   das Zuhause des Benutzers: Dateien, Downloads, Lesezeichen des Tor Browsers (browser)
+#   tor    was Tor sich merkt, vor allem seine Einstiegsrechner: immer dieselben sind sicherer, als jedes Mal neu zu wuerfeln
+[ -b /dev/vdb ] || exit 0
+d=/daten
+[ "$(dd if=/dev/vdb bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' ')" = 53ef ] || mke2fs -q -t ext4 -m 0 -L daten /dev/vdb
+e2fsck -p /dev/vdb >/dev/null 2>&1; resize2fs /dev/vdb >/dev/null 2>&1
+mount -t ext4 -o nosuid,nodev,noatime /dev/vdb $d || exit 0
+chmod 755 $d
+[ -d $d/home ] || { mkdir $d/home; cp -a /home/user/. $d/home/; chown -R user:user $d/home; chmod 700 $d/home; }
+[ -d $d/tor ] || mkdir $d/tor; chown tor:tor $d/tor; chmod 700 $d/tor
+mount --bind $d/home /home/user && mount --bind $d/tor /var/lib/tor || exit 0
+# Fuer Programme im Terminal: Tor auch als Anschluss auf 127.0.0.1. Alles daran vorbei sperrt weiter die Firewall.
+echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
+touch /run/daten

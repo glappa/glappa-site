@@ -1,0 +1,4 @@
+::sysinit:/etc/glappa/rc
+::respawn:/etc/glappa/ctl
+hvc0::respawn:/etc/glappa/konsole
+::shutdown:/etc/glappa/stop

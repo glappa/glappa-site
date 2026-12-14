@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <title>Linux 64 Bit</title>
+  <!-- Rahmen fuer eine 64-Bit-VM (term/vm.js startet ihn): QEMU als WebAssembly, siehe vm64.js -->
+  <link rel="stylesheet" href="../../xterm/xterm.css">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a0a; }
+    #t { box-sizing: border-box; height: 100%; padding: 4px 0 4px 6px; }
+    #t .xterm-viewport { scrollbar-width: thin; scrollbar-color: rgba(0, 255, 0, 0.35) transparent; }
+  </style>
+</head>
+<body>
+  <div id="t"></div>
+  <script src="../../xterm/xterm.js"></script>
+  <script src="../../xterm/addon-fit.js"></script>
+  <script src="xterm-pty/index.js"></script>
+  <script type="module" src="vm64.js"></script>
+</body>
+</html>

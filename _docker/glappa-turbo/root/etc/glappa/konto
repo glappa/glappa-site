@@ -1,0 +1,30 @@
+#!/bin/sh
+# Einmal, beim ersten Start (aus rc, als root): den Benutzer so einrichten, wie man es auf der Webseite wollte.
+# Die Seite gibt es ueber QEMUs fw_cfg mit (opt/glappa/konto), nur bei diesem einen Start, gespeichert wird es
+# nirgends: Zeile 1 Name, 2 "sudo" oder nicht, 3 "anmelden" oder nicht, 4 Passwort (leer: keins).
+# Der Benutzer ist immer uid 1000 (beim Bauen "user"), er wird nur umbenannt.
+umask 077                                 # das Passwort liegt kurz in /run/konto
+f=/sys/firmware/qemu_fw_cfg/by_name/opt/glappa/konto/raw
+modprobe -q qemu_fw_cfg 2>/dev/null
+[ -r $f ] && [ ! -e /var/lib/glappa/konto ] || exit 0
+tr -d '\r' < $f > /run/konto; { read -r name; read -r sudo; read -r anmelden; read -r pw; } < /run/konto; rm -f /run/konto
+alt=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)
+case $name in ''|root|*[!a-z0-9_-]*|[0-9-]*) name=$alt ;; esac
+[ "$name" != "$alt" ] && grep -q "^$name:" /etc/passwd /etc/group && name=$alt   # vergeben (etwa tor): bleibt
+if [ "$name" != "$alt" ]; then
+	for d in /etc/passwd /etc/shadow /etc/group; do
+		awk -F: -v OFS=: -v a="$alt" -v n="$name" -v d="$d" '$1 == a { $1 = n }
+			d == "/etc/passwd" && $1 == n { $6 = "/home/" n }
+			d == "/etc/group" { k = split($4, m, ","); s = ""; for (j = 1; j <= k; j++) s = s (j > 1 ? "," : "") (m[j] == a ? n : m[j]); $4 = s }
+			{ print }' $d > $d.neu && cat $d.neu > $d && rm -f $d.neu
+	done
+	mv /home/$alt /home/$name
+fi
+[ -n "$pw" ] && printf '%s:%s\n' "$name" "$(printf %s "$pw" | cryptpw -m sha512)" | chpasswd -e
+# sudo (das ist hier doas): mit Passwort fragt es danach, ohne nicht. Tor starten darf jeder (tordienst).
+if [ "$sudo" = sudo ]; then addgroup "$name" wheel 2>/dev/null; else delgroup "$name" wheel 2>/dev/null; fi
+printf 'permit %s :wheel\npermit nopass :users as root cmd /etc/glappa/tordienst\npermit nopass :wheel as root cmd /etc/glappa/tordienst\n' \
+	"$([ -n "$pw" ] && echo persist || echo nopass)" > /etc/doas.d/glappa.conf
+mkdir -p /var/lib/glappa
+[ "$anmelden" = anmelden ] && [ -n "$pw" ] && touch /var/lib/glappa/anmelden
+touch /var/lib/glappa/konto

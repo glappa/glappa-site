@@ -1,0 +1,123 @@
+/* firefox.css - Firefox im Aussehen von glappa.de: Sternenhimmel, Neonfarben, Comic-Schrift. Geladen wird es
+ * von /usr/lib/firefox-esr/glappa.cfg. Es gilt nur fuer Firefox selbst und seine eigenen about:-Seiten, nie
+ * fuer Webseiten. Was die Farben heissen, steht gleich oben, der Rest benutzt nur diese. */
+/* Nur Firefox selbst (chrome://) und seine eigenen Seiten, die keine Webseite einbetten kann (SEITEN unten, nicht
+ * about:blank oder about:srcdoc: die bauen Webseiten selbst ein, dort saehe man es und koennte daran wiedererkennen).
+ * Darum auch die Schrift (Comic Neue, SIL OFL, ComicNeue-OFL.txt) nur hier und nicht systemweit. Die Adressen
+ * sind fest, im Tor Browser (Privat surfen) schreibt sie der Bau auf seinen Ordner um. */
+@-moz-document url-prefix("chrome://"), regexp("about:(home|newtab|welcome|privatebrowsing|tor|preferences|settings|addons|config|support|downloads|logins|profiles|protections|certerror|neterror|policies|about|license|rights|torconnect)([?#].*)?") {
+	@font-face { font-family: "Glappa Comic"; src: url("file:///usr/share/glappa/ComicNeue-Regular.ttf"); }
+	@font-face { font-family: "Glappa Comic"; font-weight: bold; src: url("file:///usr/share/glappa/ComicNeue-Bold.ttf"); }
+	/* auf jedem Element: Firefox setzt manche davon tiefer unten neu (Menues, Adressleiste) */
+	:root, :root * {
+		--gruen: #00ff00; --pink: #ff00ff; --gelb: #ffff00; --cyan: #00ffff; --dunkel: #001800; --linie: #005500;
+		--sterne: #000 url("file:///usr/share/glappa/sterne.png");
+		--comic: "Glappa Comic", "Comic Sans MS", cursive;
+		scrollbar-color: var(--linie) #000;
+		accent-color: var(--pink) !important;
+		/* Firefox' eigene Farbnamen */
+		--color-accent-primary: var(--pink) !important; --color-accent-primary-hover: var(--gruen) !important; --color-accent-primary-active: var(--gruen) !important;
+		--link-color: var(--cyan) !important; --link-color-hover: var(--gelb) !important; --link-color-active: var(--pink) !important; --link-color-visited: var(--gelb) !important;
+		--focus-outline-color: var(--pink) !important;
+		--button-text-color-primary: #000 !important;
+		--arrowpanel-background: #000 !important; --arrowpanel-color: var(--gruen) !important; --arrowpanel-border-color: var(--gruen) !important;
+		--panel-separator-color: var(--linie) !important;
+		--toolbar-field-color: var(--gruen) !important; --toolbar-field-focus-color: var(--gruen) !important;
+		--toolbarbutton-icon-fill: var(--cyan) !important; --toolbarbutton-hover-background: var(--dunkel) !important; --toolbarbutton-active-background: var(--linie) !important;
+		--urlbar-box-bgcolor: var(--dunkel) !important; --urlbar-box-text-color: var(--gruen) !important;
+		--urlbarView-highlight-background: var(--gruen) !important; --urlbarView-highlight-color: #000 !important; --urlbarView-hover-background: var(--dunkel) !important;
+		--panel-background: #000 !important; --panel-color: var(--gruen) !important; --panel-border-color: var(--gruen) !important;
+		--menu-background-color: #000 !important; --menu-color: var(--gruen) !important; --menu-border-color: var(--gruen) !important;
+		--menuitem-hover-background-color: var(--gruen) !important; --menu-disabled-color: var(--linie) !important;
+		--toolbar-field-background-color: #000 !important; --toolbar-field-focus-background-color: #000 !important;
+		--panel-item-hover-bgcolor: var(--gruen) !important; --arrowpanel-dimmed: var(--dunkel) !important; --arrowpanel-dimmed-further: var(--linie) !important;
+		--button-background-color: var(--dunkel) !important; --button-text-color: var(--gruen) !important; --button-background-color-hover: var(--linie) !important;
+		--button-background-color-primary: var(--pink) !important; --button-background-color-primary-hover: var(--gruen) !important; --button-text-color-primary-hover: #000 !important;
+		--input-bgcolor: #000 !important; --input-color: var(--gruen) !important; --input-border-color: var(--linie) !important;
+		--background-color-box: #000 !important; --text-color: var(--gruen) !important; --border-color: var(--linie) !important;
+		/* so heissen sie seit Firefox 13x (popup.css, tokens-shared.css) */
+		--panel-background-color: #000 !important; --panel-text-color: var(--gruen) !important; --panel-border-radius: 0 !important; --panel-box-shadow: 0 0 12px var(--gruen) !important;
+		--panel-background-color-dimmed: var(--dunkel) !important; --panel-background-color-dimmed-further: var(--linie) !important;
+		--button-background-color-menu-hover: var(--gruen) !important; --button-text-color-menu-hover: #000 !important; --button-background-color-menu-selected: var(--gruen) !important; --button-text-color-menu-selected: #000 !important;
+		--urlbarview-background-color-selected: var(--gruen) !important; --urlbar-box-background-color: var(--dunkel) !important;
+	}
+}
+
+@-moz-document url-prefix("chrome://browser/content/browser.xhtml") {
+	#navigator-toolbox { background: var(--sterne) !important; border-bottom: 2px solid var(--gruen) !important; box-shadow: 0 0 12px var(--gruen); color: var(--cyan) !important; font-family: var(--comic) !important; }
+	#TabsToolbar, #nav-bar, #PersonalToolbar, #toolbar-menubar { background: none !important; border: 0 !important; color: var(--cyan) !important; }
+	#nav-bar { border-top: 1px solid var(--linie) !important; }
+
+	/* Reiter wie die Navigation der Seite: cyan, der aktuelle schwarz auf Neongruen wie oben in der Leiste */
+	.tabbrowser-tab { font: bold 15px var(--comic) !important; color: var(--cyan) !important; }
+	.tab-background { background: none !important; border: 1px solid transparent !important; border-radius: 4px !important; box-shadow: none !important; outline: 0 !important; }
+	.tabbrowser-tab:hover .tab-background { background: var(--dunkel) !important; border-color: var(--linie) !important; }
+	.tabbrowser-tab:hover .tab-label { text-shadow: 0 0 8px var(--cyan); }
+	.tabbrowser-tab[selected] .tab-background, .tabbrowser-tab[multiselected] .tab-background { background: var(--gruen) !important; box-shadow: 0 0 12px var(--gruen) !important; }
+	.tabbrowser-tab[selected], .tabbrowser-tab[selected] .tab-label, .tabbrowser-tab[selected] .tab-close-button { color: #000 !important; fill: #000 !important; text-shadow: none !important; }
+	.tab-close-button:hover { background: var(--pink) !important; color: #000 !important; }
+
+	/* Adresse: gruener Neonrahmen, pink beim Tippen */
+	.urlbar-background { background: #000 !important; border: 2px solid var(--gruen) !important; border-radius: 4px !important; outline: 0 !important; box-shadow: 0 0 6px color-mix(in srgb, var(--gruen) 50%, transparent) !important; }
+	.urlbar[focused] .urlbar-background, .urlbar[open] .urlbar-background { border-color: var(--pink) !important; box-shadow: 0 0 12px var(--pink) !important; }
+	.urlbar-input { font: 15px "DejaVu Sans Mono", monospace !important; color: var(--gruen) !important; }
+	.urlbar-input::placeholder { color: color-mix(in srgb, var(--gruen) 50%, #000) !important; opacity: 1 !important; }
+	.urlbar-input::selection { color: #000; background: var(--pink); }
+	.urlbarView-row { font-family: var(--comic) !important; color: var(--gruen) !important; }
+	.urlbarView-url { color: var(--cyan) !important; }
+	.urlbarView-row[selected] .urlbarView-row-inner, .urlbarView-row[selected] .urlbarView-row-inner *, .urlbarView-row-inner[selected], .urlbarView-row-inner[selected] * { color: #000 !important; }
+
+	.toolbarbutton-1, .urlbar-icon, .toolbarbutton-icon { color: var(--cyan) !important; fill: var(--cyan) !important; }
+	.toolbarbutton-1:not([disabled]):hover .toolbarbutton-icon, .urlbar-icon:hover { color: var(--pink) !important; fill: var(--pink) !important; filter: drop-shadow(0 0 5px var(--pink)); }
+	.bookmark-item > .toolbarbutton-text, #personal-bookmarks { font: bold 14px var(--comic) !important; color: var(--cyan) !important; }
+
+	/* Menues und Felder, die aufklappen */
+	menupopup, panel { --panel-background: #000 !important; --panel-color: var(--gruen) !important; --panel-border-color: var(--gruen) !important; --panel-border-radius: 0 !important; --panel-shadow: 0 0 12px var(--gruen) !important; font: 15px var(--comic) !important; color: var(--gruen) !important; }
+	.subviewbutton, menuitem, menu { color: var(--gruen) !important; border-radius: 0 !important; font-family: var(--comic) !important; }
+	.subviewbutton:not([disabled]):hover, menuitem:not([disabled])[_moz-menuactive], menu[_moz-menuactive] { background: var(--gruen) !important; color: #000 !important; fill: #000 !important; }
+	:is(.subviewbutton:not([disabled]):hover, menuitem[_moz-menuactive], menu[_moz-menuactive]) * { color: #000 !important; }
+	.subviewbutton-shortcut, .menu-accel, .subviewbutton::after { color: var(--cyan) !important; }
+	:is(.subviewbutton, menuitem)[disabled], :is(.subviewbutton, menuitem)[disabled] * { color: var(--linie) !important; }
+	panel button, .panel-footer button, notification button { font-family: var(--comic) !important; border-radius: 3px !important; }
+	tooltip, .places-tooltip { background: #000 !important; color: var(--gelb) !important; border: 1px solid var(--pink) !important; font-family: var(--comic) !important; }
+
+	/* Suchleiste, Statuszeile unten, Seitenleiste */
+	findbar, #sidebar-box, #sidebar-header, .notificationbox-stack notification-message { background: #000 !important; color: var(--gruen) !important; border-color: var(--gruen) !important; font-family: var(--comic) !important; }
+	.findbar-textbox { background: #000 !important; color: var(--gruen) !important; border: 1px solid var(--gruen) !important; }
+	#statuspanel-label { background: var(--pink) !important; color: #000 !important; border: 0 !important; font: bold 14px var(--comic) !important; }
+	#browser, #tabbrowser-tabbox, #tabbrowser-tabpanels { background: #000 !important; }
+	:root, :root * { --background-color-canvas: #000 !important; }
+	.urlbarView-row[selected] { background-color: var(--gruen) !important; }
+	.urlbarView-row:not([selected]):hover { background-color: var(--dunkel) !important; }
+}
+
+/* Firefox' eigene Seiten: neuer Tab, Einstellungen, Add-ons, Fehler */
+@-moz-document regexp("about:(home|newtab|welcome|privatebrowsing|tor|preferences|settings|addons|config|support|downloads|logins|profiles|protections|certerror|neterror|policies|about|license|rights|torconnect)([?#].*)?") {
+	:root {
+		--in-content-page-background: transparent !important; --in-content-page-color: var(--gruen) !important; --in-content-box-background: #000 !important; --in-content-box-border-color: var(--linie) !important;
+		--in-content-primary-button-background: var(--pink) !important; --in-content-primary-button-text-color: #000 !important; --in-content-primary-button-background-hover: var(--gruen) !important;
+		--in-content-button-background: var(--dunkel) !important; --in-content-button-text-color: var(--gruen) !important; --in-content-button-background-hover: var(--gruen) !important; --in-content-button-text-color-hover: #000 !important;
+		--in-content-link-color: var(--cyan) !important; --in-content-text-color: var(--gruen) !important; --in-content-categoryitem-text: var(--cyan) !important; --in-content-border-color: var(--linie) !important;
+		--background-color-canvas: transparent !important; --background-color-box: #000 !important; --text-color: var(--gruen) !important; --text-color-deemphasized: color-mix(in srgb, var(--gruen) 60%, #888) !important; --card-background-color: #000 !important; --border-color-card: var(--linie) !important;
+		--newtab-background-color: transparent !important; --newtab-background-color-secondary: #000 !important; --newtab-text-primary-color: var(--gruen) !important; --newtab-primary-action-background: var(--pink) !important;
+	}
+	:root, body { font-family: var(--comic) !important; }
+	:root { background: var(--sterne) fixed !important; }
+	body { background: none !important; }
+	h1, h2, h3 { color: var(--gruen) !important; text-shadow: 0 0 8px var(--gruen); font-family: var(--comic) !important; }
+}
+@-moz-document url-prefix("about:home"), url-prefix("about:newtab"), url-prefix("about:privatebrowsing") {
+	.logo-and-wordmark, .logo-and-wordmark-wrapper, .wordmark, .logo { display: none !important; }
+	.search-wrapper::before, .outer-wrapper .non-collapsible-section:first-child::before { content: "★ GLAPPA ★"; display: block; width: 100%; margin: 0 0 26px; text-align: center; font: bold 52px var(--comic); letter-spacing: 8px; color: var(--pink); text-shadow: 0 0 10px var(--pink), 0 0 24px var(--pink); }
+	.search-wrapper { flex-direction: column; }
+	.search-handoff-button, .search-inner-wrapper input { background-color: #000 !important; color: var(--gruen) !important; border: 2px solid var(--gruen) !important; border-radius: 4px !important; box-shadow: 0 0 12px var(--gruen) !important; }
+	.fake-textbox { color: var(--gruen) !important; opacity: 0.7 !important; }
+}
+/* Die Startseite des Tor Browsers (Privat surfen): das Suchfeld wie die Felder auf glappa.de */
+@-moz-document url-prefix("about:tor") {
+	#search-form { background: #000 !important; border: 2px solid var(--gruen) !important; border-radius: 4px !important; box-shadow: 0 0 12px var(--gruen) !important; color: var(--gruen) !important; }
+	#search-form:has(#search-input:focus-visible) { border-color: var(--pink) !important; box-shadow: 0 0 14px var(--pink) !important; }
+	#search-input { color: var(--gruen) !important; background: transparent !important; font-family: var(--comic) !important; }
+	#search-input::placeholder { color: color-mix(in srgb, var(--gruen) 60%, #000) !important; opacity: 1 !important; }
+	#onionize-toggle { color: var(--cyan) !important; --toggle-background-color-pressed: var(--pink); }
+}

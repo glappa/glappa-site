@@ -1,0 +1,26 @@
+#!/bin/sh
+# geheim DATEI...  schliesst Dateien mit einem Passwort ab (DATEI.gpg) und wieder auf.
+# Oeffnen kann das jedes GnuPG, auch unter Windows und macOS.
+[ $# -gt 0 ] || { echo "Benutzung: geheim <datei...>   Mit .gpg am Ende wird wieder aufgeschlossen."; exit 1; }
+trap 'stty echo; echo; exit 1' INT
+ask() { printf '%s: ' "$1"; stty -echo; read -r REPLY; stty echo; echo; }
+g() { gpg -q --batch --pinentry-mode loopback --passphrase-fd 3 "$@" 3<<E
+$p
+E
+}
+for f; do
+	[ -f "$f" ] || { echo "$f: gibt es nicht (Ordner vorher packen: tar czf x.tgz ordner)"; continue; }
+	case $f in *.gpg) ziel=${f%.gpg} ;; *) ziel=$f.gpg ;; esac
+	[ -e "$ziel" ] && { echo "$ziel gibt es schon, nichts gemacht."; continue; }
+	ask "Passwort fuer $f"; p=$REPLY
+	case $f in
+	*.gpg)
+		echo "Moment ..."
+		g -o "$ziel" -d "$f" 2>/dev/null && echo "Offen liegt jetzt: $ziel" || { rm -f "$ziel"; echo "Das Passwort passt nicht."; } ;;
+	*)
+		[ "$p" ] || { echo "Ohne Passwort geht es nicht."; continue; }
+		ask "Noch einmal"; [ "$p" = "$REPLY" ] || { echo "Die beiden sind verschieden, nichts gemacht."; continue; }
+		echo "Moment ..."
+		g -c "$f" && echo "Abgeschlossen: $ziel   Das Original liegt noch da, weg damit: rm $f" ;;
+	esac
+done

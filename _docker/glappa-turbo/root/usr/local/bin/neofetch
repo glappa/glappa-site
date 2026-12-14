@@ -1,0 +1,4 @@
+#!/bin/sh
+# neofetch mit Glappa-Logo und "Glappa OS" (/etc/glappa/neofetch.conf). Eine eigene Konfiguration geht vor.
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/neofetch/glappa-aus" ] && exec /usr/bin/neofetch "$@"
+exec /usr/bin/neofetch --config /etc/glappa/neofetch.conf "$@"

@@ -1,0 +1,205 @@
+#!/usr/bin/python3
+"""Verbindet die Server-VM mit der Webseite, so wie etc/glappa/draht und post in Glappa-Linux (64-Bit).
+displaygate reicht beide Ports durch, erst nach dem Passwort.
+
+Port 5903, Zeilen hin und her. Was dwm meldet (FIFO /run/glappa/raus), geht an jede offene Seite. Herein kommen:
+  hallo      die Seite ist (wieder) da: sagen, wie viele Tags dwm hat und was wo liegt
+  wm ...     Befehl an dwm (desktops.h)           prog CMD   Programm mit Fenster starten
+  stil ...   Farben, Rahmen, Abstaende, Schrift (stil daneben)
+Hinaus geht dazu alle zwei Sekunden: "stat ..." fuer die Anzeige der Seite und "last CPU RAM SEIT DATEN" fuer ihre
+Uebersicht (Prozent, MB, Sekunden, MB in /home).
+
+Port 5902, der Ton: was Pulse auf 5912 liefert (glappa-pulse.pa), ohne die Stille, die sonst dauernd 190 KB/s kostet.
+
+Port 5904, Dateien. Je Verbindung eine Zeile:
+  rein GROESSE NAME     danach die Bytes, sie landen in ~/Downloads     Antwort: da NAME  oder  voll
+  raus NR               was "runterladen" unter NR hingelegt hat        Antwort: GROESSE und die Bytes  oder  weg
+"""
+import asyncio, os, pathlib, re, shutil, tempfile, time
+
+LAUF, HEIM = pathlib.Path('/run/glappa'), pathlib.Path.home()
+RAUS, REIN, POST = LAUF / 'raus', LAUF / 'rein', LAUF / 'post'
+FREI = 5 << 30                                # so viel Platz behaelt der Server, egal was hochgeladen wird
+seiten = set()
+naechste = 0                                  # wann das naechste Mal nachgesehen wird, wie viel in /home liegt
+
+
+def lies(pfad, sonst=''):
+    try:
+        return pathlib.Path('/sys/fs/cgroup', pfad).read_text()
+    except OSError:
+        return sonst
+
+
+def sag(zeile: bytes):
+    for w in list(seiten):
+        if w.transport.get_write_buffer_size() < 1 << 20:     # haengt eine Seite, warten die anderen nicht auf sie
+            w.write(zeile)
+
+
+def an_dwm(text):
+    try:
+        os.write(rein, text.encode() + b'\n')
+    except BlockingIOError:                   # dwm liest nicht, haengt also
+        pass
+
+
+async def starte(befehl):
+    await asyncio.create_subprocess_shell('exec ' + befehl, cwd=HEIM, start_new_session=True, stdin=asyncio.subprocess.DEVNULL,
+                                          stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+
+
+async def draht(leser, schreiber):
+    seiten.add(schreiber)
+    try:
+        while z := await leser.readline():
+            was, _, rest = z.decode('utf-8', 'replace').strip().partition(' ')
+            if was == 'hallo':
+                schreiber.write(b'bereit 9\n')
+                an_dwm('melde 0')
+            elif was == 'wm':
+                an_dwm(rest)
+            elif was == 'prog':
+                await starte(rest)
+            elif was == 'stil':
+                await (await asyncio.create_subprocess_exec('/etc/glappa/stil', *rest.split())).wait()
+    except (OSError, ValueError):
+        pass
+    finally:
+        seiten.discard(schreiber)
+        schreiber.close()
+
+
+async def melder():
+    """Was dwm und die Programme nach RAUS schreiben, an alle Seiten"""
+    leser = asyncio.StreamReader(limit=1 << 20)
+    # Zum Lesen und Schreiben geoeffnet: so kommt nie ein Ende, wenn gerade keiner hineinschreibt
+    await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(leser), os.fdopen(os.open(RAUS, os.O_RDWR | os.O_NONBLOCK), 'rb'))
+    while True:
+        try:
+            sag(await leser.readline())
+        except ValueError:                    # eine Zeile ueber 1 MB: verwirft asyncio selbst
+            pass
+
+
+def netz():
+    for z in pathlib.Path('/proc/net/dev').read_text().splitlines():
+        if z.strip().startswith('eth0:'):
+            w = z.split(':')[1].split()
+            return int(w[0]), int(w[8])
+    return 0, 0
+
+
+async def werte():
+    """CPU und Speicher dieser VM, nicht die des ganzen Servers (die stehen in /proc)"""
+    zeit = lambda: int((re.search(r'usage_usec (\d+)', lies('cpu.stat')) or [0, 0])[1])
+    global naechste
+    start, war, rx, tx, zuletzt, daten = time.monotonic(), zeit(), *netz(), time.monotonic(), 0
+    while True:
+        await asyncio.sleep(2)
+        if not seiten:
+            continue
+        jetzt, z, (r, t) = time.monotonic(), zeit(), netz()
+        dt, (grenze, takt) = jetzt - zuletzt, (lies('cpu.max', 'max 100000').split() + ['100000'])[:2]
+        kerne = os.cpu_count() if grenze == 'max' else int(grenze) / int(takt)
+        cpu = min(100, round((z - war) / 1e4 / dt / kerne))
+        ganz = lies('memory.max', 'max').strip()
+        ganz = 0 if ganz == 'max' else int(ganz)
+        # Was nur Dateipuffer ist, gibt der Kernel jederzeit her
+        ram = int(lies('memory.current', '0')) - int((re.search(r'^inactive_file (\d+)', lies('memory.stat'), re.M) or [0, 0])[1])
+        if jetzt > naechste:
+            naechste = jetzt + 600
+            p = await asyncio.create_subprocess_exec('du', '-sxm', HEIM, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            daten = int(((await p.communicate())[0].split() or [0])[0])
+        frei = shutil.disk_usage('/').free
+        sag(f'stat CPU {cpu} % | RAM {ram / 2**30:.1f}/{ganz / 2**30:.1f} GB | ↓ {(r - rx) / 1024 / dt:.0f} ↑ {(t - tx) / 1024 / dt:.0f} KB/s'
+            f' | Σ {(r + t) / 2**20:.0f} MB | Platte {frei / 2**30:.0f} GB frei | Tor an\n'
+            f'last {cpu} {ram >> 20} {jetzt - start:.0f} {daten}\n'.encode())
+        war, rx, tx, zuletzt = z, r, t, jetzt
+
+
+async def ton(leser, schreiber):
+    async def hinaus():
+        while b := await pulse.read(65536):
+            if not b.strip(b'\0'):
+                b = b[:len(b) % 4]             # ein Vielfaches von 4 weg, so bleiben links und rechts, wo sie hingehoeren
+            if b:
+                schreiber.write(b)
+                await schreiber.drain()
+    try:
+        pulse, weg = await asyncio.open_connection('127.0.0.1', 5912, limit=1 << 20)
+        # Bei Stille wird nichts geschrieben: dass niemand mehr zuhoert, merkt man nur am Lesen
+        laufen = [asyncio.create_task(hinaus()), asyncio.create_task(leser.read())]
+        await asyncio.wait(laufen, return_when=asyncio.FIRST_COMPLETED)
+        for t in laufen:
+            t.cancel()
+        await asyncio.gather(*laufen, return_exceptions=True)
+        weg.close()
+    except OSError:
+        pass
+    finally:
+        schreiber.close()
+
+
+async def post(leser, schreiber):
+    """Laeuft als der Benutzer: so kommt nichts dorthin, wo er selbst nicht hindarf"""
+    neu = None
+    try:
+        was, _, rest = (await leser.readline()).decode('utf-8', 'replace').rstrip('\n').partition(' ')
+        if was == 'rein':
+            groesse, _, name = rest.partition(' ')
+            groesse, name = int(groesse), re.sub(r'[/\x00-\x1f]', '_', name)
+            if name in ('', '.', '..'):
+                name = 'datei'
+            ordner = HEIM / 'Downloads'
+            ordner.mkdir(exist_ok=True)
+            if shutil.disk_usage(ordner).free - groesse < FREI:
+                return schreiber.write(b'voll\n')
+            fd, neu = tempfile.mkstemp(prefix='.glappa.', dir=ordner)
+            with os.fdopen(fd, 'wb') as f:
+                while groesse:
+                    b = await leser.readexactly(min(groesse, 65536))
+                    await asyncio.to_thread(f.write, b)
+                    groesse -= len(b)
+            ziel, i, p = ordner / name, 1, pathlib.PurePath(name)
+            while ziel.exists():
+                i += 1
+                ziel = ordner / f'{p.stem} ({i}){p.suffix}'
+            os.chmod(neu, 0o644)
+            os.rename(neu, ziel)
+            neu = None
+            schreiber.write(f'da {ziel.name}\n'.encode())
+            global naechste
+            naechste = 0
+        elif was == 'raus' and rest.isdigit() and (POST / rest).is_file():
+            with open(POST / rest, 'rb') as f:
+                (POST / rest).unlink()
+                schreiber.write(f'{os.fstat(f.fileno()).st_size}\n'.encode())
+                while b := await asyncio.to_thread(f.read, 65536):
+                    schreiber.write(b)
+                    await schreiber.drain()
+        elif was == 'raus':
+            schreiber.write(b'weg\n')
+    except (OSError, ValueError, asyncio.IncompleteReadError):
+        pass                                  # abgebrochen
+    finally:
+        if neu:
+            os.unlink(neu)
+        schreiber.close()
+
+
+async def main():
+    global rein
+    for p in (RAUS, REIN):
+        p.exists() or os.mkfifo(p, 0o600)
+    POST.mkdir(mode=0o700, exist_ok=True)
+    for f in POST.iterdir():
+        f.unlink()
+    rein = os.open(REIN, os.O_RDWR | os.O_NONBLOCK)     # auch lesend: so klappt es, ob dwm gerade da ist oder nicht
+    async with await asyncio.start_server(draht, '0.0.0.0', 5903, limit=1 << 20), await asyncio.start_server(ton, '0.0.0.0', 5902), \
+            await asyncio.start_server(post, '0.0.0.0', 5904):
+        await starte('/etc/glappa/willkommen')
+        await asyncio.gather(melder(), werte())   # so haelt sie auch jemand fest, sonst raeumt Python sie irgendwann weg
+
+
+asyncio.run(main())

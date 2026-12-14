@@ -1,0 +1,7 @@
+#!/bin/bash
+# Laeuft als root und gibt nur die Prozentzahl weiter. Das Protokoll von Tor selbst (darin stehen die
+# Einstiegsrechner) bekommt der Benutzer, unter dem der Browser laeuft, nicht zu sehen.
+while sleep 0.3; do
+	p=$(sed -n 's/.*Bootstrapped \([0-9]*\)%.*/\1/p' /run/glappa-tor/log 2>/dev/null | tail -n 1)
+	[ "$p" ] && [ "$p" != "$alt" ] && { echo "$p" > /run/torstand.neu; chmod 644 /run/torstand.neu; mv /run/torstand.neu /run/torstand; alt=$p; }
+done

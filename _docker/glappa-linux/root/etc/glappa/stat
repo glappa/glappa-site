@@ -1,0 +1,16 @@
+#!/bin/sh
+# Eine Zeile fuer die Anzeige unter der Shell (term/vm.js), alle paar Sekunden von ctl:
+#   stat CPU-BESCHAEFTIGT CPU-GESAMT (Ticks) RAM-BELEGT RAM-GESAMT (KB) NETZ-REIN NETZ-RAUS (Bytes)
+#        LAUFZEIT (s) PLATTE-BELEGT PLATTE-GESAMT (KB) RECHNERNAME
+# Nur zwei Programme (df und awk), damit das Messen selbst kaum Rechenzeit kostet.
+df -kP / 2>/dev/null | awk '
+NR == 2 { du = $3; dt = $2 }
+END {
+	while ((getline l < "/proc/stat") > 0) if (l ~ /^cpu /) { split(l, c, " "); break }
+	busy = c[2] + c[3] + c[4] + c[7] + c[8] + c[9]
+	while ((getline l < "/proc/meminfo") > 0) { split(l, m, " "); if (m[1] == "MemTotal:") mt = m[2]; if (m[1] == "MemAvailable:") ma = m[2] }
+	while ((getline l < "/proc/net/dev") > 0) if (l ~ /eth0:/) { sub(/.*eth0:/, "", l); split(l, n, " "); rx = n[1]; tx = n[9] }
+	getline l < "/proc/uptime"; split(l, u, " ")
+	getline h < "/proc/sys/kernel/hostname"
+	printf "stat %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %s\n", busy, busy + c[5] + c[6], mt - ma, mt, rx, tx, u[1], du, dt, h
+}'

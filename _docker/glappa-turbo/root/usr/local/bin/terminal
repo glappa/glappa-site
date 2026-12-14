@@ -1,0 +1,4 @@
+#!/bin/sh
+# terminal [-e BEFEHL]   ein Terminal (st) in der Schriftgroesse aus "Aussehen" auf der Webseite
+[ -r /run/glappa/stil ] && . /run/glappa/stil
+exec st -f "DejaVu Sans Mono:pixelsize=${schrift:-15}:antialias=true:autohint=true" "$@"

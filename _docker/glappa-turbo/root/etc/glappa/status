@@ -1,0 +1,3 @@
+#!/bin/sh
+# Werte fuer die Anzeige der Webseite, ueber den Draht. Was davon zu sehen ist, waehlt man dort ("Aussehen").
+/usr/local/bin/anzeige -s cpu ram netz summe platte tor | while read -r z; do echo "stat $z" > /run/glappa/raus; done

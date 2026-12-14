@@ -1,0 +1,14 @@
+#!/bin/sh
+# Vor dem Desktop nach dem Passwort fragen, wenn man das beim Einrichten wollte (/var/lib/glappa/anmelden, konto).
+# Auf tty1, mit der Tastatur, die die Webseite mitgibt. anmelden BENUTZER
+. /etc/glappa/umgebung
+u=$1 kb=$(arg kb)
+[ -f "/usr/share/bkeymaps/$kb/$kb.bmap.gz" ] && zcat "/usr/share/bkeymaps/$kb/$kb.bmap.gz" | loadkmap
+h=$(awk -F: -v u="$u" '$1 == u { print $2 }' /etc/shadow); s=${h#\$6\$}; s=${s%%\$*}
+[ "${h#\$6\$}" = "$h" ] && exit 0          # kein Passwort gesetzt: nichts zu fragen
+while :; do
+	printf '\033[H\033[2J\n\n   \033[1;32mGlappa-Linux (64-Bit)\033[0m\n\n   Passwort für \033[1;35m%s\033[0m: ' "$u"
+	stty -echo; read -r pw; stty echo
+	[ "$(printf %s "$pw" | cryptpw -m sha512 -S "$s")" = "$h" ] && { printf '\033[H\033[2J'; exit 0; }
+	printf '\n\n   Das war nicht richtig.'; sleep 2
+done

@@ -1,0 +1,422 @@
+/* term.css - Fensterverwaltung, VM und Server-Shell. Farben kommen aus style.css. */
+
+body {
+	background: #000 url('../img/gif/background.gif') fixed !important;
+}
+body::before { content: ''; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); pointer-events: none; }
+nav.nav, .term-wrap { position: relative; z-index: 1; }
+.term-wrap { max-width: 1800px; margin: 0 auto; padding: 4px 12px 8px; }
+/* Farben: ansicht.js setzt --akzent und Co. auf #wm, alles andere leitet sich davon ab */
+#wm {
+	--neon-green: var(--akzent, #00ff00); --neon-cyan: var(--zweit, #00ffff); --neon-pink: var(--rahmen, #ff00ff);
+	--g5: var(--ruhe, #005500);
+	--g1: color-mix(in srgb, var(--neon-green) 10%, var(--grund)); --g2: color-mix(in srgb, var(--neon-green) 15%, var(--grund));
+	--g3: color-mix(in srgb, var(--neon-green) 20%, var(--grund)); --g7: color-mix(in srgb, var(--neon-green) 47%, var(--grund));
+	--matt: color-mix(in srgb, var(--neon-green) 40%, #b0b0b0); --flaeche: color-mix(in srgb, #fff 4%, var(--grund, #000));
+	position: relative;
+	--font: 16px;
+	display: flex;
+	flex-direction: column;
+	height: max(440px, calc(100vh - 150px));   /* passt genau unter die Navigation */
+	background: var(--flaeche);
+	border: 2px solid var(--neon-green);
+	border-radius: 4px;
+	box-shadow: 0 0 10px var(--neon-green), 0 0 30px color-mix(in srgb, var(--neon-green) 20%, transparent);
+	font: var(--font) 'Cascadia Mono', 'Cascadia Code', Consolas, Menlo, 'DejaVu Sans Mono', 'Ubuntu Mono', monospace;
+	overflow: hidden;
+}
+#wm [hidden] { display: none !important; }
+#screen { position: relative; flex: 1; min-height: 0; overflow: hidden; background: url('../img/gif/background.gif') fixed; }
+/* Eigener Hintergrund (ansicht.js): Bild, GIF oder Video, auf Wunsch unscharf und abgedunkelt */
+#screen.eigen { background: #000; }
+#screen.eigen .vmwin { background: color-mix(in srgb, var(--flaeche) 62%, transparent); }
+.hintergrund { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.hintergrund > * { position: absolute; inset: calc(-2 * var(--unscharf, 0px)); width: calc(100% + 4 * var(--unscharf, 0px)); height: calc(100% + 4 * var(--unscharf, 0px)); filter: blur(var(--unscharf, 0px)); }
+.hintergrund > div { background-size: var(--bildgroesse); background-repeat: var(--bildwdh); background-position: var(--bildpos); }
+.hintergrund > video { object-fit: var(--videofit, cover); }
+#screen.eigen .hintergrund::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, var(--dunkel, 0)); }
+/* Eine VM, deren dwm hier mitmacht: man sieht und klickt zwischen ihren Fenstern hindurch (vm.js, ausschnitt) */
+.win.frei, .win.frei .vnc, .win.frei .vnc > div { background: none !important; pointer-events: none; }
+.win.frei { border-color: transparent; border-radius: 0; opacity: 1; }
+.win.frei canvas { pointer-events: auto; opacity: var(--deck, 1); }
+.win.frei .neuerung { pointer-events: auto; }
+/* ── Schwebende Fenster (rahmen.js): Titelleiste, Griffe, Vorschau beim Andocken ── */
+.fr { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; }
+.fr.rund { border: var(--dicke) solid var(--g5); border-radius: var(--ecken); }
+.fr.rund.an { border-color: var(--neon-pink); }
+.fr.rund > .fr-titel { margin: calc(-1 * var(--dicke)); }
+/* Titelleiste schwebender Fenster: schmal und dunkel, die aktive in der Akzentfarbe. Die Knoepfe rechts kommen
+ * erst, wenn die Maus auf der Leiste ist (auf Touch-Geraeten immer). */
+.fr-titel { display: none; box-sizing: border-box; height: 24px; align-items: center; gap: 1px; padding: 0 3px 0 10px; font-size: 13px; line-height: 23px; white-space: nowrap; color: var(--matt); background: color-mix(in srgb, var(--grund) 86%, transparent); border: 1px solid var(--g5); border-bottom-color: color-mix(in srgb, var(--g5) 55%, transparent); border-radius: var(--ecken) var(--ecken) 0 0; cursor: grab; user-select: none; touch-action: none; pointer-events: auto; transition: color 0.15s, border-color 0.15s; }
+.fr.mit > .fr-titel { display: flex; }
+.fr.an > .fr-titel { color: var(--neon-green); background: color-mix(in srgb, var(--neon-green) 7%, var(--grund)); border-color: var(--neon-pink); border-bottom-color: color-mix(in srgb, var(--neon-pink) 40%, transparent); }
+.fr.an .fr-name { text-shadow: 0 0 6px color-mix(in srgb, var(--neon-green) 55%, transparent); }
+.fr.zieht > .fr-titel { cursor: grabbing; }
+.fr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
+.fr-titel button { flex: none; display: grid; place-items: center; width: 26px; height: 18px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.1s, background 0.1s; }
+.fr-titel svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.fr-titel:hover button, .fr.zieht .fr-titel button { opacity: 0.75; }
+.fr-titel button:hover { opacity: 1; color: var(--grund); background: var(--neon-green); }
+.fr-titel .zu:hover { color: #000; background: var(--neon-pink); box-shadow: 0 0 8px var(--neon-pink); }
+@media (hover: none) { .fr-titel button { opacity: 0.75; } }
+.fr-griff { display: none; position: absolute; pointer-events: auto; touch-action: none; }
+.fr.mit > .fr-griff { display: block; }
+.fr-griff.n, .fr-griff.s { left: 12px; right: 12px; height: 5px; cursor: ns-resize; } .fr-griff.n { top: 0; } .fr-griff.s { bottom: 0; }
+.fr-griff.w, .fr-griff.o { top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; } .fr-griff.w { left: 0; } .fr-griff.o { right: 0; }
+.fr-griff.nw, .fr-griff.no, .fr-griff.sw, .fr-griff.so { width: 14px; height: 14px; } .fr-griff.nw, .fr-griff.so { cursor: nwse-resize; } .fr-griff.no, .fr-griff.sw { cursor: nesw-resize; }
+.fr-griff.nw { left: 0; top: 0; } .fr-griff.no { right: 0; top: 0; width: 6px; height: 6px; } .fr-griff.sw { left: 0; bottom: 0; } .fr-griff.so { right: 0; bottom: 0; }
+.fr-flug { position: absolute; left: 0; top: 24px; width: 100%; height: calc(100% - 24px); border-radius: 0 0 var(--ecken) var(--ecken); opacity: var(--deck, 1); }
+.fr.zieht { will-change: transform; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); }   /* kein filter: der rechnet bei jeder Bewegung das ganze Bild neu */
+.fr-vor { position: absolute; z-index: 390; box-sizing: border-box; background: color-mix(in srgb, var(--neon-green) 18%, transparent); border: 2px dashed var(--neon-green); border-radius: var(--ecken); pointer-events: none; transition: all 0.09s; }
+/* Effekte: Zeilen wie auf einer alten Roehre, Neon-Leuchten aus */
+#wm.zeilen #screen::after { content: ""; position: absolute; inset: 0; z-index: 850; pointer-events: none;
+	background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px); }
+#wm.ohneleuchten { box-shadow: none; }
+#wm.ohneleuchten, #wm.ohneleuchten * { text-shadow: none !important; }
+
+/* ── Leiste ── */
+#bar {
+	flex: none;
+	display: flex;
+	height: 26px;
+	font-size: 15px;
+	line-height: 26px;
+	color: var(--neon-green);
+	background: var(--grund);
+	white-space: pre;
+	overflow: hidden;
+	user-select: none;
+	cursor: default;
+}
+#bar span { flex: none; padding: 0 9px; }
+#bar .tag { position: relative; cursor: pointer; touch-action: none; }
+#bar .tag.on, #bar .name.on, #bar .item.on { color: #000; background: var(--neon-green); }
+#bar .tag:hover:not(.on), #bar .layout:hover, #bar .menu:hover, #bar .full:hover, #bar .item:hover:not(.on) { background: var(--g5); }
+/* Quadrat oben links: leer = belegt, voll = hier liegt das aktive Fenster */
+#bar .some::before, #bar .full.tag::before {
+	content: '';
+	position: absolute;
+	left: 2px;
+	top: 3px;
+	width: 5px;
+	height: 5px;
+	border: 1px solid;
+}
+#bar .full.tag::before { background: currentColor; }
+#bar .layout, #bar .menu, #bar .full { cursor: pointer; }
+#anzeige { flex: none; height: 24px; padding: 0 9px; font-size: 14px; line-height: 24px; color: var(--neon-green); background: var(--grund); border-top: 1px solid var(--g5); white-space: pre; overflow: hidden; text-overflow: ellipsis; user-select: none; cursor: default; }
+#anzeige[hidden] { display: none; }
+#anzeige.rechts { text-align: right; }
+#bar .status { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* kuerzt sich, bevor das Menue verschwindet */
+#bar .name { cursor: grab; touch-action: none; border-right: 1px solid var(--g5); flex: 1 1 110px; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+#bar input { flex: 0 0 180px; min-width: 0; padding: 0 9px; border: 0; outline: 0; font: inherit; color: #fff; background: #222; }
+#bar .items { flex: 1; min-width: 0; padding: 0; overflow: hidden; }
+#bar .item { display: inline-block; cursor: pointer; }
+
+/* Fenster ziehen: das Schild haengt am Zeiger, der Desktop darunter leuchtet */
+.ghost { position: fixed; z-index: 10000; pointer-events: none; max-width: 240px; padding: 4px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 15px 'Cascadia Mono', Consolas, Menlo, monospace; color: #000; background: var(--neon-pink); border-radius: 3px; box-shadow: 0 0 12px var(--neon-pink); }
+#bar .tag.drop { color: #000; background: var(--neon-pink); }
+/* Rechtsklick-Menue der Leiste */
+.popup { position: absolute; z-index: 900; min-width: 210px; display: flex; flex-direction: column; background: var(--grund); border: 1px solid var(--neon-green); box-shadow: 0 0 10px color-mix(in srgb, var(--neon-green) 50%, transparent); }
+.popup { max-height: calc(100% - 8px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
+.popup .teil { padding: 6px 14px 2px; font-size: 12px; color: var(--neon-yellow); border-top: 1px solid var(--g3); }
+.popup .head { padding: 5px 14px; font-size: 13px; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.popup button { font: inherit; font-size: 15px; padding: 6px 14px; text-align: left; color: var(--neon-green); background: none; border: 0; cursor: pointer; }
+.popup button:hover, .popup button:focus-visible { color: #000; background: var(--neon-green); outline: 0; }
+
+/* ── Fenster ── */
+.win { font-size: var(--font); position: absolute; box-sizing: border-box; overflow: hidden; background: var(--flaeche); border: max(1px, var(--dicke, 1px) + 1px) solid var(--g5); border-radius: var(--ecken, 0); opacity: var(--deck, 1); }
+.win.sel { border-color: var(--neon-pink); }
+#wm:not(.ohneleuchten) :is(.win.sel:not(.frei), .fr.an) { box-shadow: 0 0 16px color-mix(in srgb, var(--neon-pink) 65%, transparent); }
+.win .xterm { height: 100%; padding: 4px 0 4px 6px; }
+.win .xterm-viewport { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
+/* VGA-Schirm der VM. Den Mauszeiger zeigt der Browser, sonst hinkt er der Hand hinterher.
+ * Nur ein eigenes System (.own) zeichnet seinen selbst. */
+.vga { position: absolute; overflow: hidden; white-space: pre; line-height: 1; }
+.vga:not(.own), .vga:not(.own) * { cursor: inherit !important; }
+.vnc { position: absolute; }
+.vga canvas { width: 100% !important; height: 100% !important; vertical-align: top; image-rendering: auto !important; }   /* v86 setzt eigene Masse und laesst beim Verkleinern Pixel aus */
+
+.leer { position: absolute; inset: 0; z-index: 400; background: rgba(0, 0, 0, 0.6); }
+/* Liegt ueber dem laufenden Desktop: nur die Knoepfe fangen Klicks, dmenu oben bleibt bedienbar */
+.leer.over { background: none; pointer-events: none; }
+.leer.over > * { pointer-events: auto; }
+.leer.over p { text-shadow: 0 0 4px #000, 0 0 4px #000; }
+
+/* ── Startbild und Anmeldung ── */
+.card { box-sizing: border-box; height: 100%; padding: 24px; overflow: auto; display: flex; flex-flow: row wrap; gap: 10px; align-content: safe center; justify-content: center; text-align: center; line-height: 1.5; color: var(--neon-green); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
+.card h3, .card p { flex: 0 0 100%; margin: 0 auto; }
+.card h3 { font-size: 1.5em; color: var(--neon-cyan); text-shadow: 0 0 6px var(--neon-cyan); }
+.card p { text-wrap: balance; max-width: 58ch; flex-basis: min(100%, 58ch); margin: 0 max(0px, calc(50% - 29ch)) 8px; }
+.card .msg { min-height: 1.5em; color: var(--neon-yellow); }
+.card input, .card button { font: inherit; padding: 8px 14px; border: 1px solid var(--neon-green); border-radius: 3px; }
+.card input { width: 250px; color: var(--neon-green); background: var(--grund); }
+.card button { color: #000; background: var(--neon-green); font-weight: bold; cursor: pointer; }
+.card :focus-visible { outline: 2px solid var(--neon-cyan); outline-offset: 2px; }
+
+/* ── Helfer ── */
+.helfer { display: flex; flex-direction: column; }
+.helfer .log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
+.helfer p { max-width: 80ch; margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; color: var(--neon-green); }
+.helfer .ich { color: var(--neon-cyan); }
+.helfer .ich::before { content: '> '; }
+.helfer .denkt { color: #888; animation: denkt 1.2s steps(2) infinite; }
+.helfer .fehler { color: var(--neon-yellow); }
+@keyframes denkt { 50% { opacity: 0.4; } }
+.helfer .log button { font: inherit; line-height: 1.3; cursor: pointer; border-radius: 3px; text-align: left; }
+.helfer .cmd { margin: 2px 0; padding: 3px 10px; color: #fff; background: var(--g1); border: 1px solid var(--neon-green); }
+.helfer .cmd:hover, .helfer .cmd:focus-visible { color: #000; background: var(--neon-green); }
+.helfer .gefahr { color: var(--neon-yellow); }
+.helfer .mehr { margin-top: 6px; padding: 0; color: #888; background: none; border: 0; text-decoration: underline; }
+.helfer .mehr:hover, .helfer .mehr:focus-visible { color: var(--neon-cyan); }
+.vorschlag { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.vorschlag button { padding: 6px 12px; color: var(--neon-yellow); background: none; border: 1px solid #666600; }
+.vorschlag button:hover, .vorschlag button:focus-visible { color: #000; background: var(--neon-yellow); }
+.helfer form { flex: none; display: flex; border-top: 1px solid var(--g5); }
+.helfer form label { padding: 8px 4px 8px 14px; font-size: 1.2em; cursor: pointer; }
+.helfer form label:hover { background: var(--g5); }
+.helfer .schilder { margin: 0; padding: 8px 14px; border-top: 1px solid var(--g5); }
+.helfer form .zeile { flex: 1; min-width: 0; padding: 12px 18px; font: inherit; color: #fff; background: var(--grund); border: 0; outline: 0; }
+.helfer form input::placeholder { color: #888; }
+.helfer form button { padding: 0 20px; font: inherit; font-weight: bold; color: #000; background: var(--neon-green); border: 0; cursor: pointer; }
+
+/* ── Vollbild: alles zwischen den Laufschriften ── */
+body.wmfull { overflow: hidden; }
+body.wmfull .term-wrap { position: static; }
+body.wmfull #wm { position: fixed; inset: 32px 0; z-index: 800; height: auto; border-radius: 0; }
+
+@media (prefers-reduced-motion: reduce) { .helfer .denkt { animation: none; } }
+
+/* ── Handy: kurze Leiste, Tastenzeile unten ── */
+.keybar { display: none; }
+@media (max-width: 760px) {
+	#bar { height: 38px; line-height: 38px; }
+	#bar .status, #bar .layout { display: none; }
+	#bar .tag { font-size: 0; padding: 0 7px; }
+	#bar .tag::first-letter { font-size: 16px; }
+	.term-wrap { padding: 6px 4px 40px; }
+}
+@media (pointer: coarse) {
+	.keybar { flex: none; display: flex; gap: 4px; padding: 5px; background: var(--grund); border-top: 1px solid var(--g5); }
+	.keybar button { flex: 1; min-height: 40px; font: inherit; font-size: 14px; color: var(--neon-green); background: var(--g1); border: 1px solid var(--g5); border-radius: 3px; touch-action: manipulation; }
+}
+
+/* ── Neue VM: je Ort eine Gruppe, darin ein Raster aus 4, 2 oder 1 Spalte (es sind immer 4 Karten,
+ * so bleibt keine allein in einer Reihe). Nach der Breite des Fensters, nicht des Bildschirms. ── */
+.wahl { flex: 0 1 1120px; min-width: 0; container-type: inline-size; display: flex; flex-direction: column; gap: 26px; text-align: left; }
+.wahl > footer { text-align: center; font-size: 14px; color: var(--matt); }
+.wahl > footer button { margin-left: 6px; padding: 5px 12px; }
+.gruppe > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--g5); }
+.gruppe h4 { margin: 0; font-size: 17px; color: var(--neon-cyan); }
+.raster { display: grid; gap: 12px; }
+.pcplatz > .msg { margin: 0 0 10px; max-width: none; }
+.stand { margin-left: auto; font-size: 13px; color: var(--matt); }
+.stand::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--neon-green); box-shadow: 0 0 6px var(--neon-green); }
+.stand.lahm::before { background: var(--neon-yellow); box-shadow: 0 0 6px var(--neon-yellow); }
+.stand.aus::before { background: #555; box-shadow: none; }
+.fehlt { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px; border: 1px dashed var(--g7); border-radius: 3px; }
+.card .fehlt p { flex: 1 1 320px; max-width: none; margin: 0; text-wrap: pretty; }
+.fehlt b { color: var(--neon-yellow); }
+.befehl { display: flex; flex: 1 1 100%; align-items: center; gap: 10px; }
+.card .befehl code { flex: 1 1 auto; min-width: 0; padding: 8px 12px; background: var(--grund); border: 1px solid var(--g5); border-radius: 3px; }
+.card .befehl button { flex: none; padding: 6px 12px; }
+.card > .knoepfe { flex: 0 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.card .abbilder { flex: 0 1 560px; display: flex; flex-direction: column; gap: 8px; }
+.card .abbilder button { text-align: left; overflow-wrap: anywhere; }
+.card .os { display: flex; align-items: flex-start; gap: 13px; padding: 13px 14px; text-align: left; font-weight: normal; color: var(--neon-green); background: var(--g1); border-color: var(--g7); transition: background 0.12s, border-color 0.12s, box-shadow 0.12s; }
+.card .os:hover, .card .os:focus-visible { background: var(--g3); border-color: var(--neon-green); box-shadow: 0 0 10px color-mix(in srgb, var(--neon-green) 40%, transparent); outline: 0; }
+.card .os:active { background: var(--g5); }
+.os > span { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
+.os b { font-size: 16px; }
+.os small { margin: 4px 0 10px; font-size: 13px; line-height: 1.45; color: var(--matt); }
+.merkmale { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+.merkmale i { padding: 0 7px; font-size: 12px; font-style: normal; line-height: 19px; white-space: nowrap; color: var(--matt); border: 1px solid var(--g5); border-radius: 2px; }
+.merkmale .da { color: var(--neon-cyan); border-color: #007777; }
+.merkmale .laedt { color: var(--neon-yellow); border-color: #777700; }
+.merkmale .tipp { color: #000; background: var(--neon-pink); border-color: var(--neon-pink); font-weight: bold; }
+.os.gross { grid-column: 1 / -1; align-items: center; gap: 18px; padding: 18px 20px; background: var(--g2); border-color: var(--neon-green); }
+.os.gross b { font-size: 20px; }
+.os.gross small { font-size: 14px; }
+@container (max-width: 539px) { .os.gross::after { content: none; } }
+.os.gross::after { content: "▶"; font-size: 22px; color: var(--neon-pink); }
+@container (min-width: 540px) { .raster { grid-template-columns: 1fr 1fr; } }
+@container (min-width: 960px) { .raster { grid-template-columns: repeat(4, 1fr); } .os.gross { grid-column: span 2; } }
+@media (prefers-reduced-motion: reduce) { .card .os { transition: none; } }
+
+/* ── Tag 2: deine Rechner. Oben Reiter (Uebersicht, je laufende VM ihre Shell, +), darunter die Seite ── */
+.vmwin { display: flex; flex-direction: column; }
+.reiter { flex: none; display: flex; overflow-x: auto; scrollbar-width: none; background: var(--grund); border-bottom: 1px solid var(--g5); }
+.reiter button { flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 3px 12px; font: inherit; font-size: 14px; line-height: 20px; color: var(--neon-green); background: none; border: 0; border-right: 1px solid var(--g3); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reiter button:hover, .reiter button:focus-visible { background: var(--g3); outline: 0; }
+.reiter .tab.on { color: #000; background: var(--neon-green); }
+.reiter .zum { margin-left: auto; color: var(--neon-cyan); border-right: 0; border-left: 1px solid var(--g3); }
+.seite { position: relative; flex: 1; min-height: 0; }
+.seite > * { position: absolute; inset: 0; }
+.vms { overflow: auto; padding: 22px 16px; text-align: center; color: var(--neon-green); }
+.vms h3 { margin: 0 0 18px; font-size: 1.5em; color: var(--neon-cyan); text-shadow: 0 0 6px var(--neon-cyan); }
+.vms > p { max-width: 62ch; margin: 20px auto 0; line-height: 1.5; color: var(--matt); }
+
+/* Rechner als Karten: ein alter PC, auf seinem Bildschirm das Logo. An = er leuchtet. */
+.regal { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.rechner { position: relative; width: 208px; }
+.regal .oeffnen { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 14px 8px 10px; font: inherit; font-weight: normal; color: var(--neon-green); background: var(--g1); border: 1px solid var(--g5); border-radius: 4px; cursor: pointer; }
+.regal .oeffnen:hover, .regal .oeffnen:focus-visible { color: var(--neon-green); background: var(--g2); border-color: var(--neon-green); box-shadow: 0 0 10px color-mix(in srgb, var(--neon-green) 40%, transparent); outline: 0; }
+.rechner.an .oeffnen { border-color: var(--neon-cyan); }
+.regal .oeffnen b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; letter-spacing: -0.02em; }
+.regal .oeffnen small { font-size: 12px; line-height: 1.3; color: var(--matt); }
+.rechner.neu .oeffnen { border-style: dashed; }
+.rechner .power, .rechner .mehr { position: absolute; top: 5px; width: 28px; height: 28px; padding: 0; font: 16px/26px monospace; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); border-radius: 3px; cursor: pointer; }
+.rechner .power { left: 5px; }
+.rechner .mehr { right: 5px; }
+.rechner .power:hover, .rechner .mehr:hover, .rechner .power:focus-visible, .rechner .mehr:focus-visible { border-color: var(--neon-green); outline: 0; }
+.rechner.an .power { color: #000; background: var(--neon-green); }
+/* klein: die ausgeschalteten VMs auf einem leeren Desktop */
+.regal.klein { flex: 0 0 100%; gap: 10px; }
+.regal.klein .oeffnen { width: 120px; padding: 8px 6px; }
+
+.logo { --s: 16px; display: inline-block; flex: none; width: var(--s); height: var(--s); vertical-align: middle; background: url('icons.png') calc(var(--n, 0) * -1 * var(--s)) 0 / calc(16 * var(--s)) var(--s); image-rendering: pixelated; }
+.pc { position: relative; flex: none; display: inline-block; width: 64px; height: 64px; background: url('pc.png') 0 0 / 128px 64px; image-rendering: pixelated; }
+.pc.an { background-position: -64px 0; }
+.pc .logo { --s: 32px; position: absolute; left: 16px; top: 6px; opacity: 0.4; }
+.pc.an .logo { opacity: 1; }
+.regal.klein .pc { width: 48px; height: 48px; background-size: 96px 48px; }
+.regal.klein .pc.an { background-position: -48px 0; }
+.regal.klein .pc .logo { --s: 24px; left: 12px; top: 4.5px; }
+#bar .tag .logo { margin: 0 5px 0 1px; vertical-align: -3px; }
+/* Name der VM am Tag: ausgeschrieben, wo man ist, sonst nur Bild und Nummer (Name als Tooltip) */
+#bar .tag .vmname { display: inline-block; max-width: 16ch; padding: 0; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+@media (max-width: 1500px) { #bar .tag:not(.on) .vmname { display: none; } #bar .tag:not(.on) .logo { margin-right: 0; } }
+
+/* Systemwahl mit Logo */
+.card .os .logo { --s: 32px; margin-top: 2px; }
+.card .os.gross .logo { --s: 48px; margin-top: 0; }
+/* Neue VM: Ueberschriften, die schnellen VMs auf dem PC (turbo.js) und die Anleitung dazu */
+.card > h4 { flex: 0 0 100%; margin: 16px 0 0; font-size: 1.05em; color: var(--neon-cyan); }
+.card .schritte { flex: 0 1 min(100%, 76ch); margin: 0 auto; padding: 0; list-style: none; counter-reset: schritt; text-align: left; }
+.schritte li { position: relative; padding: 12px 14px 12px 52px; border: 1px solid var(--g5); border-radius: 4px; }
+.schritte li + li { margin-top: 10px; }
+.schritte li::before { counter-increment: schritt; content: counter(schritt); position: absolute; left: 14px; top: 12px; width: 24px; height: 24px; line-height: 24px; text-align: center; font-weight: bold; color: #000; background: var(--neon-yellow); border-radius: 50%; }
+.schritte li.da { border-color: var(--neon-green); }
+.schritte li.da::before { content: "✓"; background: var(--neon-green); }
+.schritte .befehl { margin-top: 8px; }
+.card code { color: var(--neon-yellow); user-select: all; overflow-wrap: anywhere; }
+/* ── Das Fenster "Aussehen" ── */
+.win.aussehen { opacity: 1; overflow-y: auto; padding: 16px 18px; font-size: 14px; line-height: 1.4; color: var(--neon-green); background: var(--flaeche); outline: 0; box-shadow: 0 0 30px color-mix(in srgb, var(--neon-pink) 40%, transparent); scrollbar-width: thin; scrollbar-color: var(--g7) transparent; }
+.aussehen h3 { margin: 0 0 4px; font-size: 20px; text-align: center; color: var(--neon-cyan); text-shadow: 0 0 6px var(--neon-cyan); }
+.aussehen h4 { margin: 14px 0 8px; padding-bottom: 4px; font-size: 14px; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); }
+.aussehen p { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.aussehen button, .aussehen select { font: inherit; padding: 6px 12px; color: #000; background: var(--neon-green); border: 1px solid var(--neon-green); border-radius: 3px; cursor: pointer; }
+.aussehen button.leise, .aussehen select { color: var(--neon-green); background: none; }
+.aussehen select option { color: var(--neon-green); background: var(--grund); }
+.aussehen button:hover, .aussehen button:focus-visible, .aussehen :focus-visible { outline: 0; box-shadow: 0 0 8px var(--neon-green); }
+.themen { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.aussehen .thema { display: flex; align-items: center; gap: 4px; padding: 8px; text-align: left; border-width: 2px; }
+.thema i { width: 9px; height: 18px; }
+.thema i:nth-child(3) { margin-right: 5px; }
+.thema.an { box-shadow: 0 0 0 2px var(--neon-cyan); }
+.farben { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.farbe, .haken { display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.farbe input { width: 38px; height: 26px; padding: 0; background: none; border: 1px solid var(--g7); cursor: pointer; }
+.haken { margin: 6px 0; }
+.aussehen input[type="checkbox"], .aussehen input[type="range"] { accent-color: var(--neon-green); }
+.schieber { display: flex; align-items: center; gap: 10px; margin: 5px 0; }
+.schieber span { flex: 0 0 164px; }
+.schieber input { flex: 1; min-width: 0; }
+.schieber output { flex: 0 0 48px; text-align: right; color: var(--matt); }
+.aussehen footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--g5); }
+.aussehen footer button:last-child { margin-left: auto; }
+/* Hinweis ueber einer VM, die noch mit einem alten Stand laeuft */
+.neuerung { position: absolute; z-index: 5; top: 18%; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: min(560px, calc(100% - 24px)); padding: 18px 22px; text-align: center; line-height: 1.5;
+	color: var(--neon-green); background: var(--grund); border: 2px solid var(--neon-pink); box-shadow: 0 0 24px color-mix(in srgb, var(--neon-pink) 60%, transparent); cursor: default; }
+.neuerung b { font-size: 18px; color: var(--neon-cyan); }
+.neuerung p { margin: 10px 0 16px; font-size: 15px; }
+.neuerung button { margin: 0 6px; padding: 9px 18px; font: inherit; font-weight: bold; color: #000; background: var(--neon-green); border: 1px solid var(--neon-green); border-radius: 3px; cursor: pointer; }
+.neuerung button.leise { font-weight: normal; color: var(--neon-green); background: none; }
+.neuerung button:hover, .neuerung button:focus-visible { box-shadow: 0 0 12px var(--neon-green); outline: 0; }
+.vnc.bios::after { content: attr(data-start); position: absolute; inset: 0; display: grid; place-content: center; background: var(--grund); color: var(--neon-green); }
+.ablage { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }   /* turbo.js: hier landet Strg+V */
+.maschine > .vnc { flex: 1; min-height: 0; width: 100%; height: 100%; background: var(--flaeche); }
+/* Bearbeiten: alles ueber eine VM auf einem Blatt, wie die Einstellungen bei VMware */
+.blatt { container-type: inline-size; }
+.card:has(.vmdaten) { align-content: start; }
+.card .vmdaten { flex: 0 1 min(100%, 78ch); text-align: left; }
+.vmdaten h4 { margin: 16px 0 6px; padding-bottom: 2px; font-size: 1em; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); }
+.vmdaten dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 0; }
+.vmdaten dt { color: var(--neon-yellow); }
+.vmdaten dd { margin: 0; overflow-wrap: anywhere; }
+.vmdaten small { opacity: 0.75; }
+.vmdaten code { font-size: 0.92em; user-select: all; }
+.card .vmdaten input { width: min(250px, 100%); padding: 3px 8px; }
+.card select { font: inherit; padding: 3px 8px; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-green); border-radius: 3px; }
+@container (max-width: 560px) { .vmdaten dl { grid-template-columns: 1fr; gap: 2px; } .vmdaten dt { margin-top: 8px; } }
+.card button.leise { color: var(--neon-green); background: none; font-weight: normal; }
+.card button.leise:hover, .card button.leise:focus-visible { color: #000; background: var(--neon-green); }
+/* Auf gruenem Grund (aktiver Reiter, Tag) braucht das Logo einen dunklen Rahmen */
+.reiter .tab.on .logo, #bar .tag.on .logo { background-color: #000; box-shadow: 0 0 0 1px #000; }
+/* Leerer Desktop ohne etwas zu sagen: nur der Hintergrund */
+.leer.nichts { display: none; }
+.leer.keine { background: none; }
+.leer.keine p { text-shadow: 0 0 4px #000, 0 0 4px #000; }
+
+/* Shell einer VM und darunter ihre Anzeige (wie TermDeck): Name, CPU, RAM, Netz, Laufzeit, Platte */
+.maschine:not(.card) { display: flex; flex-direction: column; container-type: inline-size; }
+.maschine .konsole { flex: 1; min-height: 0; }
+/* Passt nicht alles hinein (etwa drei Shells nebeneinander), laesst sich die Leiste seitlich schieben:
+ * Mausrad, Ziehen, Wischen (vm.js, infobar). Wo noch etwas kommt, laeuft sie weich aus. */
+.maschine .info { flex: none; display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x;
+	font-size: 13px; line-height: 22px; white-space: pre; color: var(--neon-green); background: var(--grund); border-top: 1px solid var(--g5); font-variant-numeric: tabular-nums; user-select: none; }
+.maschine .info::-webkit-scrollbar { display: none; }
+.info.zieht { cursor: grabbing; }
+.info.links { mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.info.rechts { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.info.links.rechts { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.info > span { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-right: 1px solid var(--g3); }
+.info > span:last-child { border-right: 0; }
+.info .host { max-width: 26ch; color: var(--neon-cyan); }
+.info .host b { overflow: hidden; text-overflow: ellipsis; font-weight: normal; }
+.info .logo { --s: 14px; }
+.info b { font-weight: normal; }
+.info canvas { width: 64px; height: 14px; border: 1px solid var(--g5); background: var(--g1); image-rendering: pixelated; }
+.info .ram { min-width: 22ch; }
+.info .ab, .info .auf { min-width: 12ch; }
+/* schmale Shell: enger zusammen, ohne feste Breiten. Weg faellt nichts, der Rest ist zum Schieben da. */
+@container (max-width: 760px) {
+	.info > span { gap: 4px; padding: 0 7px; }
+	.info .ram, .info .ab, .info .auf { min-width: 0; }
+	.info .host { max-width: 18ch; }
+	.info canvas { width: 40px; }
+}
+/* Uebersicht: feste Hoehe, damit nichts springt */
+.regal .daten { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; width: 100%; margin: 2px 0 0; padding: 6px 4px 0; border-top: 1px solid var(--g5); font-size: 12px; line-height: 1.3; text-align: left; }
+.regal .daten dt { color: var(--neon-yellow); }
+.regal .daten dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--neon-green); }
+.regal .oeffnen small.zustand { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.regal .rechner.neu small.zustand { white-space: normal; }
+/* Linux 64 Bit: QEMU laeuft in seinem eigenen Rahmen (qemu/vm64.html) */
+.maschine iframe.qemu { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: var(--flaeche); }
+/* Neue schnelle VM einrichten (vm.js einrichten): Fragen wie bei einem neuen PC */
+.card form.einrichten { flex: 0 1 560px; display: flex; flex-direction: column; gap: 14px; margin: 4px auto 0; text-align: left; }
+.einrichten fieldset { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 10px 14px 14px; border: 1px solid var(--g5); border-radius: 6px; background: var(--g1); }
+.einrichten legend { padding: 0 6px; font-weight: bold; color: var(--neon-cyan); }
+.einrichten label.frage { color: var(--neon-green); display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.einrichten .frage small { display: block; font-size: 13px; line-height: 1.4; color: var(--matt); }
+.einrichten .frage:has(:disabled) { opacity: 0.45; cursor: default; }
+.einrichten .werte { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.einrichten .wert { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--neon-yellow); }
+.einrichten .werte small { flex: 1 0 100%; font-size: 13px; color: var(--matt); }
+.einrichten [hidden] { display: none; }
+.einrichten .zeile, .einrichten .felder, .einrichten .knoepfe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.einrichten .felder { gap: 8px; }
+.einrichten .zeile { align-items: flex-start; }
+.card .einrichten .msg:empty { display: none; }
+.einrichten .felder[hidden] { display: none; }
+.card .einrichten .felder input { flex: 1 1 200px; width: auto; min-width: 0; }
+.einrichten small { flex: 1 0 100%; font-size: 13px; color: var(--matt); }
+.card .einrichten input[type="radio"], .card .einrichten input[type="checkbox"] { accent-color: var(--neon-pink); width: 16px; height: 16px; margin: 0; padding: 0; }
+.card .einrichten .msg { flex: none; margin: 0; max-width: none; }   /* sonst gilt flex-basis von .card p, hier als Hoehe */
+.einrichten .knoepfe { justify-content: center; }
+/* Meldung, wenn etwas nicht ging (wm.js hinweis) */
+.hinweis { position: absolute; z-index: 950; top: 34px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: min(640px, 90%); padding: 10px 14px; font-size: 14px; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-pink); border-radius: 6px; box-shadow: 0 0 14px color-mix(in srgb, var(--neon-pink) 55%, transparent); cursor: default; animation: hinweis 0.18s ease-out; }
+.hinweis button { font: inherit; padding: 4px 12px; color: #000; background: var(--neon-green); border: 0; border-radius: 3px; font-weight: bold; cursor: pointer; }
+@keyframes hinweis { from { opacity: 0; transform: translate(-50%, -8px); } }
+#bar .item.vm:not(.on) { color: var(--neon-cyan); }   /* Programme aus der VM (Alt+P zeigt beides) */

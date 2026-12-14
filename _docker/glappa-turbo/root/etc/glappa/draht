@@ -1,0 +1,35 @@
+#!/bin/bash
+# Draht zur Webseite (virtio-Anschluss glappa.draht, vmturbo.py reicht ihn als WebSocket weiter).
+# dwm und die Anzeige schreiben Zeilen nach /run/glappa/raus, sie gehen hinaus. Herein kommen:
+#   hallo      die Seite ist (wieder) da: sagen, wie viele Tags dwm hat und was wo liegt
+#   wm ...     Befehl an dwm (desktops.h)           prog CMD   Programm mit Fenster starten
+#   stil ...   Farben, Rahmen, Abstaende, Schrift (stil daneben)
+#   lan IP P:A ...  offen im lokalen Netz: Port P hier ist Port A an der Adresse IP des PCs (netz zeigt es)
+#   groesse    das Fenster ist jetzt anders gross: sofort umstellen, nicht erst beim naechsten Nachsehen
+p=/dev/virtio-ports/glappa.draht f=/run/glappa/raus b=/run/glappa/rein
+export DISPLAY=:0
+u=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)    # der Benutzer, wie er auch heisst (konto)
+mkdir -p /run/glappa; [ -p $f ] || mkfifo -m 622 $f; [ -p $b ] || { mkfifo -m 600 $b; chown "$u" $b; }
+for i in $(seq 50); do [ -e $p ] && break; sleep 0.1; done
+[ -e $p ] || exec sleep 1000000            # aelteres Hilfsprogramm ohne diesen Draht
+exec 3<>$p 4<>$f 5<>$b
+# Die Firewall laesst genau die Ports herein, die offen sein sollen
+offen() {
+	echo "$*" > /run/lan; shift
+	nft list set inet filter offen || { nft add set inet filter offen '{ type inet_service; }'; nft insert rule inet filter input tcp dport @offen accept; }
+	nft flush set inet filter offen
+	for x; do [[ $x =~ ^([0-9]+):[0-9]+$ ]] && nft add element inet filter offen "{ ${BASH_REMATCH[1]} }"; done
+}
+cat <&4 >&3 &
+while :; do
+	set -f                                    # stil $rest: Woerter trennen, aber keine Dateinamen einsetzen
+	while read -r c rest <&3; do case "$c" in
+		hallo)   echo bereit 9 >&4; echo 'melde 0' >&5 ;;
+		wm)      echo "$rest" >&5 ;;
+		prog)    su -l "$u" -c "cd; . /etc/glappa/umgebung; exec $rest" >/dev/null 2>&1 & ;;
+		groesse) [[ $rest =~ ^[0-9]{3,4}\ [0-9]{3,4}$ ]] || rest=; /etc/glappa/anpassen jetzt $rest & ;;
+		lan)     offen $rest >/dev/null 2>&1 ;;
+		stil)    /etc/glappa/stil $rest </dev/null >/dev/null 2>&1 ;;
+	esac; done
+	sleep 0.3                                # niemand dran: read ist dann gleich zu Ende
+done

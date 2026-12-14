@@ -1,0 +1,23 @@
+#!/bin/bash
+# tor-browser   Der Tor Browser im Kaefig: eigenes, leeres Netz (nur der Socket zu Tor), eigene Prozesse, eigenes Geraete-
+# verzeichnis, das System darin nur lesbar. Sein Ordner liegt als fluechtige Schicht im Arbeitsspeicher:
+# jeder Start beginnt frisch, beim Schliessen ist alles weg. (Updates holt er sich selbst, ueber Tor.)
+# Mit Speicher (daten) bleiben wie bei Tails nur die Lesezeichen und die Downloads: Sein Profil kommt auch dann bei jedem
+# Start frisch aus dem Abbild. So bleibt nichts liegen, woran eine Webseite einen wiedererkennt.
+k=/kaefig tb=/opt/tor-browser p=Browser/TorBrowser/Data/Browser/profile.default mehr=()
+if [ -e /run/daten ]; then
+	a=~/.tor-browser
+	exec 9> $a.offen; flock -n 9 || exit      # laeuft schon
+	mkdir -p ~/Downloads; rm -rf $a.neu; cp -r $k$tb/$p $a.neu
+	for f in places.sqlite places.sqlite-wal; do [ -e $a/$f ] && cp $a/$f $a.neu/; done
+	rm -rf $a; mv $a.neu $a
+	mehr=(--bind $a $tb/$p --bind ~/Downloads $tb/Browser/Downloads)
+fi
+exec bwrap --unshare-user --unshare-net --unshare-pid --unshare-uts --unshare-cgroup --hostname localhost --die-with-parent --new-session \
+	--ro-bind $k/usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind $k/etc /etc \
+	--proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /home/user \
+	--overlay-src $k$tb --tmp-overlay $tb "${mehr[@]}" \
+	--ro-bind /tmp/.X11-unix /tmp/.X11-unix --ro-bind /run/glappa-tor/socks /run/tor.socks \
+	--clearenv --setenv HOME /home/user --setenv PATH /usr/bin --setenv DISPLAY :0 --setenv LANG C.UTF-8 --setenv MOZ_ENABLE_WAYLAND 0 --setenv NO_AT_BRIDGE 1 \
+	--setenv TOR_SKIP_LAUNCH 1 --setenv TOR_PROVIDER none --setenv TOR_SOCKS_IPC_PATH /run/tor.socks \
+	--chdir $tb/Browser ./start-tor-browser --verbose

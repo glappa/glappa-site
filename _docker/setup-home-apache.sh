@@ -187,7 +187,7 @@ sudo a2ensite "$VHOST_NAME" >/dev/null
 ok "vhost $VHOST_NAME enabled"
 
 # ── 5) Apache-Module ────────────────────────────────────────────
-# proxy/proxy_http/proxy_wstunnel: fuer /api/chat, /api/counter/ und
+# proxy/proxy_http/proxy_wstunnel: fuer /api/ki, /api/counter/ und
 # /api/shell/ws (real-shell, WebSocket-Upgrade zu shellgate). a2enmod
 # ist idempotent — bereits aktive Module hier erneut zu nennen ist ein No-Op.
 say "Aktiviere Module: ssl headers rewrite expires proxy proxy_http proxy_wstunnel"
@@ -238,7 +238,7 @@ else
     # Ohne dieses Image scheitert shellgate zur Laufzeit mit ImageNotFound.
     if [ -f "$PROJECT/shellvm/Dockerfile" ]; then
         say "Baue Gast-Image glappa-shellvm:latest (real-shell)..."
-        $DOCKER_SUDO docker build -t glappa-shellvm:latest "$PROJECT/shellvm" \
+        $DOCKER_SUDO docker build -t glappa-shellvm:latest -f "$PROJECT/shellvm/Dockerfile" "$PROJECT" \
             && ok "Gast-Image glappa-shellvm:latest gebaut" \
             || warn "Gast-Image-Build fehlgeschlagen — real-shell startet keine Sitzungen"
     fi
@@ -264,7 +264,7 @@ else
         else
             warn "SearXNG-Container nicht gefunden — wurde via 'up' gestartet (siehe oben)"
         fi
-        # Chat-Modelle fuer glappa-chat (Ollama) ziehen — idempotent, laedt
+        # Modelle fuer die KI-Werkzeuge (Ollama) ziehen — idempotent, laedt
         # nur beim ersten Mal wirklich runter. Zwei Modelle: SMART (grosse,
         # komplexe Anfragen) + FAST (kurze/simple Anfragen, s. app.py).
         CHAT_MODEL="$(grep -oE 'GLAPPA_CHAT_MODEL=[^ ]+' "$COMPOSE_FILE" | head -1 | cut -d= -f2)"
@@ -276,24 +276,10 @@ else
                 say "Ziehe Chat-Modell $m (erster Lauf laedt ggf. mehrere GB)..."
                 $DOCKER_SUDO docker exec glappa-ollama ollama pull "$m" \
                     && ok "Chat-Modell $m bereit" \
-                    || warn "Modell-Pull fuer $m fehlgeschlagen — glappa-chat meldet dann 'Modell fehlt'"
-            done
-            # BEIDE Modelle direkt vorwaermen, damit nicht der erste Chat-/
-            # Agent-User nach dem Deploy den Modell-Ladevorgang (Kaltstart,
-            # beim 14b-Modell 30-60s+) abwartet. app.py pinnt beide Modelle
-            # per Request-keep_alive 24h — der Warmup hier ueberbrueckt die
-            # Zeit bis zur ersten echten Anfrage. --keepalive braucht eine
-            # neuere ollama-CLI; Fallback ohne Flag (dann gilt 30m aus env,
-            # die erste echte Anfrage pinnt danach sowieso auf 24h).
-            for m in "$CHAT_MODEL_FAST" "$CHAT_MODEL"; do
-                say "Waerme Modell $m vor (14b kann 1-2 min dauern)..."
-                { $DOCKER_SUDO docker exec glappa-ollama ollama run --keepalive 24h "$m" "Sag nur: OK" >/dev/null 2>&1 \
-                    || $DOCKER_SUDO docker exec glappa-ollama ollama run "$m" "Sag nur: OK" >/dev/null 2>&1; } \
-                    && ok "Modell $m vorgewaermt (im RAM)" \
-                    || warn "Warmup fuer $m fehlgeschlagen — erster Chat laedt das Modell selbst"
+                    || warn "Modell-Pull fuer $m fehlgeschlagen — die KI-Werkzeuge melden dann 'Modell fehlt'"
             done
         else
-            warn "glappa-ollama-Container laeuft nicht — glappa-chat bleibt offline"
+            warn "glappa-ollama-Container laeuft nicht — die KI-Werkzeuge bleiben offline"
         fi
         echo
         $DOCKER_SUDO $COMPOSE_BIN -f "$COMPOSE_FILE" ps || true

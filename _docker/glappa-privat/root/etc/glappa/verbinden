@@ -1,0 +1,18 @@
+#!/bin/bash
+# Zeigt, wie weit Tor ist, und endet, sobald es verbunden ist. Dann geht der Browser auf.
+g=$'\e[92m' c=$'\e[96m' y=$'\e[93m' p=$'\e[95m' r=$'\e[0m'
+stand() { cat /run/torstand 2>/dev/null; }
+[ "$(stand)" = 100 ] && exit
+printf '\e[?25l\e[2J'
+[ -e /run/daten ] && was='Nur deine Dateien und Lesezeichen bleiben, verschlüsselt.' || was='Nichts davon wird gespeichert: ausschalten, alles weg.'
+n=0
+while :; do
+	s=$(stand); s=${s:-0}; b=$((s * 40 / 100))
+	case $s in [0-9]) w='Suche einen Weg ins Tor-Netz' ;; 1[0-9]|[2-4][0-9]) w='Hole die Liste der Tor-Rechner' ;; [5-7][0-9]) w='Hole ihre Schlüssel' ;; *) w='Baue deinen Weg auf' ;; esac
+	printf '\e[H\n\n  %sPRIVAT SURFEN%s\n\n  %s%-40s%s\n\n  %s%s%s%s %3d %%\e[K\n\n' "$p" "$r" "$c" "$w …" "$r" "$g" "$(printf '%*s' $b '' | sed 's/ /█/g')" "$(printf '%*s' $((40 - b)) '' | sed 's/ /░/g')" "$r" "$s"
+	printf '  Gleich öffnet sich der Tor Browser.\e[K\n  %s\e[K\n' "$was"
+	[ $s = 100 ] && break
+	[ $n -gt 180 ] && printf '\n  %sTor kommt schlecht durch. Manche Netze (Firma, Schule, einige Länder)%s\n  %ssperren Tor. Es versucht es weiter.%s\n' "$y" "$r" "$y" "$r"
+	n=$((n + 1)); sleep 0.5
+done
+sleep 0.4

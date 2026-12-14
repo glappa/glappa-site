@@ -1,0 +1,11 @@
+#!/bin/sh
+# Bei jedem Start, als root (local.d): Platte auf ihre ganze Groesse, Name, Zeitzone, Kennung. Beim ersten
+# auch der Benutzer, wie man ihn auf der Webseite wollte (konto).
+/etc/glappa/konto
+arg() { sed -n "s/.*glappa\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+resize2fs /dev/vda >/dev/null 2>&1 &
+n=$(arg name); [ -n "$n" ] && { hostname "$n"; echo "$n" > /etc/hostname; printf '127.0.0.1 localhost %s\n' "$n" > /etc/hosts; }
+tz=$(arg tz); [ -f "/usr/share/zoneinfo/$tz" ] && echo "export TZ='$tz'" > /run/tz
+[ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+mkdir -p /var/lib/dbus; ln -sf /etc/machine-id /var/lib/dbus/machine-id
+exit 0

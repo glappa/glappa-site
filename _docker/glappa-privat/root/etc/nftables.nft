@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# Hinaus darf nur das Programm Tor, per TCP ins Internet. Kein DNS, kein UDP, nicht ins Heimnetz und nicht
+# zum PC, auf dem die VM laeuft. Herein kommt nichts.
+flush ruleset
+table inet filter {
+	chain input {
+		type filter hook input priority 0; policy drop;
+		ct state established,related accept
+		iif lo accept
+	}
+	chain forward {
+		type filter hook forward priority 0; policy drop;
+	}
+	chain output {
+		type filter hook output priority 0; policy drop;
+		oif lo accept
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+		meta nfproto ipv4 meta l4proto tcp meta skuid "tor" accept
+	}
+}

@@ -3,16 +3,15 @@
  * Gegenstueck zum Pulse-Abgriff in der Gast-VM (_docker/shellvm/
  * glappa-pulse.pa): dort liefert module-simple-protocol-tcp den Monitor
  * der virtuellen Soundkarte als rohen s16le-PCM-Strom (48 kHz stereo),
- * displaygate brueckt ihn per Ticket-Auth als WebSocket-Binaerstrom zum
- * Browser (?chan=audio — derselbe Endpunkt wie der VNC-Kanal, siehe
- * displaygate/server.py). Hier wird er in Float32 gewandelt und einem
+ * displaygate brueckt ihn als WebSocket-Binaerstrom zum Browser
+ * (?chan=audio, siehe displaygate/server.py). Hier wird er in Float32 gewandelt und einem
  * AudioWorklet (shell-audio-worklet.js) zum Abspielen uebergeben.
  *
  * WARUM roher PCM statt Opus/MP3? Kein Encoder-Prozess in der VM noetig
  * (kein ffmpeg, keine Encode-Latenz) und der Browser braucht keine
  * MediaSource-/Codec-Weichen — nur Web Audio. Preis: ~1.5 MBit/s — aber
- * nur, waehrend in der VM WIRKLICH etwas spielt: der Null-Sink rendert
- * im Leerlauf nichts (live verifiziert), bei Stille ruht die Leitung.
+ * nur, waehrend in der VM WIRKLICH etwas spielt: Stille laesst die VM
+ * weg (shellvm/root/etc/glappa/draht).
  * "Ton: aus" schliesst den Kanal zusaetzlich komplett.
  *
  * Autoplay-Policy: Browser lassen Ton erst nach einer Nutzer-Geste auf
@@ -21,12 +20,10 @@
  * onState 'blockiert', und der naechste Klick auf den Ton-Knopf gibt
  * frei (toggle() macht dann resume statt stop).
  *
- * Verwendung (shell.html + desktop.html, klassisches Skript, global):
+ * Verwendung (term/server.js, klassisches Skript, global):
  *   var audio = GlappaVmAudio({
- *     authUrl:     '…/vnc-auth',            // wie beim VNC-Kanal
- *     wsBase:      'wss://…/api/shell/vnc', // wie beim VNC-Kanal
- *     getPassword: function () { return lastPw; },   // fuer das Einmal-Ticket
- *     onState:     function (state, detail) { … },
+ *     url:     'wss://…/api/shell/vnc?chan=audio',
+ *     onState: function (state, detail) { … },
  *                  // state: aus | verbinde | an | blockiert | fehler
  *   });
  *   audio.start(); audio.toggle(); audio.stop();
@@ -50,7 +47,7 @@
        koennen mitten in einem 4-Byte-Frame (2 Kanaele x 16 Bit) enden —
        der Rest wandert in `carry` und kommt vor dem naechsten Chunk. */
     function onPcm(ev) {
-      if (!node) return;
+      if (!node || !ctx || ctx.state !== 'running') return;   // gesperrt: nichts aufstauen
       let bytes = new Uint8Array(ev.data);
       if (carry && carry.length) {
         const merged = new Uint8Array(carry.length + bytes.length);
@@ -69,10 +66,10 @@
       node.port.postMessage(f32, [f32.buffer]);
     }
 
-    function openWs(ticket) {
+    function openWs() {
       return new Promise(function (resolve, reject) {
         let settled = false;
-        const sock = new WebSocket(opts.wsBase + '?ticket=' + encodeURIComponent(ticket) + '&chan=audio');
+        const sock = new WebSocket(opts.url);
         sock.binaryType = 'arraybuffer';
         sock.onopen = function () { settled = true; ws = sock; resolve(); };
         sock.onmessage = onPcm;
@@ -89,8 +86,6 @@
 
     async function start() {
       if (running || starting) return;
-      const pw = opts.getPassword && opts.getPassword();
-      if (!pw || !opts.wsBase) return;
       starting = true;
       setState('verbinde');
       try {
@@ -107,27 +102,18 @@
           outputChannelCount: [2],
         });
         node.connect(ctx.destination);
-        // resume() darf scheitern (Autoplay-Policy) — dann laeuft der
-        // Strom trotzdem schon, und der naechste Klick gibt nur noch frei.
+        // Autoplay-Policy: vor dem ersten Klick oder Tastendruck bleibt der Ton
+        // gesperrt. Der Strom laeuft trotzdem schon, und die erste Geste gibt ihn
+        // frei. Nicht auf resume() warten: ohne Geste wird das nie fertig.
         if (ctx.state === 'suspended') {
-          try { await ctx.resume(); } catch (e) {}
+          const frei = function () {
+            if (ctx) ctx.resume().then(function () { if (running) setState('an'); }, function () {});
+          };
+          frei();
+          ['pointerdown', 'keydown'].forEach(function (e) { window.addEventListener(e, frei, { once: true, capture: true }); });
         }
 
-        // Eigenes Einmal-Ticket fuer den Audio-Kanal (das VNC-Ticket ist
-        // beim ersten Gebrauch verbraucht) — gleiche Fehlerbehandlung wie
-        // beim Desktop: erst Text lesen, dann selbst parsen.
-        const r = await fetch(opts.authUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: pw }),
-        });
-        const body = await r.text();
-        let data = null;
-        try { data = JSON.parse(body); } catch (e) {}
-        if (!data) throw new Error('Backend nicht erreichbar (HTTP ' + r.status + ')');
-        if (!data.ok) throw new Error(data.msg || 'Ticket abgelehnt');
-
-        await openWs(data.ticket);
+        await openWs();
         running = true;
         setState(ctx.state === 'running' ? 'an' : 'blockiert');
       } catch (e) {

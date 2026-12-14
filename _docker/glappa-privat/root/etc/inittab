@@ -1,0 +1,10 @@
+# Privat surfen: Start, dann gleich der Desktop. Keine Anmeldung auf einer anderen Konsole.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::sysinit:/usr/bin/install -d -o tor -g tor -m 755 /run/glappa-tor
+::sysinit:/etc/glappa/daten
+::once:/sbin/openrc default
+::respawn:/etc/glappa/draht
+::respawn:/etc/glappa/torstand
+tty1::respawn:/etc/glappa/desktop
+::shutdown:/sbin/openrc shutdown

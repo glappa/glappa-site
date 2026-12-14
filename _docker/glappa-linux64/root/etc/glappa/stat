@@ -1,0 +1,16 @@
+#!/bin/sh
+# Werte fuer die Anzeige unter der Shell (term/vm.js stats), dieselbe Zeile wie in glappa-linux/root/etc/glappa/stat.
+# Einen eigenen Draht zur Seite hat diese VM nicht: sie kommt als Steuerzeichen (OSC 7771) auf der Konsole mit, das
+# Terminal zeigt sie nicht an (term/qemu/vm64.js). Fast nur mit der Shell selbst, Programme starten ist hier langsam.
+n=0
+while :; do
+	read -r _ a b c d e f g h _ < /proc/stat
+	busy=$((a + b + c + f + g + h))
+	while read -r k v _; do case $k in MemTotal:) mt=$v ;; MemAvailable:) ma=$v; break ;; esac; done < /proc/meminfo
+	while read -r i r; do case $i in eth0:) set -- $r; rx=$1 tx=$9 ;; esac; done < /proc/net/dev
+	read -r up _ < /proc/uptime
+	[ $((n % 15)) = 0 ] && { set -- $(df -kP / | tail -n 1); dt=$2 du=$3; read -r name < /proc/sys/kernel/hostname; }
+	n=$((n + 1))
+	printf '\033]7771;stat %s\007' "$busy $((busy + d + e)) $((mt - ma)) $mt ${rx:-0} ${tx:-0} ${up%.*} $du $dt $name" > /dev/ttyS0
+	sleep 4
+done

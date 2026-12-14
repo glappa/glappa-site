@@ -1,0 +1,41 @@
+#!/bin/sh
+# Draht zur Webseite (serielle Schnittstelle): sie schickt Zeilen, wir antworten.
+#   x        Desktop starten       sync  alles auf die Platte
+#   lan ...  Adresse im lokalen Netz und offene Ports, fuer das Kommando netz
+#   run CMD  als user ausfuehren (fuer vm-push)
+#   prog CMD Programm mit Fenster starten     wm ...   Befehl an dwm (desktops.h)
+#   shell N  weitere Shell auf hvcN               aus N     und wieder zu
+#   auf      der Reiter mit der ersten Shell ist wieder offen: neu anmelden
+#   stat 1|0 alle 2 Sekunden die Werte fuer die Anzeige unter der Shell schicken (/etc/glappa/stat)
+#   groesse B H  Aufloesung des Desktops, passend zum Fenster der Webseite
+stty -F /dev/ttyS0 raw -echo 2>/dev/null
+exec < /dev/ttyS0 > /dev/ttyS0
+bb=$(command -v busybox || echo /usr/local/lib/glappa/busybox)
+echo ready
+# Der Desktop laeuft von Anfang an. Erst die Shell, dann X: so steht der Prompt sofort.
+( sleep 2; /usr/local/bin/startx auto ) >/dev/null 2>&1 </dev/null &
+# Haengt die VM am lokalen Netz, muss die Webseite wissen, auf welchen Ports hier jemand lauscht
+grep -q glappa.netz=voll /proc/cmdline && ( old=
+	while sleep 3; do
+		new=$(awk 'FNR > 1 && $4 == "0A" && $2 !~ /^(0100007F|0+1000000|00000000000000000000000001000000):/ { split($2, a, ":"); print a[2] }' /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+			sort -u | while read -r h; do printf '%d ' "0x$h"; done)
+		[ "$new" = "$old" ] || { echo "ports $new"; old=$new; }
+	done ) </dev/null &
+while read -r c rest; do case "$c" in
+	x)    /usr/local/bin/startx still >/dev/null 2>&1 & ;;
+	lan)  echo "$rest" > /run/lan ;;
+	prog) ( { /usr/local/bin/startx still && su user -c "cd; . /etc/glappa/umgebung; $rest"; } >/dev/null 2>/tmp/prog.log ||
+		echo "fehler $(tail -n 1 /tmp/prog.log)" > /dev/ttyS0 ) & ;;
+	wm)   DISPLAY=:0 xsetroot -name "$rest" 2>/dev/null ;;
+	shell) ( $bb getty -n -l /etc/glappa/shell 0 "hvc$rest" xterm-256color & echo $! > "/run/shell$rest"; wait; echo "ende $rest" > /dev/ttyS0 ) & ;;
+	aus)  kill -HUP "$(cat "/run/shell$rest")" ;;
+	sync) sync; echo synced ;;
+	auf)  [ -p /run/auf ] && { echo > /run/auf & } ;;
+	groesse) ( set -- $rest; export DISPLAY=:0; n=$1x$2
+		o=$(xrandr 2>/dev/null | awk '/ connected/ { print $1; exit }'); [ "$o" ] || exit
+		xrandr --newmode $n $((($1 + 24) * ($2 + 3) * 60 / 1000000 + 1)) $1 $(($1 + 8)) $(($1 + 16)) $(($1 + 24)) $2 $(($2 + 1)) $(($2 + 2)) $(($2 + 3))
+		xrandr --addmode "$o" $n; xrandr --output "$o" --mode $n ) >/dev/null 2>&1 & ;;
+	stat) [ -e /run/stat ] && kill "$(cat /run/stat)" 2>/dev/null; rm -f /run/stat
+	      [ "$rest" = 1 ] && { ( while :; do /etc/glappa/stat; sleep 2; done ) & echo $! > /run/stat; } ;;
+	run)  su user -c "cd; $rest" >/dev/null 2>&1; echo done ;;
+esac; done

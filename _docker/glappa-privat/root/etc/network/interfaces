@@ -1,0 +1,8 @@
+# QEMU vergibt immer dieselben Adressen: fest eingetragen ist das Netz sofort da, ohne DHCP
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet static
+	address 10.0.2.15/24
+	gateway 10.0.2.2

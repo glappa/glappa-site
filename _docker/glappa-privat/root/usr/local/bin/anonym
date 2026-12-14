@@ -1,0 +1,22 @@
+#!/bin/sh
+# anonym        diese Uebersicht
+g='\033[92m' c='\033[96m' y='\033[93m' p='\033[95m' r='\033[0m'
+printf "
+ ${p}ANONYMES LINUX$r  ${c}alles geht nur über Tor$r
+
+  ${y}tor-browser$r       der Tor Browser (auch: Alt+p)
+  ${y}nnn$r               Dateien ansehen und öffnen
+  ${y}nano datei.txt$r    Text schreiben
+  ${y}curl https://..$r   holt etwas aus dem Netz, über Tor
+  ${y}geheim datei$r      Datei mit Passwort abschließen
+  ${y}spurlos foto.jpg$r  Ort, Kamera und Datum aus einem Foto
+  ${y}passwort$r          würfelt ein gutes Passwort
+
+ ${g}Was bleibt$r    dein Ordner (~), Downloads und Lesezeichen,
+               auf deiner Platte verschlüsselt
+ ${g}Was nicht$r     Verlauf, Cookies, Anmeldungen und alles am System:
+               das ist bei jedem Start wieder frisch
+
+  ${y}Meldest du dich irgendwo mit Namen an, kennt dich diese Seite.$r
+
+"

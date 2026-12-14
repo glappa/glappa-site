@@ -1,0 +1,3 @@
+#!/bin/sh
+# Ein-Aus-Knopf (das Hilfsprogramm schickt ihn beim Ausschalten): sauber herunterfahren
+poweroff

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Beim allerersten Mal richtet sich das System fertig ein, danach geht es direkt in die Shell.
+[ -x /etc/glappa/first ] && {
+	if /etc/glappa/first; then rm -f /etc/glappa/first; clear
+	else echo; echo "Das Einrichten hat nicht geklappt (kein Netz?). Beim naechsten Start wird es wiederholt."; fi
+}
+u=user; [ -x /usr/bin/sudo ] || [ -x /usr/bin/doas ] || u=root      # Einrichten schiefgegangen: wenigstens root
+echo shell > /dev/ttyS0
+exec /bin/login -f $u

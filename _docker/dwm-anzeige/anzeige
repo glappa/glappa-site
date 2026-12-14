@@ -1,0 +1,34 @@
+#!/bin/sh
+# anzeige - Uhrzeit, CPU, Arbeitsspeicher, Netz ... als eine Zeile, alle zwei Sekunden neu.
+#   anzeige datum zeit cpu ram netz &      fuer dwm (Name des Wurzelfensters), in dieser Reihenfolge
+#   anzeige -s cpu ram                     stattdessen auf die Ausgabe
+# Teile: datum zeit cpu ram netz summe (seit dem Start uebertragen) platte akku tor. Ein neuer Teil ist eine
+# Funktion, die t setzt.
+datum() { t=$(date '+%a %d.%m.'); }
+zeit() { t=$(date +%H:%M); }
+cpu() {
+	read -r _ a b c d e f g h _ < /proc/stat
+	a=$((a + b + c + f + g + h)) d=$((d + e))
+	t="CPU $(((a - ca) * 100 / (a - ca + d - cd + 1))) %" ca=$a cd=$d
+}
+ram() { t=$(awk '/^MemT/ { g = $2 } /^MemA/ { f = $2 } END { printf "RAM %.1f/%.1f GB", (g - f) / 1048576, g / 1048576 }' /proc/meminfo); }
+# empfangen und gesendet, an der Schnittstelle, ueber die es ins Internet geht
+bytes() { awk 'FNR == NR { if ($2 == "00000000" && !i) i = $1; next } { sub(/:/, " ") } $1 == i { print $2, $10 }' /proc/net/route /proc/net/dev; }
+netz() {
+	set -- $(bytes) 0 0
+	t="↓ $((($1 - rx) / 2048)) ↑ $((($2 - tx) / 2048)) KB/s" rx=$1 tx=$2
+}
+summe() { t=$(bytes | awk '{ s = ($1 + $2) / 1048576; printf s < 1000 ? "Σ %.0f MB" : "Σ %.1f GB", s < 1000 ? s : s / 1024 }'); }
+platte() { t=$(df -Pk / | awk 'NR == 2 { printf "Platte %.1f GB frei", $4 / 1048576 }'); }
+akku() { t=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); t=${t:+Akku $t %}; }
+tor() { pgrep -x tor >/dev/null && t='Tor an'; }
+
+raus='xsetroot -name' ca=0 cd=0 rx=0 tx=0
+[ "$1" = -s ] && raus=echo && shift
+for p; do case $p in datum|zeit|cpu|ram|netz|summe|platte|akku|tor) ;; *) sed -n '2,/^[^#]/s/^# //p' "$0" >&2; exit 1 ;; esac; done
+cpu; netz; sleep 1
+while z=; do
+	for p; do t=; $p; z=$z${t:+${z:+ | }$t}; done
+	$raus "$z" || exit
+	sleep 2
+done

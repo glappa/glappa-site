@@ -1,0 +1,33 @@
+#!/bin/sh
+i='apk add'; command -v apt >/dev/null && i='apt install'
+l=$(printf '%-20s' "sudo $i ..")
+t=$(sed -n 's/.*glappa\.tag=\([0-9]*\).*/\1/p' /proc/cmdline); t=${t:-3}
+g='\033[92m' c='\033[96m' y='\033[93m' p='\033[95m' r='\033[0m'
+# Das Logo braucht 50 Spalten, auf dem Handy entfaellt es
+[ "$(stty size | cut -d" " -f2)" -ge 52 ] && printf "$g
+  ██████╗ ██╗      █████╗ ██████╗ ██████╗  █████╗
+ ██╔════╝ ██║     ██╔══██╗██╔══██╗██╔══██╗██╔══██╗
+ ██║  ███╗██║     ███████║██████╔╝██████╔╝███████║
+ ██║   ██║██║     ██╔══██║██╔═══╝ ██╔═══╝ ██╔══██║
+ ╚██████╔╝███████╗██║  ██║██║     ██║     ██║  ██║
+  ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝     ╚═╝  ╚═╝$r"
+printf "
+ ${c}Dein eigenes Linux. Es läuft in diesem Browser, nichts davon liegt auf einem Server.$r
+
+  ${y}startx$r               zum Desktop (oben die $t). Programme wie xcalc gehen dort auf
+  ${y}$l$r Programme installieren
+  ${y}add-shell$r            noch eine Shell daneben (Alt+Umschalt+Enter)
+  ${y}nnn$r                  Dateien ansehen und öffnen
+  ${y}netz$r                 zeigt, wie andere Geräte diese VM erreichen
+  ${y}runterladen$r ..       Datei an den Browser geben (rein: ins Fenster ziehen)
+  ${y}geheim$r ..            Datei mit Passwort abschließen, und wieder auf
+  ${y}spurlos$r ..           Ort, Kamera und Datum aus Fotos entfernen
+  ${y}passwort$r             ein sicheres Passwort würfeln
+  ${y}glappa$r               diese Übersicht
+"
+case $(cat /proc/cmdline) in
+*platte=zu*)  s="${g}verschlüsselt$r, offen nur mit deinem Passwort" ;;
+*platte=ram*) s="${g}nur im Arbeitsspeicher$r, beim Schließen ist alles weg" ;;
+*)            s="${y}nicht verschlüsselt$r, ändern: Menü (Alt+P), vm-passwort" ;;
+esac
+printf "\n  ${p}Platte$r %s belegt von %s, $s\n\n" $(df -h / | awk 'NR==2{print $3,$2}')

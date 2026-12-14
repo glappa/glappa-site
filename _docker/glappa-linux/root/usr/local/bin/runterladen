@@ -1,0 +1,9 @@
+#!/bin/sh
+# runterladen DATEI...  gibt Dateien aus der VM als Download an den Browser
+[ $# -gt 0 ] || { echo "Benutzung: runterladen <datei...>"; exit 1; }
+su=$(command -v sudo || command -v doas)
+for f; do
+	[ -f "$f" ] || { echo "$f: gibt es nicht (Ordner vorher packen: tar czf x.tgz ordner)"; continue; }
+	n=$(basename "$f")
+	$su cp "$f" "/mnt/austausch/$n" && echo "get $n" > /dev/ttyS0
+done

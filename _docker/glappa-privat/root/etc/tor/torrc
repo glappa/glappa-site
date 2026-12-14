@@ -1,0 +1,9 @@
+# Nur ein Anschluss: ein Socket, den der Kaefig des Browsers sieht. Der Tor Browser meldet sich je Webseite
+# mit einem anderen Namen an, Tor gibt jeder davon einen eigenen Weg durchs Netz (IsolateSOCKSAuth).
+SocksPort unix:/run/glappa-tor/socks WorldWritable RelaxDirModeCheck
+ControlPort 0
+DataDirectory /var/lib/tor
+Log notice file /run/glappa-tor/log
+ClientOnly 1
+ClientUseIPv6 0
+AvoidDiskWrites 1
