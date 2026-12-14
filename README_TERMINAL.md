@@ -397,11 +397,13 @@ steht sie auf diesem Geraet dort und in der Uebersicht, bis man sich abmeldet od
 Passwort speichert der Browser nie: Er bekommt einen unterschriebenen Ausweis als Cookie (HttpOnly, nur fuer
 `/api/shell`), den `_docker/shellgate/zugang.py` prueft. Ein neues Passwort sperrt alle Geraete aus.
 
-**Nur mit KeePassXC:** Ist man drin, legt "Nur noch mit KeePassXC oeffnen" auf der Secret Page einen Passkey an
-(`term/schluessel.js`). Der geheime Teil bleibt in der KeePass-Datenbank, der Server kennt nur den oeffentlichen
-(Volume `glappa-shell-zugang`). Ab dann oeffnet das Passwort allein nichts mehr, alle anderen Geraete sind abgemeldet,
-und der Ausweis gilt nur, bis der Browser zugeht, hoechstens 12 Stunden. In der Erweiterung KeePassXC-Browser muss
-"Passkeys aktivieren" an sein. Schluessel verloren? Auf dem VPS, danach gilt wieder das Passwort:
+**Nur mit Passkey:** Ist man drin, legt "Nur noch mit Passkey oeffnen" auf der Secret Page einen Passkey an
+(`term/schluessel.js`): Windows Hello, das Handy, ein USB-Schluessel oder ein Passwort-Manager (KeePassXC, Bitwarden ...),
+was der Browser anbietet. Beim Anlegen und bei jedem Oeffnen verlangt der Server die Bestaetigung mit PIN, Fingerabdruck
+oder Gesicht (`user_verification` REQUIRED in `displaygate/server.py`), ein blosses Antippen reicht nicht. Der geheime Teil
+bleibt im Geraet, der Server kennt nur den oeffentlichen (Volume `glappa-shell-zugang`). Ab dann oeffnet das Passwort
+allein nichts mehr, alle anderen Geraete sind abgemeldet, und der Ausweis gilt nur, bis der Browser zugeht, hoechstens
+12 Stunden. Am besten gleich einen zweiten anlegen ("Weiteren Passkey anlegen", etwa auf dem Handy). Passkey verloren? Auf dem VPS, danach gilt wieder das Passwort:
 
 ```bash
 docker exec glappa-displaygate rm /daten/schluessel.json

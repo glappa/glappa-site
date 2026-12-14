@@ -5,7 +5,7 @@ einen Ausweis in einem Cookie: Ablaufzeit und Zufall, unterschrieben. Damit muss
 aufheben, und keine Seite kann den Ausweis lesen (HttpOnly). Er gilt 90 Tage und wird bei jedem Besuch
 verlaengert. Ein neues Passwort macht alle Ausweise ungueltig.
 
-Sicherer geht es mit einem Passkey, etwa aus KeePassXC (displaygate/server.py). Gibt es einen, oeffnet das Passwort
+Sicherer geht es mit einem Passkey, etwa Windows Hello, dem Handy oder einem Passwort-Manager (displaygate/server.py). Gibt es einen, oeffnet das Passwort
 nichts mehr, alle Ausweise von vorher sind ungueltig, und ein neuer gilt nur bis zum Schliessen des Browsers,
 hoechstens 12 Stunden. Verloren? Auf dem Server: docker exec glappa-displaygate rm /daten/schluessel.json
 

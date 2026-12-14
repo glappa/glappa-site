@@ -993,10 +993,10 @@ async function startturbo(m) {
 	if (seen() & m.desk.tags) focus(m.desk);
 }
 /* ── Die VM auf dem Glappa-Server (server.js) ── */
-/* Sie ist mit einem Passkey gesichert: den gibt nur der Tresor (KeePassXC) heraus, nach einem Klick */
+/* Sie ist mit einem Passkey gesichert: nach einem Klick fragt er nach PIN, Fingerabdruck oder Gesicht */
 const mitschluessel = (m, text) => new Promise(ok => {
 	m.locked = ok;
-	card(m, text || "Diese VM öffnet sich nur mit ihrem Schlüssel aus KeePassXC.", ["🔑 Mit KeePassXC öffnen", async () => {
+	card(m, text || "Diese VM öffnet sich nur mit deinem Passkey.", ["🔑 Mit Passkey öffnen", async () => {
 		const fehler = await schluessel();
 		if (m.locked === ok) fehler ? (m.locked = null, mitschluessel(m, fehler).then(ok)) : weiter(m);
 	}]);

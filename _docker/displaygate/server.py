@@ -10,8 +10,8 @@ nichts davon und laeuft ohne root. Alle Ports im Gast sind nur im internen Netz 
 Das Passwort nimmt nur POST /anmelden an. Wer es weiss, bekommt einen Ausweis als Cookie (zugang.py), alles andere
 verlangt den. Das Passwort steht nie in einer URL und nie im Browser.
 
-Noch sicherer: ein Passkey (WebAuthn), den ein Passwort-Tresor wie KeePassXC aufhebt. Der geheime Teil verlaesst den
-Tresor nie, hier liegt nur der oeffentliche (zugang.DATEN). Er laesst sich nicht erraten und nicht auf einer
+Noch sicherer: ein Passkey (WebAuthn): Windows Hello, das Handy, ein USB-Schluessel oder ein Passwort-Manager. Er fragt
+jedes Mal nach PIN, Fingerabdruck oder Gesicht (user verification), der geheime Teil verlaesst ihn nie, hier liegt nur der oeffentliche (zugang.DATEN). Er laesst sich nicht erraten und nicht auf einer
 nachgemachten Seite abfischen. Sobald es einen gibt, oeffnet das Passwort nichts mehr.
 
   HTTP:
@@ -126,14 +126,14 @@ def schluessel_neu(schreiber, headers) -> None:
     o = webauthn.generate_registration_options(
         rp_id=urllib.parse.urlsplit(headers['origin']).hostname, rp_name='Glappa Server-VM', user_name='Server-VM', user_display_name='Server-VM', user_id=b'server-vm',
         challenge=aufgabe(), exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(k['id'])) for k in zugang.passkeys()],
-        authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED, user_verification=UserVerificationRequirement.PREFERRED))
+        authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED, user_verification=UserVerificationRequirement.REQUIRED))
     antwort(schreiber, 200, json.loads(webauthn.options_to_json(o)))
 
 
 def schluessel_fertig(schreiber, headers, d: dict) -> None:
     try:
         k = webauthn.verify_registration_response(credential=d['antwort'], expected_challenge=gestellt(d), expected_origin=headers['origin'],
-                                                  expected_rp_id=urllib.parse.urlsplit(headers['origin']).hostname, require_user_verification=False)
+                                                  expected_rp_id=urllib.parse.urlsplit(headers['origin']).hostname, require_user_verification=True)
     except Exception as e:                    # noqa: BLE001 - die Bibliothek wirft fuer jeden Fehler etwas anderes
         log.info('Passkey abgelehnt: %s', e)
         return antwort(schreiber, 400, {'ok': False, 'msg': 'Der Schlüssel wurde nicht angenommen.'})
@@ -156,7 +156,7 @@ def schluessel_weg(schreiber) -> None:
 
 def schluessel_frage(schreiber, headers) -> None:
     o = webauthn.generate_authentication_options(
-        rp_id=urllib.parse.urlsplit(headers['origin']).hostname, challenge=aufgabe(), user_verification=UserVerificationRequirement.PREFERRED,
+        rp_id=urllib.parse.urlsplit(headers['origin']).hostname, challenge=aufgabe(), user_verification=UserVerificationRequirement.REQUIRED,
         allow_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(k['id'])) for k in zugang.passkeys()])
     antwort(schreiber, 200, json.loads(webauthn.options_to_json(o)))
 
@@ -169,7 +169,7 @@ def schluessel_passt(headers, d: dict) -> bool:
     try:
         r = webauthn.verify_authentication_response(credential=d['antwort'], expected_challenge=gestellt(d), expected_origin=headers['origin'],
                                                     expected_rp_id=urllib.parse.urlsplit(headers['origin']).hostname, credential_public_key=base64url_to_bytes(k['schluessel']),
-                                                    credential_current_sign_count=k['zaehler'], require_user_verification=False)
+                                                    credential_current_sign_count=k['zaehler'], require_user_verification=True)
     except Exception as e:                    # noqa: BLE001
         log.info('Passkey passt nicht: %s', e)
         return False
@@ -187,7 +187,7 @@ def anmelden(schreiber, ip: str, headers, body: bytes, schluessel: bool) -> None
     if zahl >= MAX_ATTEMPTS:
         return antwort(schreiber, 429, {'ok': False, 'msg': f'Zu viele Fehlversuche, {int(LOCKOUT_SECS - (jetzt - seit))} s warten.'})
     if not schluessel and zugang.passkeys():  # gar nicht erst pruefen: sonst verriete die Antwort, ob das Passwort stimmt
-        return antwort(schreiber, 403, {'ok': False, 'nur': True, 'msg': 'Diese VM öffnet sich nur noch mit dem Schlüssel aus KeePassXC.'})
+        return antwort(schreiber, 403, {'ok': False, 'nur': True, 'msg': 'Diese VM öffnet sich nur noch mit deinem Passkey.'})
     try:
         d = json.loads(body)
         richtig = schluessel_passt(headers, d) if schluessel else zugang.passwort(str(d['password']))
@@ -199,7 +199,7 @@ def anmelden(schreiber, ip: str, headers, body: bytes, schluessel: bool) -> None
             for k in [k for k, v in _fails.items() if jetzt - v[1] > LOCKOUT_SECS]:
                 del _fails[k]
         log.info('Fehlgeschlagener Login von %s (%d/%d)', ip, zahl + 1, MAX_ATTEMPTS)
-        return antwort(schreiber, 401, {'ok': False, 'msg': 'Dieser Schlüssel passt nicht.' if schluessel else 'Falsches Passwort.'})
+        return antwort(schreiber, 401, {'ok': False, 'msg': 'Dieser Passkey passt nicht.' if schluessel else 'Falsches Passwort.'})
     _fails.pop(ip, None)
     log.info('Login von %s', ip)
     antwort(schreiber, 200, {'ok': True}, 'Set-Cookie: ' + zugang.cookie())
