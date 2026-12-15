@@ -132,3 +132,49 @@ html[data-glappa-theme="light"] .glappa-format-count {
  * Kompaktes Dropdown IN der nativen "Designstil"-Zeile — Optik kommt
  * komplett vom nativen Theme (das Select steht im selben .value-Container
  * wie die anderen Einstellungs-Dropdowns). Hier ist nichts zu stylen. */
+
+/* ── Tastatur-Hinweis + Footer-"Info" (glappa-search.js) ───────────
+ * Der Hinweis steht als letzte Zeile im Seitenwechsel, der Footer ist auf
+ * eine Zeile mit aufklappbarem "Info" gekuerzt — hier nur dezent einpassen. */
+html[data-glappa-theme="dark"] #glappa-keyhint,
+html[data-glappa-theme="light"] #glappa-keyhint {
+  flex: 1 1 100%;
+  order: 9;
+  clear: both;
+  width: 100%;
+  margin: 14px 0 0;
+  font-size: 0.8rem;
+  text-align: center;
+  opacity: 0.65;
+}
+html[data-glappa-theme="dark"] #glappa-keyhint kbd,
+html[data-glappa-theme="light"] #glappa-keyhint kbd {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9em;
+}
+@media (hover: none), (pointer: coarse) {
+  html[data-glappa-theme="dark"] #glappa-keyhint,
+  html[data-glappa-theme="light"] #glappa-keyhint { display: none; }
+}
+html[data-glappa-theme="dark"] footer .glappa-footinfo summary,
+html[data-glappa-theme="light"] footer .glappa-footinfo summary {
+  display: inline;
+  list-style: none;
+  cursor: pointer;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+html[data-glappa-theme="dark"] footer .glappa-footinfo summary::-webkit-details-marker,
+html[data-glappa-theme="light"] footer .glappa-footinfo summary::-webkit-details-marker { display: none; }
+html[data-glappa-theme="dark"] footer .glappa-footlink,
+html[data-glappa-theme="light"] footer .glappa-footlink { text-decoration: underline; text-underline-offset: 3px; }
+html[data-glappa-theme="dark"] footer .glappa-footlink::after,
+html[data-glappa-theme="light"] footer .glappa-footlink::after { content: " \25BE"; }
+html[data-glappa-theme="dark"] footer .glappa-footinfo[open] .glappa-footlink::after,
+html[data-glappa-theme="light"] footer .glappa-footinfo[open] .glappa-footlink::after { content: " \25B4"; }
+html[data-glappa-theme="dark"] footer .glappa-footinfo > p,
+html[data-glappa-theme="light"] footer .glappa-footinfo > p { margin-top: 8px; }

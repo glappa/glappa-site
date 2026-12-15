@@ -1,0 +1,15 @@
+# Favicons (Website-Symbole) neben den Treffern — wie bei Google.
+# Aktiv, weil settings.yml "search.favicon_resolver" setzt. SearXNG holt die
+# Symbole selbst ueber den gewaehlten Dienst und liefert sie ueber den
+# eigenen Proxy aus: der Browser des Besuchers fragt keinen Dritten.
+# Doku: https://docs.searxng.org/admin/searx.favicons.html
+
+[favicons]
+cfg_schema = 1   # Schema-Version, von SearXNG verlangt
+
+[favicons.proxy]
+max_age = 5184000   # Browser darf ein Symbol 60 Tage cachen
+
+[favicons.cache]
+# Standard: SQLite unter /tmp im Container, max. 50 MB, 30 Tage.
+HOLD_TIME = 5184000   # 60 Tage

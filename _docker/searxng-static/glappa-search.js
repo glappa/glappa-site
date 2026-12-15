@@ -1,4 +1,10 @@
-/* glappa-search.js — Bilder-Suche: Dateiformat-Filter fuer SearXNG.
+/* glappa-search.js — Bilder-Dateiformat-Filter + Bedienung fuer SearXNG.
+ *
+ * Teil 1 (dieser Block): Dateiformat-Filter der Bildersuche.
+ * Teil 2 (ganz unten):   Ladebalken waehrend der Suche, Tastaturkuerzel
+ *                        ("/" Suchfeld, j/k Treffer), Tastatur-Hinweis,
+ *                        Treffer-Kopf wie bei Google (Symbol + Seitenname)
+ *                        und der aufklappbare "Info"-Link im Footer.
  *
  * Wird (wie glappa-style.css) per Apache mod_substitute in jede HTML-Response
  * von search.glappa.de injiziert: <script defer src='/glappa-search.js'> direkt
@@ -296,6 +302,243 @@
       });
       mo.observe(target, { childList: true, subtree: true });
     }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+
+/* ── Teil 2: Bedienung ─────────────────────────────────────────────────
+ * Alles rein zusaetzlich: faellt ein Teil weg (anderes SearXNG-DOM), bleibt
+ * die Suche voll benutzbar. Vanilla-JS, idempotent.
+ */
+(function () {
+  "use strict";
+
+  var root = document.documentElement;
+
+  /* SearXNG legt seine Einstellungen base64-kodiert an das Core-Script
+   * (client_settings). Daraus lesen wir nur den Kuerzel-Modus. */
+  function hotkeyMode() {
+    try {
+      var s = document.querySelector("script[client_settings]");
+      var cfg = JSON.parse(atob(s.getAttribute("client_settings")));
+      return cfg.hotkeys || "default";
+    } catch (e) { return "default"; }
+  }
+
+  /* ── Ladebalken ──────────────────────────────────────────────────────
+   * Eine Metasuche braucht 1-3 Sekunden. Bis die neue Seite da ist, laeuft
+   * oben ein Neon-Balken und die Lupe pulsiert (CSS: html.glappa-loading). */
+  var loadingTimer = null;
+  function startLoading() {
+    if (!document.getElementById("glappa-progress") && document.body) {
+      var bar = document.createElement("div");
+      bar.id = "glappa-progress";
+      bar.setAttribute("aria-hidden", "true");
+      document.body.appendChild(bar);
+    }
+    root.classList.add("glappa-loading");
+    clearTimeout(loadingTimer);
+    /* Sicherheitsnetz: falls die Navigation abbricht, nicht ewig laden. */
+    loadingTimer = setTimeout(stopLoading, 20000);
+  }
+  function stopLoading() {
+    clearTimeout(loadingTimer);
+    root.classList.remove("glappa-loading");
+  }
+
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!form || !form.getAttribute) return;
+    if (!/\/search\b/.test(form.getAttribute("action") || "")) return;
+    /* Ergebnisse herunterladen (json/csv/rss) laedt keine neue Seite. */
+    if (form.querySelector('input[name="format"]')) return;
+    /* KEIN defaultPrevented-Check: SearXNG faengt das Absenden des
+     * Suchformulars selbst ab (preventDefault) und schickt es danach per
+     * form.submit() neu ab — geladen wird also trotzdem. */
+    startLoading();
+  });
+  /* Filter (Sprache, Zeitraum, Sichere Suche) schicken bei Aenderung per
+   * form.submit() ab — auch das ohne submit-Event. */
+  document.addEventListener("change", function (ev) {
+    var id = ev.target && ev.target.id;
+    if (id === "language" || id === "time_range" || id === "safesearch") startLoading();
+  });
+  /* Klick auf einen Vorschlag: SearXNG ruft form.submit() direkt auf, dabei
+   * feuert kein submit-Event. */
+  document.addEventListener("mousedown", function (ev) {
+    var li = ev.target && ev.target.closest && ev.target.closest(".autocomplete li");
+    if (li && !li.classList.contains("no-item-found")) startLoading();
+  });
+  /* Zurueck-Button (bfcache): eingefrorene Seite ohne Ladezustand zeigen. */
+  window.addEventListener("pageshow", stopLoading);
+
+
+  /* ── Tastatur ───────────────────────────────────────────────────────
+   * SearXNG bringt schon mit: i = Suchfeld, ←/→ = Treffer, o/t = oeffnen,
+   * n/p = Seite, h = Hilfe, Esc = Fokus weg. Dazu kommen:
+   *   /    Suchfeld (wie bei Google/GitHub), Text markiert
+   *   j/k  naechster/vorheriger Treffer (im vim-Modus macht SearXNG das selbst)
+   */
+  var vimMode = hotkeyMode() === "vim";
+
+  function typingIn(el) {
+    if (!el || !el.tagName) return false;
+    var t = el.tagName.toLowerCase();
+    return t === "input" || t === "textarea" || t === "select" || el.isContentEditable;
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.defaultPrevented) return;
+    if (typingIn(ev.target)) return;
+    var q = document.getElementById("q");
+
+    if (ev.key === "/" && q) {
+      ev.preventDefault();
+      q.focus();
+      q.select();
+      return;
+    }
+    if (!vimMode && !ev.shiftKey && (ev.key === "j" || ev.key === "k")) {
+      if (!document.querySelector("#urls .result")) return;
+      ev.preventDefault();
+      /* An SearXNGs eigene Trefferauswahl weiterreichen (gleiches Ziel-
+       * Element, damit dessen body/a/button-Pruefung greift). */
+      ev.target.dispatchEvent(new KeyboardEvent("keydown", {
+        key: ev.key === "j" ? "ArrowRight" : "ArrowLeft",
+        bubbles: true,
+        cancelable: true
+      }));
+    }
+  });
+
+  /* Startseite: am Rechner gleich lostippen koennen (am Handy nicht, sonst
+   * springt sofort die Bildschirmtastatur auf). */
+  function autofocusIndex() {
+    if (!document.body.classList.contains("index_endpoint")) return;
+    if (!window.matchMedia || !window.matchMedia("(pointer: fine)").matches) return;
+    var q = document.getElementById("q");
+    if (q && (document.activeElement === document.body || !document.activeElement)) q.focus();
+  }
+
+  /* Kleiner Hinweis unter dem Seitenwechsel, welche Tasten es gibt. */
+  function addKeyHint() {
+    if (document.getElementById("glappa-keyhint")) return;
+    var results = document.getElementById("results");
+    if (!results || !document.querySelector("#urls article.result")) return;
+    if (results.classList.contains("only_template_images")) return;
+    var hint = document.createElement("p");
+    hint.id = "glappa-keyhint";
+    hint.innerHTML = "Tastatur: <kbd>/</kbd> Suchfeld · <kbd>j</kbd> <kbd>k</kbd> Treffer w\u00e4hlen · " +
+                     "<kbd>Enter</kbd> \u00f6ffnen · <kbd>n</kbd> <kbd>p</kbd> Seite · <kbd>h</kbd> alle K\u00fcrzel";
+    /* Als letzte Zeile in den Seitenwechsel — dort steht er in allen drei
+     * Designs unter den Seitenknoepfen (im Ergebnis-Raster selbst wuerde er
+     * sich in die erste freie Zelle, also nach oben, sortieren). */
+    (document.getElementById("pagination") || results).appendChild(hint);
+  }
+
+  /* ── Treffer-Kopf wie bei Google: Symbol + Seitenname ueber der URL ───
+   * Der Name wird nur aus der Adresse abgeleitet (chefkoch.de -> Chefkoch),
+   * SearXNG liefert keinen echten Seitennamen. Fuer bekannte Marken mit
+   * eigener Schreibweise gibt es eine kleine Liste. */
+  var KNOWN_NAMES = {
+    youtube: "YouTube", github: "GitHub", ebay: "eBay", linkedin: "LinkedIn",
+    tiktok: "TikTok", paypal: "PayPal", stackoverflow: "Stack Overflow",
+    stackexchange: "Stack Exchange", askubuntu: "Ask Ubuntu", whatsapp: "WhatsApp",
+    duckduckgo: "DuckDuckGo", imdb: "IMDb", heise: "heise online",
+    "t-online": "t-online", web: "WEB.DE", spiegel: "DER SPIEGEL",
+    sueddeutsche: "S\u00fcddeutsche Zeitung", tagesschau: "tagesschau.de",
+    nytimes: "The New York Times", openstreetmap: "OpenStreetMap",
+    reddit: "Reddit", wikipedia: "Wikipedia"
+  };
+
+  function siteName(host) {
+    var parts = host.toLowerCase().replace(/^(www\d*|m|mobile|amp)\./, "").split(".");
+    var n = parts.length;
+    if (n < 2) return host;
+    var idx = n - 2;
+    /* zweistufige Endungen wie co.uk, com.au, or.at */
+    if (n >= 3 && parts[n - 1].length === 2 &&
+        /^(co|com|org|net|gov|ac|edu|or|ne|gv)$/.test(parts[n - 2])) idx = n - 3;
+    var label = parts[idx];
+    if (Object.prototype.hasOwnProperty.call(KNOWN_NAMES, label)) return KNOWN_NAMES[label];
+    if (label.length <= 3) return label.toUpperCase();          /* ard, swr, bbc */
+    return label.split("-").map(function (w) {
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join(" ");
+  }
+
+  function letterIcon(box, name) {
+    box.textContent = (name || "?").charAt(0).toUpperCase();
+    box.classList.add("glappa-letter");
+  }
+
+  function decorateResults() {
+    var heads = document.querySelectorAll("#urls article.result:not(.result-images) a.url_header");
+    for (var i = 0; i < heads.length; i++) {
+      var head = heads[i];
+      if (head.querySelector(".glappa-sitename")) continue;
+      var host;
+      try { host = new URL(head.href).hostname; } catch (e) { continue; }
+      if (!host) continue;
+      var name = siteName(host);
+
+      var label = document.createElement("span");
+      label.className = "glappa-sitename";
+      label.textContent = name;
+      head.insertBefore(label, head.querySelector(".url_wrapper"));
+
+      var fav = head.querySelector(".favicon");
+      if (!fav) {
+        fav = document.createElement("div");
+        fav.className = "favicon";
+        letterIcon(fav, name);
+        head.insertBefore(fav, head.firstChild);
+        continue;
+      }
+      var img = fav.querySelector("img");
+      if (!img) { letterIcon(fav, name); continue; }
+      /* Symbol nicht ladbar -> Anfangsbuchstabe statt kaputtem Bild. */
+      (function (box, image, nm) {
+        image.addEventListener("error", function () { letterIcon(box, nm); });
+        if (image.complete && image.naturalWidth === 0 && image.getAttribute("src")) letterIcon(box, nm);
+      })(fav, img, name);
+    }
+  }
+
+  /* ── Footer: eine Zeile + "Info" zum Aufklappen ──────────────────────
+   * Der SearXNG-Text (Version, Quellcode, Bugtracker, Instanzen) wandert in
+   * ein <details>; sichtbar bleibt nur "★ glappa search · ohne Tracking · Info". */
+  function tidyFooter() {
+    var footer = document.querySelector("footer");
+    if (!footer || footer.querySelector(".glappa-footinfo")) return;
+    if (!footer.firstElementChild) return;
+
+    var details = document.createElement("details");
+    details.className = "glappa-footinfo";
+    var summary = document.createElement("summary");
+    var brand = document.createElement("span");
+    brand.className = "glappa-footbrand";
+    brand.textContent = "\u2605 glappa search \u00b7 ohne Tracking \u00b7 ";
+    var link = document.createElement("span");
+    link.className = "glappa-footlink";
+    link.textContent = "Info";
+    summary.appendChild(brand);
+    summary.appendChild(link);
+    details.appendChild(summary);
+    while (footer.firstChild) details.appendChild(footer.firstChild);
+    footer.appendChild(details);
+  }
+
+  function init() {
+    decorateResults();
+    tidyFooter();
+    addKeyHint();
+    autofocusIndex();
   }
 
   if (document.readyState === "loading") {

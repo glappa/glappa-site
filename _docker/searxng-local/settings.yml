@@ -42,7 +42,33 @@ ui:
 search:
   safe_search: 0
   autocomplete: "duckduckgo"
+  # Vorschlaege schon ab 2 Zeichen (SearXNG-Vorgabe: 4).
+  autocomplete_min: 2
+  # Website-Symbole (Favicons) vor jedem Treffer, wie bei Google. Abgeholt
+  # vom Server und ueber /favicon_proxy ausgeliefert (Einstellungen in
+  # favicons.toml daneben).
+  favicon_resolver: "duckduckgo"
   default_lang: "de"
   formats:
     - html
     - json
+
+# Web-Suchmaschinen (Kategorie "Allgemein").
+# Vom Server aus (Rechenzentrums-IP) sperren die Standard-Maschinen die
+# Abfragen regelmaessig — Stand 2026-12-15: Brave "zu viele Anfragen",
+# DuckDuckGo CAPTCHA, Google CSE "zu viele Anfragen", Startpage CAPTCHA.
+# Dann bleibt "Allgemein" leer ("Entschuldigung! Es konnten keine
+# Suchergebnisse ermittelt werden"). Vom Server aus getestet und brauchbar:
+# Bing (gute deutsche Treffer), Mwmbl und Yandex als Reserve. Das Gewicht
+# sortiert Bing nach vorn, Yandex (viel Pinterest/Russisch) nach hinten.
+# Nicht nehmen (gesperrt oder leer): Qwant, Mojeek, Yahoo, Presearch, GMX.
+engines:
+  - name: bing
+    disabled: false
+    weight: 1.5
+  - name: mwmbl
+    disabled: false
+    weight: 0.8
+  - name: yandex
+    disabled: false
+    weight: 0.6

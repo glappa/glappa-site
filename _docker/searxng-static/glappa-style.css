@@ -1,1092 +1,1432 @@
-/* glappa-style.css — 90er Retro-Override fuer SearXNG (simple theme).
+/* glappa-style.css — 90er-Neon-Theme fuer SearXNG (simple theme), Default-Look
+ * von search.glappa.de.
  *
- * Wird per Apache mod_substitute in jede HTML-Response von
- * search.glappa.de injiziert (<link> direkt vor </head>).
- * Liegt auf dem VPS unter /var/www/search-static/glappa-style.css
- * und ist erreichbar als https://search.glappa.de/glappa-style.css.
+ * Wird per Apache mod_substitute (lokal: nginx sub_filter) in jede HTML-Antwort
+ * von SearXNG injiziert. Liegt auf dem VPS unter /var/www/search-static/.
  *
- * Strategie: SearXNG nutzt CSS-Custom-Properties im simple-theme. Wir
- * ueberschreiben die wichtigsten + ergaenzen eigene Regeln fuer Header,
- * Suchfeld, Buttons, Result-Cards. Alles mit !important weil unsere
- * Datei NACH dem regulaeren CSS geladen wird — aber Specificity
- * gewinnt eh, !important nur als Versicherung gegen Update-Drift.
+ * Aufbau (Umbau 2026-12):
+ *   1. Grundlagen       Farben, Schriften, Sternenfeld, Tastatur-Fokus
+ *   2. Suchleiste       EIN leuchtender Balken (Eingabe + Knoepfe darin) —
+ *                       derselbe Balken auf Start- und Ergebnisseite
+ *   3. Startseite       Titel, Balken, Slogan — senkrecht zentriert
+ *   4. Ergebnisseite    schlanke Kopfzeile (HOME, Logo, Balken, Tabs, Filter)
+ *                       + ruhige Trefferliste wie bei Google + Seitenleiste
+ *   5. Sonderseiten     Bilder-Raster, Fehler, Seitenwechsel, Footer,
+ *                       Einstellungen
+ *   6. Bewegung         Ladebalken, Einblenden, Vorschlagsliste — alles aus
+ *                       bei prefers-reduced-motion
+ *
+ * SearXNG-DOM (Version 2026.12, gegen das echte HTML geprueft):
+ *   <main id="main_index|main_results">
+ *     <nav id="links_on_top">…</nav>
+ *     <form id="search">
+ *       <div id="search_header">
+ *         <a id="search_logo">(nur Ergebnisseite)</a>
+ *         <div id="search_view"><div class="search_box">
+ *           <input id="q"> <button id="clear_search"> <button id="send_search">
+ *           <div class="autocomplete"><ul></ul></div>
+ *         </div></div>
+ *         <div id="categories"><div id="categories_container">
+ *           <button class="category category_button [selected]">…
+ *       </div>
+ *       <div class="search_filters"><select …></div>
+ *     </form>
+ *     <div id="results"> #answers #corrections #sidebar #urls #pagination
+ *
+ * !important ist hier Absicht: unsere Datei kommt NACH dem SearXNG-CSS, das
+ * teils mit 2 IDs (#main_results div#results) arbeitet. So ueberleben die
+ * Regeln auch Container-Updates.
  */
 
-/* ── Web-Fonts (damit Comic Sans / Courier auf ALLEN Clients gleich
- *    aussehen — Linux/Android/iOS haben kein Comic Sans MS). ──────── */
 @import url('https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&family=Share+Tech+Mono&display=swap');
 
-/* ── Glappa-Farben + Fonts ────────────────────────────────────── */
+/* ═══ 1. GRUNDLAGEN ═════════════════════════════════════════════════ */
+
 :root {
   --neon-green:  #00ff00;
   --neon-pink:   #ff00ff;
   --neon-yellow: #ffff00;
   --neon-cyan:   #00ffff;
 
-  /* Konsistente Font-Stacks mit Web-Font + lokalen Fallbacks */
+  /* Lesefarben fuer die Trefferliste: hell, aber nicht grell. */
+  --g-text:    #dcdce4;
+  --g-muted:   #9c9cb0;
+  --g-link:    #5cf2ff;
+  --g-visited: #f3dc72;
+  --g-url:     #f08cf0;
+
   --font-display: "Comic Neue", "Comic Sans MS", "Trebuchet MS", cursive, sans-serif;
   --font-mono:    "Share Tech Mono", "Courier New", "Consolas", "DejaVu Sans Mono", monospace;
+  --font-read:    "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
 
-  /* SearXNG simple-theme dark-Variablen ueberschreiben */
-  --color-base-background: #000 !important;
-  --color-base-font:       #00ff00 !important;
-  --color-header-background:#000 !important;
+  /* Layout-Masse der Ergebnisseite (siehe Abschnitt 4). */
+  --g-pad:   16px;      /* Aussenabstand links/rechts                     */
+  --g-home:  38px;      /* Breite des HOME-Knopfs auf der Ergebnisseite   */
+  --g-gap:   14px;      /* Abstand HOME | Logo | Suchleiste               */
+  --g-logo:  6.4rem;    /* Logo-Spalte "GLAPPA"                           */
+  --g-col:   44rem;     /* Trefferspalte (Google: ~41rem)                 */
+  --g-side:  20rem;     /* Seitenleiste (Infobox)                         */
+  --g-bar-h: 46px;      /* Hoehe der Suchleiste oben                      */
+  --g-left:  calc(var(--g-pad) + var(--g-home) + var(--g-gap) + var(--g-logo) + var(--g-gap));
+
+  /* SearXNG-Variablen (dunkles simple-Theme) auf Neon umbiegen. */
+  --color-base-background:   #000 !important;
+  --color-base-font:         #00ff00 !important;
+  --color-header-background: #000 !important;
   --color-toolbar-background:#000 !important;
-  --color-footer-background:#000 !important;
-  --color-result-background:#0a0010 !important;
-  --color-result-link-font:#00ffff !important;
-  --color-result-link-visited-font:#ffff00 !important;
-  --color-result-url-font:#ff00ff !important;
-  --color-result-description-font:#e8e8ea !important;
-  --color-search-background:#000 !important;
-  --color-search-border:var(--neon-cyan) !important;
-  --color-search-font:var(--neon-green) !important;
+  --color-footer-background: #000 !important;
+  --color-result-background: transparent !important;
+  --color-result-link-font:  var(--g-link) !important;
+  --color-result-link-visited-font: var(--g-visited) !important;
+  --color-result-url-font:   var(--g-url) !important;
+  --color-result-description-font: var(--g-text) !important;
+  --color-search-background: #000 !important;
+  --color-search-border:     var(--neon-cyan) !important;
+  --color-search-font:       var(--neon-green) !important;
+  --color-autocomplete-background:       #000 !important;
+  --color-autocomplete-font:             #c8ffc8 !important;
+  --color-autocomplete-background-hover: rgba(255, 0, 255, 0.22) !important;
+  --color-result-vim-selected: rgba(255, 0, 255, 0.07) !important;
+  --color-result-vim-arrow:    var(--neon-pink) !important;
 }
 
-/* ── Body + Hintergrund ──────────────────────────────────────────
- * `background-attachment: fixed` direkt auf html/body ist in aelteren
- * Engines (Steam/CEF-Browser, iOS Safari) unzuverlaessig: das Sternenfeld
- * deckt oft nur die urspruengliche Viewport-Hoehe ab und laesst schwarze
- * Luecken, sobald die Seite durch mehr Suchergebnisse/Elemente waechst.
- * Robusterer Ansatz: echte `position: fixed`-Pseudo-Elemente, die IMMER
- * den kompletten sichtbaren Viewport abdecken — unabhaengig davon, wie
- * lang das Dokument gerade ist — und hinter dem gesamten Inhalt liegen. */
 html, body {
   background: #000 !important;
   color: var(--neon-green) !important;
   font-family: var(--font-display) !important;
   cursor: url("https://glappa.de/coursor/WoW%20Cursor.cur"), auto !important;
 }
+/* Waagrechter Scrollbalken: Ursache war der Footer (width:100% + Padding,
+ * siehe 5b) — dort behoben. Bewusst KEIN overflow-x-"Netz" auf html/body:
+ * das wandert an den Viewport und versteckt neue Ueberlaeufe nur, statt
+ * sie sichtbar zu machen. */
+body { margin: 0 !important; min-height: 100vh; }
 
-/* Sternenfeld: waechst nie "aus" der Seite raus, weil es gar nicht am
- * Dokument haengt, sondern fest am Viewport verankert ist. */
-body::before {
-  content: "" !important;
-  position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  z-index: -2 !important;
-  background: #000 url("https://glappa.de/img/gif/background.gif") repeat !important;
-  pointer-events: none !important;
-}
-
-/* Dunkel-Overlay UEBER dem Sternenfeld: haelt den Kontrast zu Buttons,
- * Bild-Thumbnails und Text konstant hoch, egal wie hell/dicht das
- * Sternenfeld an einer Stelle gerade ist -> alles bleibt gut lesbar. */
+/* Sternenfeld + Abdunkelung: fest am Viewport (nicht am Dokument), damit
+ * es auch bei langen Trefferlisten immer die ganze Flaeche deckt. */
+body::before,
 body::after {
   content: "" !important;
   position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  z-index: -1 !important;
-  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.4) 0%, rgba(0, 0, 0, 0.82) 100%) !important;
+  inset: 0 !important;
   pointer-events: none !important;
 }
-
-/* ── Header / Logo ───────────────────────────────────────────── */
-#main_index .title, .title, .header, header {
-  text-align: center !important;
+body::before {
+  z-index: -2 !important;
+  background: #000 url("https://glappa.de/img/gif/background.gif") repeat !important;
+}
+body::after {
+  z-index: -1 !important;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.86) 100%) !important;
+}
+/* Ergebnisseite: Sternenfeld deutlich dunkler, damit Text ruhig wirkt. */
+body.results_endpoint::after {
+  background: linear-gradient(rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.9)) !important;
 }
 
-/* Original SearXNG Logo/Wordmark verstecken — wir machen unser eigenes.
- * #search_logo ist das Wordmark-SVG das im Results-Header NEBEN der Suchbox
- * sitzt (die "blaue Lupe" links) und das Layout durcheinanderbringt. */
-#main_index .title h1,
-.title h1,
-.search_logo,
-#search_logo {
-  display: none !important;
+::selection { background: var(--neon-pink); color: #000; }
+
+/* Tastatur-Fokus ueberall sichtbar (nur bei Tastatur, nicht bei Klick). */
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input[type="submit"]:focus-visible,
+summary:focus-visible {
+  outline: 2px dashed var(--neon-yellow) !important;
+  outline-offset: 3px !important;
 }
 
-/* Custom GLAPPA SEARCH Header (injiziert via ::before) */
-#main_index::before,
-body.page_index .center::before {
-  display: block;
-  content: "★ GLAPPA SEARCH ★";
-  font-family: var(--font-display) !important;
-  font-weight: 900 !important;
-  font-size: clamp(2rem, 6vw, 3.5rem) !important;
-  letter-spacing: 0.18em !important;
-  text-align: center;
-  color: var(--neon-pink) !important;
-  text-shadow:
-    1px 1px 0 #ff66cc,
-    2px 2px 0 #cc00aa,
-    3px 3px 0 #990088,
-    4px 4px 0 #660055,
-    0 0 18px var(--neon-pink) !important;
-  margin: 24px auto 8px;
-  padding: 0 12px;
-}
+::-webkit-scrollbar { width: 12px; height: 12px; background: #000; }
+::-webkit-scrollbar-thumb { background: var(--neon-pink); border: 2px solid #000; }
+::-webkit-scrollbar-thumb:hover { background: var(--neon-yellow); }
 
-#main_index::after,
-body.page_index .center::after {
-  display: block;
-  content: "✦ NO TRACKING ✦ NO ADS ✦ NO BS ✦";
-  font-family: var(--font-mono) !important;
-  color: var(--neon-yellow) !important;
-  text-shadow: 0 0 6px var(--neon-yellow);
-  letter-spacing: 0.22em;
-  text-align: center;
-  font-size: 0.85em;
-  margin: 0 auto 18px;
-  animation: glappa-blink 1.6s steps(2) infinite;
-}
-
-@keyframes glappa-blink {
-  0%, 49%   { opacity: 1; }
-  50%, 100% { opacity: 0.5; }
-}
-
-/* ── Such-Eingabefeld ────────────────────────────────────────── */
-input[type="search"],
-input[type="text"],
-.search input,
-#q,
-#search input {
-  background: #000 !important;
-  color: var(--neon-green) !important;
-  font-family: var(--font-mono) !important;
-  font-size: 1.1em !important;
-  border: 3px inset #888 !important;
-  /* Glow nur als Hauch — volle 6px machen den Eingabetext unscharf. */
-  text-shadow: 0 0 5px rgba(0, 255, 0, 0.45);
-  caret-color: var(--neon-green) !important;
-  padding: 8px 12px !important;
-  letter-spacing: 1px !important;
-}
-input[type="search"]:focus,
-input[type="text"]:focus,
-#q:focus {
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 12px var(--neon-yellow) !important;
-  outline: none !important;
-}
-input::placeholder {
-  color: #3f9c3f !important;   /* dunkles Neon-Gruen, aber wirklich lesbar */
-}
-
-/* ── Buttons (Submit, Filter) ────────────────────────────────── */
+/* Allgemeine Retro-Knoepfe (Einstellungen, Info-Seiten …). Die Knoepfe in
+ * Suchleiste, Tabs, Seitenwechsel und Seitenleiste bekommen weiter unten
+ * eigene, ruhigere Regeln. */
 button,
 input[type="submit"],
-.search button,
-.tabs button,
 .button {
   background: var(--neon-pink) !important;
   color: #000 !important;
   font-family: var(--font-mono) !important;
   font-weight: bold !important;
-  letter-spacing: 0.14em !important;
+  letter-spacing: 0.1em !important;
   border: 3px outset var(--neon-pink) !important;
+  border-radius: 0 !important;
   box-shadow: 0 0 10px var(--neon-pink) !important;
   cursor: pointer !important;
   padding: 6px 14px !important;
   text-shadow: none !important;
 }
 button:hover,
-input[type="submit"]:hover {
+input[type="submit"]:hover,
+.button:hover {
   background: var(--neon-yellow) !important;
   border-color: var(--neon-yellow) !important;
   box-shadow: 0 0 14px var(--neon-yellow) !important;
 }
-button:active,
-input[type="submit"]:active {
-  border-style: inset !important;
-}
 
-/* ── Icons (Lupe, Clear-X, Kategorie-Icons) ──────────────────────
- * WICHTIG: Icons folgen der TEXTFARBE (currentColor), NICHT hart #000.
- * Bug vorher: color:#000 machte Kategorie-Icons schwarz — auf dem
- * schwarzen Tab-Hintergrund unsichtbar (nur bei Hover/aktiv mit pinkem
- * BG sichtbar). currentColor = cyan auf schwarzem Tab -> immer sichtbar.
- */
-button svg,
-.search svg,
-svg.searxng-icon,
-.searxng-icon,
-.category label svg,
-label.tooltips svg,
-button .icon,
-.search_categories img {
-  fill: currentColor !important;
-  color: inherit !important;         /* erbt Tab-Textfarbe (cyan/pink) */
-  width: 1.25em !important;
-  height: 1.25em !important;
-  vertical-align: middle !important;
-  display: inline-block !important;
-  flex: 0 0 auto !important;
-}
-
-/* Icon-Fonts (ion-icons) NICHT mit unserer Mono-Schrift ueberschreiben,
- * sonst werden die Glyphen zu Tofu-Kaesten. Eigene Font behalten. */
+/* Icon-Fonts nicht mit unserer Schrift ueberschreiben (sonst Tofu-Kaesten). */
 [class*="ion-icon"],
-[class^="ion-"],
-.ion-icon-big {
+[class^="ion-"] {
   font-family: "ionicons", "Ionicons" !important;
-  color: inherit !important;
-  font-size: 1.25em !important;
-  line-height: 1 !important;
 }
 
-/* NUR die pinken Suchbuttons (Lupe/Clear): schwarzes Icon auf pinkem BG. */
-#send_search svg, #send_search .icon, #send_search [class*="ion"],
-#clear_search svg, #clear_search .icon, #clear_search [class*="ion"] {
-  color: #000 !important;
-  fill: #000 !important;
-}
-
-/* ── Kategorie-Buttons: Text + Icon IMMER sichtbar ───────────────
- * WICHTIG (Steam/CEF & alte Browser): NIE `color: inherit` auf dem Namen
- * verlassen — in aelteren Engines resolved das zu dunkel -> schwarzer Text
- * auf schwarzem Button = unsichtbar (genau der Bug). Wir setzen die helle
- * Farbe EXPLIZIT auf Name UND Icon, mit maximaler Spezifitaet, und heben
- * den Kompakt-Modus (icon-only) des Themes auf. */
-html body #categories .category_name,
-html body #categories .category .category_name,
-html body #categories label .category_name,
-html body #categories label.tooltips .category_name,
-.category_name {
-  display: inline-block !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  position: static !important;       /* falls als Tooltip absolut positioniert */
-  clip: auto !important;
-  clip-path: none !important;
-  width: auto !important;
-  height: auto !important;
-  max-width: none !important;
-  margin: auto 0 auto 0.25rem !important;
-  padding: 0 !important;
-  color: var(--neon-cyan) !important; /* EXPLIZIT hell, kein inherit */
-  font-size: 1rem !important;
-  text-indent: 0 !important;
-  white-space: nowrap !important;
-  overflow: visible !important;
-}
-
-/* Label-Text selbst (falls kein .category_name-Wrapper) ebenfalls hell. */
-html body #categories label,
-html body #categories button.category_button,
-html body #categories .category label {
-  color: var(--neon-cyan) !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-}
-
-/* Kategorie-Icons sichtbar + helle Farbe; Phone-Kompakt-Hide aufheben. */
-html body #categories .category svg,
-html body #categories label svg,
-html body #categories button.category_button svg,
-html body #categories .searxng-icon,
-html body #categories label .icon {
-  display: inline-block !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  fill: currentColor !important;
-  color: var(--neon-cyan) !important;
-  width: 1.15em !important;
-  height: 1.15em !important;
-  vertical-align: middle !important;
-}
-
-/* AKTIVER Tab (heller BG): Text + Icon schwarz, damit lesbar. */
-html body #categories input:checked + label,
-html body #categories input:checked + label .category_name,
-html body #categories input:checked + label svg,
-html body #categories button.category_button.selected,
-html body #categories button.category_button.selected .category_name,
-html body #categories button.category_button.selected svg {
-  color: #000 !important;
-}
-
-/* ── Lesbarkeit: groessere Schrift ueberall ──────────────────────
- * Share Tech Mono / Comic Neue duerfen ruhig groesser sein. */
-#q,
-.search_box input[type="search"],
-.search_box input[type="text"] {
-  font-size: 1.3rem !important;
-  padding: 10px 14px !important;
-}
-.category label,
-label.tooltips,
-.category_name,
-.category_button,
-#categories label {
-  font-size: 1.05rem !important;
-}
-.search_filters,
-.search_filters *,
-#search .search_filters label,
-#search .search_filters select {
-  font-size: 1.05rem !important;
-}
-.result h3, .result_header, article.result h3 a {
-  font-size: 1.25rem !important;
-}
-.result_content, .content, .result p {
-  font-size: 1.05rem !important;
-  line-height: 1.55 !important;
-}
-.result_url, .url, .result .url {
-  font-size: 0.95rem !important;
-}
-.infobox, #sidebar, aside,
-footer, .footer, #footer {
-  font-size: 1.02rem !important;
-}
-
-/* Such-Buttons (Lupe + Clear) gleich gross & quadratisch */
-#search button,
-#send_search,
-#clear_search,
-.clear_search {
-  flex: 0 0 auto !important;
-  min-width: 2.6em !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  padding: 6px 10px !important;
-}
-
-/* SearXNG versteckt den Clear-Button per Klasse .empty, solange das
- * Suchfeld leer ist. Unser display:inline-flex oben wuerde ihn sonst als
- * LEEREN pinken Kasten erzwingen (genau der Bug auf der Startseite).
- * .empty muss deshalb IMMER gewinnen — beim Tippen entfernt SearXNGs JS
- * die Klasse und der Button erscheint mit ×-Icon. */
-#clear_search.empty,
-.clear_search.empty {
+/* SearXNG-Wortmarke (PNG auf der Startseite) weg — wir haben unsere eigene. */
+.index .title,
+.index h1 {
   display: none !important;
 }
 
-/* Fallback fuer Clear-Button: falls Icon fehlt, zeige ein "×".
- * :empty greift nur wenn KEIN sichtbares Icon-Kind da ist. */
-#clear_search:empty::after,
-.clear_search:empty::after {
-  content: "\00d7";          /* × */
+/* ═══ 2. SUCHLEISTE (Start- UND Ergebnisseite) ══════════════════════ */
+
+/* SearXNG schiebt das Suchfeld auf schmalen Schirmen (<= 50em) beim
+ * Antippen per position:absolute an den Seitenanfang (Handy-Vollbildsuche).
+ * Genau das liess auf der Startseite den leeren tuerkisen Kasten stehen,
+ * waehrend das Eingabefeld oben ueber dem HOME-Knopf klebte. Aus damit. */
+#search_view,
+#search_view:focus-within {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: auto !important;
+  z-index: auto !important;
+  display: block !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+/* Der Balken selbst: Rahmen + Leuchten sitzen auf .search_box, Eingabe und
+ * Knoepfe liegen BUENDIG darin (kein Kasten-im-Kasten mehr). */
+.search_box,
+#search_view:focus-within .search_box {
+  position: relative !important;        /* Anker fuer die Vorschlagsliste */
+  display: flex !important;
+  flex-flow: row nowrap !important;
+  align-items: stretch !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: none !important;           /* SearXNG deckelt auf 44rem */
+  height: 56px;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #000 !important;
+  border: 3px solid var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 16px rgba(0, 255, 255, 0.75), inset 0 0 14px rgba(0, 255, 255, 0.16) !important;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.search_box:focus-within,
+#search_view:focus-within .search_box {
+  border-color: var(--neon-yellow) !important;
+  box-shadow: 0 0 18px rgba(255, 255, 0, 0.7), inset 0 0 12px rgba(255, 255, 0, 0.12) !important;
+}
+
+#q,
+#search_view:focus-within .search_box #q {
+  flex: 1 1 auto !important;
+  order: 0 !important;
+  min-width: 0 !important;
+  width: auto !important;
+  height: 100% !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  padding: 0 14px !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  color: var(--neon-green) !important;
+  caret-color: var(--neon-yellow) !important;
   font-family: var(--font-mono) !important;
-  font-size: 1.3em !important;
-  font-weight: bold !important;
+  font-size: 1.25rem !important;
+  letter-spacing: 0.06em !important;
+  text-shadow: 0 0 5px rgba(0, 255, 0, 0.4);
+}
+#q::placeholder { color: #3f9c3f !important; opacity: 1; }
+
+/* Leeren-Knopf: nur sichtbar, wenn etwas im Feld steht. Neue SearXNG-
+ * Versionen blenden ihn per :placeholder-shown aus, aeltere per .empty. */
+#clear_search,
+#search_view:focus-within .search_box #clear_search {
+  order: 1 !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 44px !important;
+  min-width: 0 !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--neon-cyan) !important;
+}
+#clear_search:hover { color: var(--neon-yellow) !important; background: transparent !important; }
+#q:placeholder-shown ~ #clear_search,
+#clear_search.empty {
+  display: none !important;
+}
+#send_search,
+#search_view:focus-within .search_box #send_search {
+  order: 2 !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 56px !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: var(--neon-pink) !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
   color: #000 !important;
 }
-
-/* ── Such-Formular Layout (Index + Results) ──────────────────────
- * Echte SearXNG-simple-DOM (verifiziert gegen den Quellcode):
- *   <form id="search">
- *     <div id="search_header">
- *       <div id="search_view">
- *         <div class="search_box">
- *           <input id="q"> <button id="clear_search"> <button id="send_search">
- *           <div class="autocomplete">…</div>
- *     <div id="categories" class="search_categories">
- *       <div id="categories_container">
- *         <div class="category"><input><label class="tooltips">[icon]<div class="category_name">…
- *     <div class="search_filters">…</div>
- *
- * BUG vorher: align-items:center auf der Flex-COLUMN liess #search_header /
- * .search_box auf Inhaltsbreite schrumpfen -> Input kollabiert. Fix: alle
- * Struktur-Wrapper auf 100% Breite + align-items:stretch.
- */
-
-/* Aeusserer Rahmen — NUR das Formular, EINEN Kasten, zentriert. */
-#search {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: stretch !important;       /* NICHT center — sonst Kollaps */
-  gap: 12px !important;
-  background: rgba(0, 0, 0, 0.6) !important;
-  border: 4px ridge var(--neon-cyan) !important;
-  box-shadow: 0 0 18px var(--neon-cyan), inset 0 0 24px rgba(0,255,255,0.18) !important;
-  padding: clamp(10px, 2vw, 18px) !important;
-  border-radius: 0 !important;
-  width: 100% !important;
-  max-width: 880px !important;
-  margin: 12px auto !important;
-  box-sizing: border-box !important;
+#send_search:hover,
+#send_search:focus-visible {
+  background: var(--neon-yellow) !important;
+  color: #000 !important;
 }
+#send_search svg,
+#clear_search svg {
+  width: 1.45em !important;
+  height: 1.45em !important;
+  fill: none;
+  stroke: currentColor;
+  display: block !important;
+}
+#send_search .show_if_nojs { display: none; }
 
-/* Struktur-Wrapper: volle Breite, gestapelt, KEINE eigenen Rahmen. */
-#search_header,
-#search_view {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: stretch !important;
-  gap: 12px !important;
-  width: 100% !important;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  margin: 0 !important;
-}
-
-/* Eingabezeile: Input waechst, Buttons rechts, kein Umbruch. */
-.search_box {
-  position: relative !important;          /* Anker fuer Autocomplete-Dropdown */
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  align-items: stretch !important;
-  gap: 6px !important;
-  width: 100% !important;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  margin: 0 !important;
-}
-#q,
-.search_box input[type="search"],
-.search_box input[type="text"] {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;                /* sonst sprengt Input den Flex-Container */
-  width: auto !important;
-  order: 0 !important;
-}
-#clear_search  { order: 1 !important; }
-#send_search   { order: 2 !important; }
-#clear_search,
-#send_search {
-  flex: 0 0 auto !important;
-}
-
-/* Autocomplete-Dropdown aus dem Flex-Fluss nehmen (sonst eigene Zeile). */
+/* Vorschlaege beim Tippen (SearXNG-Autocomplete): haengt buendig unter dem
+ * Balken. Pfeiltasten waehlen (li.active), Enter/Klick sucht. */
 .search_box .autocomplete {
   position: absolute !important;
   top: 100% !important;
-  left: 0 !important;
-  right: 0 !important;
-  z-index: 200 !important;
-  width: 100% !important;
+  left: -3px !important;
+  right: -3px !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 3px 0 0 !important;
+  max-height: 0;
+  overflow: hidden !important;
+  z-index: 5000 !important;
+  border-radius: 0 !important;
+  text-align: left !important;
+}
+.search_box .autocomplete.open {
+  display: block !important;
+  max-height: 22rem !important;
+  overflow-y: auto !important;
+  background: rgba(0, 0, 0, 0.96) !important;
+  border: 2px solid var(--neon-cyan) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85), 0 0 14px rgba(0, 255, 255, 0.45) !important;
+  animation: g-drop 0.14s ease-out;
+}
+/* Leere Liste (Feld gerade fokussiert, noch keine Vorschlaege): nichts zeigen. */
+.search_box .autocomplete.open:has(> ul:empty) {
+  display: none !important;
+}
+.search_box .autocomplete > ul > li {
+  padding: 9px 16px !important;
+  color: #c8ffc8 !important;
+  font-family: var(--font-mono) !important;
+  font-size: 1.08rem !important;
+  letter-spacing: 0.03em;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+.search_box .autocomplete > ul > li:hover,
+.search_box .autocomplete > ul > li.active {
+  background: rgba(255, 0, 255, 0.2) !important;
+  border-left-color: var(--neon-pink);
+  color: #fff !important;
+}
+.search_box .autocomplete > ul > li.no-item-found {
+  color: var(--g-muted) !important;
+  cursor: default;
+  background: transparent !important;
+  border-left-color: transparent;
 }
 
-/* Kategorie-Tabs: zentriert, umbrechend, UNTER der Suchzeile. */
-#categories,
-.search_categories,
-#categories_container {
+/* ═══ 3. STARTSEITE ═════════════════════════════════════════════════ */
+
+#main_index {
+  box-sizing: border-box !important;
+  min-height: calc(100vh - 150px);
+  margin: 0 !important;
+  padding: 72px 16px 40px !important;
   display: flex !important;
-  flex-wrap: wrap !important;
-  justify-content: center !important;
+  flex-direction: column !important;
   align-items: center !important;
-  gap: 6px !important;
+  justify-content: center !important;
+}
+#main_index .index {
   width: 100% !important;
+  max-width: 720px !important;
+  margin: 0 auto !important;
+  text-align: center !important;
+}
+#main_index .index::before {
+  display: block;
+  content: "★ GLAPPA SEARCH ★";
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: clamp(1.55rem, 6.4vw, 3.4rem);
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  color: var(--neon-pink);
+  text-shadow:
+    1px 1px 0 #ff66cc,
+    2px 2px 0 #cc00aa,
+    3px 3px 0 #990088,
+    4px 4px 0 #660055,
+    0 0 18px var(--neon-pink);
+  margin: 0 0 clamp(22px, 5vh, 40px);
+  transition: opacity 0.25s, transform 0.25s;
+}
+#main_index .index::after {
+  display: block;
+  content: "✦ NO TRACKING ✦ NO ADS ✦ NO BS ✦";
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  letter-spacing: 0.22em;
+  color: var(--neon-yellow);
+  text-shadow: 0 0 6px var(--neon-yellow);
+  margin: 18px 0 0;
+  animation: glappa-blink 1.6s steps(2) infinite;
+}
+@keyframes glappa-blink {
+  0%, 49%   { opacity: 1; }
+  50%, 100% { opacity: 0.5; }
+}
+
+/* Das Formular ist auf der Startseite nur noch ein unsichtbarer Halter —
+ * der sichtbare Kasten IST der Balken (.search_box). */
+#main_index #search,
+#main_index #search_header {
+  display: block !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  padding: 0 !important;
+}
+#main_index .search_box { height: 60px; }
+#main_index .search_filters { display: none !important; }
+
+/* ═══ 4. ERGEBNISSEITE ══════════════════════════════════════════════ */
+
+/* ── 4a. Kopfzeile ──────────────────────────────────────────────────
+ * Raster:  [HOME-Platz] [Logo]   [Suchleiste……]   [frei]
+ *                       [     ]  [Tabs………………………………………]
+ *                       [     ]  [Filter………………………………]
+ * #search_header wird mit display:contents aufgeloest, damit Logo, Leiste
+ * und Tabs direkt im Raster des Formulars liegen. */
+#main_results {
   margin: 0 !important;
+  padding: 0 !important;
 }
-
-/* Filterzeile (Sprache / Zeitraum / Sichere Suche): kompakt in die
- * UNTERE RECHTE ECKE des Containers — nur so breit wie noetig, nicht
- * ueber die ganze Breite verteilt. align-self:flex-end hebt das stretch
- * des #search-Column-Layouts auf und schiebt den Block nach rechts. */
-.search_filters,
-#search .search_filters {
-  display: inline-flex !important;
-  flex-wrap: wrap !important;
-  justify-content: flex-end !important;
+#main_results #search {
+  display: grid !important;
+  grid-template-columns: var(--g-logo) minmax(0, var(--g-col)) minmax(0, 1fr) !important;
+  grid-template-areas:
+    "logo search  ."
+    ".    tabs    tabs"
+    ".    filters filters" !important;
+  column-gap: var(--g-gap) !important;
+  row-gap: 0 !important;
   align-items: center !important;
-  align-self: flex-end !important;        /* in die rechte Ecke */
-  width: auto !important;                 /* nur so breit wie noetig */
-  max-width: 100% !important;
-  margin-left: auto !important;
-  gap: 6px 12px !important;               /* enger zusammen */
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 12px 72px 0 calc(var(--g-pad) + var(--g-home) + var(--g-gap)) !important;
+  background: linear-gradient(rgba(0, 0, 0, 0.94), rgba(4, 0, 10, 0.88)) !important;
+  border: none !important;
+  border-bottom: 2px solid var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 5px 18px -6px rgba(0, 255, 255, 0.55) !important;
 }
+#main_results #search_header {
+  display: contents !important;
+}
+#main_results .search_box { height: var(--g-bar-h); }
+#main_results #search_view { grid-area: search !important; }
 
-/* Native Select-Filter: an Inhalt anpassen (Pfeil naeher am Text),
- * mit sinnvoller Max-Breite, damit lange Options sie nicht aufblaehen. */
-#search .search_filters select,
-.search_filters select,
-select.language,
-select.time_range,
-select.safesearch {
+/* Logo "GLAPPA" fuehrt zur Startseite der Suche zurueck. */
+#main_results #search_logo {
+  grid-area: logo !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  height: var(--g-bar-h);
+  margin: 0 !important;
+  padding: 0 !important;
+  text-decoration: none !important;
+}
+#main_results #search_logo svg,
+#main_results #search_logo span { display: none !important; }
+#main_results #search_logo::before {
+  content: "GLAPPA";
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 1.45rem;
+  letter-spacing: 0.06em;
+  color: var(--neon-pink);
+  text-shadow: 1px 1px 0 #cc00aa, 2px 2px 0 #660055, 0 0 12px var(--neon-pink);
+  white-space: nowrap;
+}
+#main_results #search_logo:hover::before { color: var(--neon-yellow); text-shadow: 0 0 12px var(--neon-yellow); }
+
+/* Tabs (Kategorien): ruhige Reiter mit Leuchtlinie unter dem aktiven. */
+#main_results #categories {
+  grid-area: tabs !important;
+  display: block !important;
   width: auto !important;
-  max-width: 11em !important;
-  min-width: 0 !important;
-  flex: 0 0 auto !important;
-  text-overflow: ellipsis !important;
-  overflow: hidden !important;
-  /* Retro-Optik wie das Suchfeld: vorher transparenter BG + Comic-Font,
-   * auf dem Sternenfeld schlecht lesbar. */
-  background: #000 !important;
-  color: var(--neon-green) !important;
-  border: 2px inset #777 !important;
-  font-family: var(--font-mono) !important;
-  padding: 3px 6px !important;
-  cursor: pointer !important;
+  margin: 6px 0 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  font-size: 1rem !important;
+  overflow: visible !important;
 }
-#search .search_filters select option,
-.search_filters select option {
-  background: #000 !important;
-  color: var(--neon-green) !important;
+#main_results #categories_container {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+  align-items: stretch !important;
+  gap: 0 2px !important;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
 }
-
-/* Sprachauswahl speziell: die Sprachliste hat SEHR lange Options, dadurch
- * wird das Select breit und der ▼-Pfeil rutscht weit weg vom Text. Hart
- * begrenzen + Ueberlauf abschneiden -> Pfeil sitzt eng wie bei den anderen
- * Filtern, und die ganze Sprachauswahl rueckt mit nach rechts. */
-select.language,
-#language,
-.search_filters #language,
-.search_filters select.language {
-  max-width: 11em !important;
-  text-overflow: ellipsis !important;
-  overflow: hidden !important;
-}
-
-/* Auf schmalen Schirmen volle Breite + mittig (Ecke wuerde klemmen). */
-@media (max-width: 560px) {
-  .search_filters,
-  #search .search_filters {
-    align-self: stretch !important;
-    width: 100% !important;
-    margin-left: 0 !important;
-    justify-content: center !important;
-  }
-}
-
-/* ── Dateiformat-Filter (Bilder-Suche, injiziert via glappa-search.js) ──
- * Sitzt in der Filterzeile neben Sprache/Zeitraum/Sichere-Suche. Das <select>
- * erbt zwar die generischen .search_filters select-Regeln, wir setzen Farben
- * aber EXPLIZIT (schwarz/neon) wie beim Suchfeld, damit es ueberall passt. */
-.glappa-format-filter {
+html body #categories button.category_button {
   display: inline-flex !important;
   align-items: center !important;
   gap: 6px !important;
+  margin: 0 !important;
+  padding: 8px 10px 7px !important;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 3px solid transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #8fe6e6 !important;
+  font-family: var(--font-display) !important;
+  font-size: 0.98rem !important;
+  font-weight: bold !important;
+  letter-spacing: 0.03em !important;
+  text-transform: none !important;
+  text-shadow: none !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  transition: color 0.15s, border-color 0.15s;
+}
+html body #categories button.category_button .category_name {
+  display: inline !important;
+  margin: 0 !important;
+  color: inherit !important;
+  font-size: inherit !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: static !important;
+}
+html body #categories button.category_button svg {
+  display: inline-block !important;
+  width: 1.05em !important;
+  height: 1.05em !important;
+  padding: 0 !important;
+  color: inherit !important;
   flex: 0 0 auto !important;
 }
-.glappa-format-filter > label,
+html body #categories button.category_button:hover,
+html body #categories button.category_button:focus-visible {
+  background: transparent !important;
+  color: var(--neon-yellow) !important;
+  border-bottom-color: rgba(255, 255, 0, 0.55) !important;
+  box-shadow: none !important;
+}
+html body #categories button.category_button.selected {
+  color: #ff5cff !important;
+  border-bottom-color: var(--neon-pink) !important;
+  text-shadow: 0 0 8px rgba(255, 0, 255, 0.6) !important;
+}
+
+/* Filter (Sprache / Zeitraum / Sichere Suche): klein und dezent. */
+#main_results .search_filters {
+  grid-area: filters !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 6px 10px !important;
+  width: auto !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  padding: 6px 0 10px !important;
+  overflow: visible !important;
+}
+.search_filters select,
+#glappa-format-select {
+  width: auto !important;
+  max-width: 12em !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 3px 8px !important;
+  background: #000 !important;
+  color: #b8f5b8 !important;
+  border: 1px solid rgba(0, 255, 0, 0.45) !important;
+  border-radius: 0 !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.86rem !important;
+  letter-spacing: 0.04em !important;
+  text-overflow: ellipsis !important;
+  cursor: pointer !important;
+}
+.search_filters select:hover,
+.search_filters select:focus,
+#glappa-format-select:hover,
+#glappa-format-select:focus {
+  border-color: var(--neon-yellow) !important;
+  color: #fff !important;
+  outline: none !important;
+}
+.search_filters select option { background: #000 !important; color: var(--neon-green) !important; }
+
+/* Dateiformat-Filter der Bildersuche (glappa-search.js). */
+.glappa-format-filter { display: inline-flex !important; align-items: center !important; gap: 6px !important; }
 .glappa-format-label {
   display: inline-flex !important;
   align-items: center !important;
   gap: 6px !important;
   color: var(--neon-cyan) !important;
   font-family: var(--font-mono) !important;
+  font-size: 0.86rem !important;
   white-space: nowrap !important;
-}
-#glappa-format-select {
-  background: #000 !important;
-  color: var(--neon-green) !important;
-  border: 3px inset #888 !important;
-  font-family: var(--font-mono) !important;
-  font-size: 1.05rem !important;
-  letter-spacing: 1px !important;
-  padding: 4px 8px !important;
-  max-width: 13em !important;
-  cursor: pointer !important;
-}
-#glappa-format-select:focus {
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 12px var(--neon-yellow) !important;
-  outline: none !important;
 }
 .glappa-format-count {
   color: var(--neon-yellow) !important;
   font-family: var(--font-mono) !important;
-  font-size: 0.85em !important;
+  font-size: 0.82em !important;
   white-space: nowrap !important;
-  text-shadow: 0 0 5px var(--neon-yellow);
 }
 .glappa-format-count:empty { display: none !important; }
 
-/* Jeder Kategorie-Tab: Icon + Text mittig nebeneinander. */
-.category {
-  display: inline-flex !important;
+/* Ueber / Einstellungen oben rechts: nur Symbole, Text bleibt fuer
+ * Screenreader lesbar. */
+#links_on_top {
+  position: absolute !important;
+  top: 14px !important;
+  right: var(--g-pad) !important;
+  z-index: 20 !important;
+  display: flex !important;
+  gap: 14px !important;
   margin: 0 !important;
 }
-.category label,
-label.tooltips,
-.category_button {
+#links_on_top a {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  margin: 0 !important;
+  color: var(--neon-green) !important;
+  text-decoration: none !important;
+  font-size: 1rem !important;
+}
+#links_on_top a:hover,
+#links_on_top a:hover * { color: var(--neon-yellow) !important; }
+#links_on_top a svg { width: 1.3em !important; height: 1.3em !important; }
+#links_on_top span { display: inline !important; }
+body.results_endpoint #links_on_top { top: calc(12px + (var(--g-bar-h) - 26px) / 2) !important; }
+body.results_endpoint #links_on_top span {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+}
+body.results_endpoint #links_on_top a svg { width: 1.6em !important; height: 1.6em !important; }
+
+/* ── 4b. HOME-Knopf (zurueck zu home.glappa.de) ─────────────────────
+ * Wird per mod_substitute als <a id="glappa-home"> vor </body> gesetzt.
+ * Liegt oben links und scrollt mit (absolute statt fixed). Auf der
+ * Ergebnisseite nur das Haus-Symbol in einem fest reservierten Platz —
+ * er ueberdeckt so nie mehr das Suchfeld. */
+#glappa-home {
+  position: absolute !important;
+  top: 12px !important;
+  left: 12px !important;
+  z-index: 30 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 6px !important;
-  white-space: nowrap !important;
-  margin: 0 !important;
-}
-.category_name {
-  display: inline-block !important;
-}
-
-/* ── Result-Cards ────────────────────────────────────────────── */
-article.result,
-.result,
-#results .result {
-  background: rgba(10, 0, 16, 0.85) !important;
-  border: 2px ridge var(--neon-cyan) !important;
-  border-radius: 0 !important;
-  margin: 10px 0 !important;
-  padding: 10px 14px !important;
-  box-shadow: 0 0 8px rgba(0, 255, 255, 0.25);
-}
-article.result:hover,
-.result:hover {
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 14px var(--neon-yellow) !important;
-}
-
-/* Result-Titel */
-.result h3,
-.result_header,
-.result a,
-article.result h3 a {
-  color: var(--neon-cyan) !important;
-  /* Halo statt Vollglow: rgba-Schatten laesst die Glyphen scharf. */
-  text-shadow: 0 0 7px rgba(0, 255, 255, 0.4);
-  font-family: var(--font-display) !important;
-  font-weight: bold !important;
-  text-decoration: none !important;
-}
-.result h3 a:visited,
-.result_header a:visited,
-article.result a:visited {
-  color: var(--neon-yellow) !important;
-  text-shadow: 0 0 7px rgba(255, 255, 0, 0.35);
-}
-.result h3 a:hover,
-article.result a:hover {
-  text-decoration: underline !important;
-  color: var(--neon-pink) !important;
-  text-shadow: 0 0 8px rgba(255, 0, 255, 0.55) !important;
-}
-
-/* Result-URL — aufgehelltes Pink: reines #f0f ist auf Schwarz zu dunkel
- * fuer die kleine Mono-Schrift. */
-.result_url,
-.url,
-.result .url {
-  color: #ff66ff !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.9em !important;
-  word-break: break-all;
-}
-
-/* Result-Content — heller + luftiger als vorher (Lesbarkeit),
- * Werte bewusst identisch mit dem Lesbarkeits-Block weiter oben. */
-.result_content,
-.content,
-.result p {
-  color: #e8e8ea !important;
-  font-family: var(--font-display) !important;
-  font-size: 1.05rem !important;
-  line-height: 1.55 !important;
-}
-
-/* Suchbegriff-Hervorhebung in den Beschreibungen: neon-gelb statt
- * default-weiss — springt ins Auge, bleibt aber scharf (kein Glow). */
-.result .highlight,
-.result .content .highlight,
-.result_content .highlight {
-  color: var(--neon-yellow) !important;
-  font-weight: bold !important;
-  background: transparent !important;
-  text-shadow: none !important;
-}
-
-/* ── Tabs (Allgemein, Bilder, Videos, etc.) ───────────────────
- * ACHTUNG DOM-Wechsel: neuere SearXNG-Versionen rendern Kategorien als
- * <button class="category category_button [selected]"> — NICHT mehr als
- * input+label. `.category` sitzt dabei AUF dem Button selbst, darum darf
- * die Transparent-Regel nur noch Wrapper-DIVs (altes DOM) treffen, sonst
- * wird der Button durchsichtig (Bug: schwarzer Kasten). */
-#categories,
-.tabs,
-.tabs a,
-div.category {
-  background: transparent !important;
-}
-
-#categories label,
-.tabs label,
-.category label,
-html body #categories button.category_button,
-.tab {
-  background: rgba(0, 0, 0, 0.78) !important;
-  border: 2px outset var(--neon-cyan) !important;
-  color: var(--neon-cyan) !important;
-  font-family: var(--font-display) !important;
-  font-weight: bold !important;
-  padding: 4px 12px !important;
-  margin: 2px !important;
-  cursor: pointer !important;
-  box-shadow: 0 0 7px rgba(0, 255, 255, 0.35) !important;
-  text-shadow: none !important;
-}
-
-/* Hover: gelb — Text + Icon dabei EXPLIZIT schwarz (die cyan-Regeln oben
- * haben hohe Spezifitaet, ein einfaches :hover wuerde verlieren). */
-html body #categories button.category_button:hover,
-html body #categories label:hover {
-  background: var(--neon-yellow) !important;
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 12px var(--neon-yellow) !important;
-}
-html body #categories button.category_button:hover .category_name,
-html body #categories button.category_button:hover svg,
-html body #categories label:hover .category_name,
-html body #categories label:hover svg {
-  color: #000 !important;
-}
-
-/* AKTIV — altes DOM (input:checked+label) UND neues DOM (button.selected):
- * pinker BG + schwarzer Text. MUSS nach der Hover-Regel stehen (gleiche
- * Spezifitaet -> Reihenfolge entscheidet), damit der aktive Tab beim
- * Hovern pink bleibt statt gelb zu flackern. */
-#categories input:checked + label,
-.tabs input:checked + label,
-html body #categories button.category_button.selected,
-.tab.active {
-  background: var(--neon-pink) !important;
-  border-color: var(--neon-pink) !important;
-  border-style: inset !important;
-  color: #000 !important;
-  box-shadow: 0 0 10px var(--neon-pink) !important;
-}
-
-/* ── Footer ──────────────────────────────────────────────────── */
-footer,
-.footer,
-#footer {
-  background: #000 !important;
-  border-top: 3px ridge var(--neon-pink) !important;
-  color: var(--neon-pink) !important;
-  text-align: center !important;
-  padding: 16px 8px !important;
-  font-family: var(--font-display) !important;
-  margin-top: 30px !important;
-}
-footer a, .footer a {
-  color: var(--neon-cyan) !important;
-}
-footer a:visited, .footer a:visited {
-  color: var(--neon-yellow) !important;
-}
-
-/* Footer-Marquee */
-footer::before,
-.footer::before {
-  display: block;
-  content: "★ POWERED BY SEARXNG ON HOME.GLAPPA.DE ★ SELF-HOSTED ★ ";
-  background: var(--neon-pink);
-  color: #000;
-  font-weight: bold;
-  letter-spacing: 2px;
-  padding: 4px 0;
-  margin: 0 -8px 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  font-family: var(--font-mono) !important;
-}
-
-/* ── Pagination ──────────────────────────────────────────────── */
-.pagination a,
-#pagination a,
-.next_page,
-.previous_page {
-  background: var(--neon-cyan) !important;
-  color: #000 !important;
-  border: 3px outset var(--neon-cyan) !important;
-  font-family: var(--font-mono) !important;
-  font-weight: bold !important;
-  letter-spacing: 0.1em !important;
-  padding: 6px 14px !important;
-  margin: 0 4px !important;
-  text-decoration: none !important;
-  box-shadow: 0 0 8px var(--neon-cyan);
-}
-.pagination a:hover,
-.next_page:hover,
-.previous_page:hover {
-  background: var(--neon-yellow) !important;
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 12px var(--neon-yellow);
-}
-
-/* ── Sidebar / Info-Boxen (infoboxes) ─────────────────────────── */
-.infobox,
-#sidebar,
-aside {
-  background: rgba(0, 26, 26, 0.85) !important;
-  border: 3px ridge var(--neon-green) !important;
-  color: var(--neon-green) !important;
-  font-family: var(--font-display) !important;
-  box-shadow: 0 0 10px rgba(0, 255, 0, 0.3);
-  padding: 10px !important;
-}
-.infobox h2, .infobox h3, .infobox h4 {
-  color: var(--neon-cyan) !important;
-  text-shadow: 0 0 5px var(--neon-cyan);
-}
-
-/* ── Engine-Tags (kleine Pills neben Results) ─────────────────── */
-.engines, .engine_name {
-  color: var(--neon-yellow) !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.8em !important;
-  letter-spacing: 1px;
-}
-.engines span, .engine_name span {
-  background: rgba(255, 255, 0, 0.15);
-  border: 1px solid var(--neon-yellow);
-  padding: 1px 6px;
-  margin: 0 2px;
-}
-
-/* ── Selection-Color ─────────────────────────────────────────── */
-::selection {
-  background: var(--neon-pink);
-  color: #000;
-}
-
-/* ── Scrollbar (Webkit) ──────────────────────────────────────── */
-::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-  background: #000;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--neon-pink);
-  border: 2px solid #000;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--neon-yellow);
-}
-
-/* ── Results-Layout: ZENTRIERT + dynamisch ───────────────────────
- * Echte DOM: #results > { #sidebar, #urls(role=main), #backToTop, #pagination }
- * Vorher klebte alles links (mein altes max-width:100% killte die Theme-
- * Zentrierung). Jetzt: #results ist ein zentrierter Flex-Container, der
- * mit der Fensterbreite mitwaechst. #urls (Ergebnisliste) waechst und nutzt
- * den Platz, #sidebar (Info) rechts daneben — auf schmalen Schirmen darunter.
- */
-#results {
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: wrap !important;
-  justify-content: center !important;
-  align-items: flex-start !important;
-  gap: 20px !important;
-  width: 100% !important;
-  max-width: min(1500px, 95vw) !important;
-  margin: 20px auto !important;
   box-sizing: border-box !important;
-}
-
-/* Ergebnisliste: waechst und fuellt den Platz (dynamisch), aber gedeckelt. */
-#urls {
-  order: 1 !important;
-  flex: 1 1 600px !important;
-  min-width: 0 !important;
-  max-width: 1000px !important;
-  box-sizing: border-box !important;
-}
-
-/* Info-Sidebar: feste, sinnvolle Breite rechts; bricht auf Mobile um. */
-#sidebar {
-  order: 2 !important;
-  flex: 0 1 330px !important;
-  min-width: 0 !important;
-  max-width: 360px !important;
-  box-sizing: border-box !important;
-}
-
-/* Answers / Corrections / Suggestions (falls vorhanden): volle Breite OBEN. */
-#results > #answers,
-#results > #corrections,
-#results > #suggestions,
-#results > #apis,
-#results > .answers {
-  order: 0 !important;
-  flex: 1 1 100% !important;
-  width: 100% !important;
-}
-
-/* Pagination + BackToTop: volle Breite unter den Spalten, zentriert. */
-#pagination {
-  order: 3 !important;
-  flex: 1 1 100% !important;
-  width: 100% !important;
-  display: flex !important;
-  justify-content: center !important;
-  flex-wrap: wrap !important;
-  gap: 8px !important;
-}
-#backToTop { order: 4 !important; }
-
-/* Result-Cards: volle Breite ihrer Spalte — ABER NICHT Bild-Kacheln
- * (.result-images), die sollen als kleines Raster nebeneinander stehen. */
-article.result:not(.result-images),
-.result:not(.result-images) {
-  box-sizing: border-box !important;
-  width: 100% !important;
-  max-width: 100% !important;
-}
-
-/* Schmale Schirme: Spalten stapeln, Sidebar unter die Ergebnisse. */
-@media (max-width: 860px) {
-  #results {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    max-width: 96vw !important;
-  }
-  #urls,
-  #sidebar {
-    flex: 1 1 auto !important;
-    max-width: 100% !important;
-    width: 100% !important;
-  }
-  #sidebar { order: 2 !important; }
-  #categories label,
-  .search_categories label,
-  html body #categories button.category_button {
-    font-size: 0.85em !important;
-    padding: 4px 8px !important;
-  }
-}
-
-/* ── GENERELL: kein Bild laeuft je aus seinem Container ───────────
- * Nur max-width (gegen Ueberlauf). KEIN height:auto erzwingen — das wuerde
- * die native Bild-Lightbox stoeren. Hoehe setzt das Theme bzw. unsere
- * Thumbnail-Regel selbst. .detail-Bilder bleiben ausgenommen. */
-#urls img,
-#sidebar img,
-.result img,
-.infobox img,
-#results img {
-  max-width: 100% !important;
-}
-
-/* ── Bilder-Suche: Thumbnail-Raster ──────────────────────────────
- * Bild-Ergebnisse = <article class="result result-images"> mit
- * <img class="image_thumbnail"> in #urls.
- *
- * KRITISCH (Spezifitaet!): Die Deko-Regel `#results .result` (oben) hat
- * durch die ID die Spezifitaet (1,0,1) und gewinnt gegen jede `.result-
- * images`-Regel (0,1,1). Deshalb MUESSEN diese Bild-Regeln ebenfalls eine
- * ID (#urls / #results) tragen -> (1,1,1) > (1,0,1). Sonst bleiben die
- * leeren Cyan-Kaesten + Margin-Stacking bestehen (genau der Bug bisher).
- *
- * inline-block statt flex: Kacheln flowen + brechen um, auch wenn der
- * Eltern-Container kein Flex ist — kein :has noetig. */
-/* :not([data-vim-selected]) -> der GEOEFFNETE Artikel (Detail sichtbar) wird
- * NICHT auf 180px/overflow:hidden geklemmt, sonst clippt er die Lightbox. */
-#urls article.result-images:not([data-vim-selected]),
-#urls .result-images:not([data-vim-selected]),
-#results article.result-images:not([data-vim-selected]),
-#results .result-images:not([data-vim-selected]) {
-  display: inline-block !important;
-  width: 180px !important;
-  max-width: 180px !important;
-  min-width: 0 !important;
-  margin: 4px !important;
-  padding: 0 !important;
-  border: none !important;             /* killt die Cyan-Box (1,1,1 > 1,0,1) */
-  background: rgba(10, 0, 16, 0.6) !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-  overflow: hidden !important;
-  vertical-align: top !important;
-  box-sizing: border-box !important;
-  float: none !important;
-}
-#urls article.result-images:hover,
-#results article.result-images:hover {
-  outline: 2px solid var(--neon-yellow) !important;
-  box-shadow: 0 0 10px var(--neon-yellow) !important;
-}
-
-/* #urls zentriert die Kacheln (inline-block via text-align). */
-#urls:has(.image_thumbnail) { text-align: center !important; }
-
-/* NUR das GRID-Thumbnail (.image_thumbnail) bekommt feste Kachel-Hoehe +
- * cover. Das Detail-Bild (img OHNE Klasse) ist hier bewusst NICHT dabei. */
-#urls .image_thumbnail,
-#results .image_thumbnail {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 130px !important;
-  display: block !important;
-  margin: 0 !important;
-  object-fit: cover !important;
-}
-
-/* ── Detail-/Vollbild-Ansicht (Klick auf ein Thumbnail) ──────────
- * ECHTE URSACHE (aus client/simple/src/less/): die native Regel
- * `.result-images img { object-fit: cover; height: @results-image-row-height }`
- * (~130px) trifft AUCH das Detailbild und zwingt ihm die feste 130px-Streifen-
- * Hoehe + cover auf. Die spezifischere `a.result-images-source img { contain;
- * max-height: calc(...) }` ueberschreibt nur object-fit/max-height, NICHT die
- * fixe `height` -> Bild bleibt 130px hoch = Streifen.
- *
- * Fix: maximale Spezifitaet (html body … + Theme-Kontext) und EXPLIZIT
- * height:auto (killt die 130px) + contain -> Bild voll + unverzerrt. */
-html body #results.image-detail-open .detail img,
-html body article.result-images[data-vim-selected] .detail img,
-html body #urls .detail img,
-html body #urls article.result-images .detail img,
-html body #results .detail img,
-html body .detail .result-images-source img,
-html body .detail img {
-  width: auto !important;
-  height: auto !important;             /* killt die native fixe 130px-Hoehe */
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 80vh !important;
-  object-fit: contain !important;
-  object-position: center !important;
-  aspect-ratio: auto !important;
-  display: block !important;
-  margin: 0 auto !important;
-}
-
-/* ── Back-to-Home Button (klein + dynamisch) ─────────────────────
- * Wird per Apache mod_substitute als <a id="glappa-home"> vor </body>
- * injiziert. Fest in der oberen linken Ecke, skaliert mit clamp(). */
-#glappa-home {
-  position: fixed !important;
-  top: 8px !important;
-  left: 8px !important;
-  z-index: 99999 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 5px !important;
-  padding: clamp(3px, 0.6vw, 7px) clamp(7px, 1.2vw, 14px) !important;
+  height: 36px !important;
+  padding: 0 12px !important;
   background: #000 !important;
   color: var(--neon-pink) !important;
   border: 2px outset var(--neon-pink) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 10px var(--neon-pink) !important;
   font-family: var(--font-mono) !important;
-  font-size: clamp(0.72rem, 1.6vw, 1.05rem) !important;
+  font-size: 1rem !important;
   font-weight: bold !important;
   letter-spacing: 1px !important;
+  line-height: 1 !important;
   text-decoration: none !important;
   text-shadow: 0 0 6px var(--neon-pink) !important;
-  box-shadow: 0 0 10px var(--neon-pink) !important;
-  border-radius: 0 !important;
   white-space: nowrap !important;
-  transition: background .15s, color .15s, box-shadow .15s !important;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s !important;
 }
 #glappa-home:hover,
-#glappa-home:focus {
+#glappa-home:focus-visible {
   background: var(--neon-pink) !important;
   color: #000 !important;
   text-shadow: none !important;
   box-shadow: 0 0 16px var(--neon-yellow) !important;
   border-style: inset !important;
 }
-/* sehr schmale Schirme: nur das Haus-Icon, Text weg */
-@media (max-width: 460px) {
-  #glappa-home .ghome-text { display: none !important; }
-  #glappa-home { padding: 4px 7px !important; }
+body.results_endpoint #glappa-home {
+  top: calc(12px + (var(--g-bar-h) - 36px) / 2) !important;
+  left: var(--g-pad) !important;
+  width: var(--g-home) !important;
+  padding: 0 !important;
+  font-size: 1.25rem !important;
+}
+body.results_endpoint #glappa-home .ghome-text { display: none !important; }
+
+/* ── 4c. Ergebnisbereich: Spalte + Seitenleiste ─────────────────────
+ * Breit (>= 1180px): Treffer links buendig unter der Suchleiste,
+ * Infobox rechts daneben. Schmaler: eine Spalte (siehe Media-Queries). */
+#main_results #results {
+  display: grid !important;
+  grid-template-columns: minmax(0, var(--g-col)) var(--g-side) !important;
+  grid-template-rows: auto auto auto 1fr auto !important;
+  grid-template-areas:
+    "corrections sidebar"
+    "answers     sidebar"
+    "urls        sidebar"
+    "urls        sidebar"
+    "pagination  ." !important;
+  column-gap: 3.5rem !important;
+  row-gap: 0 !important;
+  justify-content: start !important;
+  align-items: start !important;
+  box-sizing: border-box !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 22px var(--g-pad) 0 var(--g-left) !important;
+  padding: 0 !important;
+}
+#main_results #results > #corrections { grid-area: corrections !important; }
+#main_results #results > #answers     { grid-area: answers !important; }
+#main_results #results > #urls        { grid-area: urls !important; }
+#main_results #results > #sidebar     { grid-area: sidebar !important; }
+#main_results #results > #pagination  { grid-area: pagination !important; }
+
+#urls {
+  min-width: 0 !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
-/* ── Design-Umschalter (/preferences, injiziert via glappa-theme.js) ──
- * Kompaktes Dropdown in der nativen "Designstil"-Zeile. Die Grund-Optik
- * erbt es von den anderen Einstellungs-Selects; hier nur ein dezenter
- * Neon-Akzent, damit klar ist, dass das der Glappa-Schalter ist. */
+/* ── 4d. Ein Treffer: URL-Zeile, Titel, Text — ohne Kasten ──────── */
+#urls article.result:not(.result-images) {
+  position: relative !important;
+  box-sizing: border-box !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 0 26px -16px !important;
+  padding: 2px 0 2px 14px !important;
+  background: transparent !important;
+  border: none !important;
+  border-left: 2px solid transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+#urls article.result:not(.result-images):hover {
+  border-left-color: rgba(0, 255, 255, 0.55) !important;
+}
+/* Mit Tastatur gewaehlter Treffer (SearXNG setzt data-vim-selected). */
+#urls article.result[data-vim-selected]:not(.result-images) {
+  border-left-color: var(--neon-pink) !important;
+  background: linear-gradient(90deg, rgba(255, 0, 255, 0.1), transparent 70%) !important;
+}
+#urls article.result::after { content: ""; display: block; clear: both; }
+
+/* Kopf eines Treffers wie bei Google:
+ *   (Symbol)  Seitenname            <- .glappa-sitename (glappa-search.js)
+ *             https://seite.de › pfad › …
+ * Das Symbol (Favicon) liefert SearXNG selbst ueber /favicon_proxy
+ * (settings.yml: favicon_resolver); fehlt es, setzt glappa-search.js den
+ * Anfangsbuchstaben in den Kreis. */
+#urls .result .url_header {
+  display: grid !important;
+  grid-template-columns: 28px minmax(0, 1fr) !important;
+  grid-template-areas: "fav name" "fav url" !important;
+  column-gap: 12px !important;
+  row-gap: 0 !important;
+  align-items: center !important;
+  max-width: 100% !important;
+  margin: 0 0 6px !important;
+  text-decoration: none !important;
+}
+#urls .result .url_header .favicon {
+  grid-area: fav !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  width: 28px !important;
+  height: 28px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  /* Heller Kreis: die meisten Symbole sind fuer helle Flaechen gemacht. */
+  background: #f2f2f6 !important;
+  border: 1px solid rgba(0, 255, 255, 0.45) !important;
+  box-shadow: 0 0 6px rgba(0, 255, 255, 0.25) !important;
+  overflow: hidden !important;
+}
+#urls .result .url_header .favicon img {
+  display: block !important;
+  width: 18px !important;
+  height: 18px !important;
+  max-width: none !important;
+  margin: 0 !important;
+  object-fit: contain !important;
+}
+#urls .result .url_header .glappa-letter {
+  background: #16161f !important;
+  color: var(--neon-pink) !important;
+  font-family: var(--font-display) !important;
+  font-size: 0.95rem !important;
+  font-weight: bold !important;
+  line-height: 1 !important;
+}
+#urls .result .glappa-sitename {
+  grid-area: name !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  color: #ececf4 !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.92rem !important;
+  line-height: 1.3 !important;
+}
+#urls .result .url_wrapper {
+  grid-area: url !important;
+  display: flex !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.8rem !important;
+  line-height: 1.35 !important;
+  color: var(--g-url) !important;
+}
+#urls .result .url_wrapper .url_o1 { flex: 0 0 auto !important; max-width: 72% !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+#urls .result .url_wrapper .url_i1 { color: var(--g-url) !important; }
+#urls .result .url_wrapper .url_o2 {
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  text-align: left !important;
+}
+#urls .result .url_wrapper .url_i2 { float: none !important; color: var(--g-muted) !important; }
+#urls .result .url_header:hover .glappa-sitename { text-decoration: underline !important; }
+
+/* Titel als Link. */
+#urls .result h3 {
+  margin: 0 0 4px !important;
+  padding: 0 !important;
+  font-family: var(--font-read) !important;
+  font-size: 1.24rem !important;
+  font-weight: 500 !important;
+  line-height: 1.32 !important;
+  overflow-wrap: anywhere !important;
+}
+#urls .result h3 a {
+  color: var(--g-link) !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  text-decoration: none !important;
+  text-shadow: 0 0 10px rgba(0, 255, 255, 0.22);
+}
+#urls .result h3 a:visited { color: var(--g-visited) !important; text-shadow: none; }
+#urls .result h3 a:hover,
+#urls .result h3 a:focus-visible {
+  color: #fff !important;
+  text-decoration: underline !important;
+  text-decoration-color: var(--neon-pink) !important;
+  text-underline-offset: 3px;
+  text-shadow: 0 0 10px rgba(255, 0, 255, 0.6);
+}
+#urls .result h3 .highlight { color: inherit !important; font-weight: inherit !important; }
+
+/* Kurzer Text darunter. */
+#urls .result .content,
+#urls .result .stat,
+#urls .result p {
+  max-width: none !important;
+  margin: 0 !important;
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.98rem !important;
+  line-height: 1.55 !important;
+  overflow-wrap: anywhere !important;
+}
+#urls .result .highlight {
+  color: #fff6b0 !important;
+  font-weight: 700 !important;
+  background: transparent !important;
+  text-shadow: none !important;
+}
+#urls .result .published_date,
+#urls .result time {
+  color: var(--g-muted) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.84rem !important;
+}
+
+/* Vorschaubild rechts (Videos: links), klein und abgerundet. */
+#urls .result a.thumbnail_link {
+  float: right !important;
+  width: 6rem !important;
+  margin: 6px 0 6px 18px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(0, 255, 255, 0.25) !important;
+  background: #050510 !important;
+}
+#urls .result-videos a.thumbnail_link {
+  float: left !important;
+  width: 10rem !important;
+  margin: 4px 16px 6px 0 !important;
+}
+
+/* Suchmaschinen + "Im Cache": eine leise Zeile unter dem Treffer. */
+#urls .result .engines {
+  float: none !important;
+  clear: none !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  gap: 2px 10px !important;
+  margin: 6px 0 0 !important;
+  padding: 0 !important;
+  color: #707088 !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.76rem !important;
+  letter-spacing: 0.04em !important;
+}
+#urls .result .engines span {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  font-size: inherit !important;
+}
+#urls .result .engines svg { display: none !important; }
+#urls .result .engines a,
+#urls .result .engines a:visited {
+  color: #6fb7c2 !important;
+  text-decoration: none !important;
+}
+#urls .result .engines a:hover { color: var(--neon-yellow) !important; text-decoration: underline !important; }
+#urls .result .break { display: none !important; }
+
+/* Nachrichten/Videos/Karte bringen von SearXNG eigene Kaesten mit — weg,
+ * damit die Liste einheitlich ruhig bleibt. */
+#main_results #urls .category-videos,
+#main_results #urls .category-news,
+#main_results #urls .category-map,
+#main_results #urls .category-music,
+#main_results #urls .category-social,
+#main_results #urls .result-file {
+  border: none !important;
+  border-left: 2px solid transparent !important;
+  border-radius: 0 !important;
+  margin: 0 0 26px -16px !important;
+}
+
+/* ── 4e. Antworten, Korrekturen, Seitenleiste ───────────────────── */
+#answers {
+  margin: 0 0 24px !important;
+  padding: 14px 16px !important;
+  background: rgba(30, 30, 0, 0.45) !important;
+  border: 1px solid rgba(255, 255, 0, 0.35) !important;
+  border-left: 4px solid var(--neon-yellow) !important;
+  border-radius: 0 !important;
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
+  font-size: 1rem !important;
+  line-height: 1.55 !important;
+}
+#answers a { color: var(--g-link) !important; }
+#answers .answer-url { font-family: var(--font-mono) !important; font-size: 0.85rem !important; }
+
+#corrections {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin: 0 0 18px !important;
+  color: var(--g-muted) !important;
+  font-family: var(--font-read) !important;
+}
+#corrections h4 { margin: 0 6px 0 0 !important; padding: 0 !important; font-size: 0.95rem !important; color: var(--g-muted) !important; }
+#corrections input[type="submit"] {
+  margin: 0 !important;
+  padding: 3px 10px !important;
+  background: transparent !important;
+  border: 1px solid rgba(0, 255, 255, 0.5) !important;
+  box-shadow: none !important;
+  color: var(--g-link) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+}
+#corrections input[type="submit"]:hover { border-color: var(--neon-yellow) !important; color: var(--neon-yellow) !important; background: transparent !important; }
+
+#sidebar {
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #c8e8c8 !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.92rem !important;
+}
+#sidebar > div { margin: 0 0 14px !important; }
+#sidebar .infobox {
+  margin: 0 0 14px !important;
+  padding: 16px !important;
+  background: rgba(0, 20, 12, 0.82) !important;
+  border: 1px solid rgba(0, 255, 0, 0.4) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 14px rgba(0, 255, 0, 0.15) !important;
+  color: #d2ecd2 !important;
+  font-size: 0.95rem !important;
+  line-height: 1.5 !important;
+}
+#sidebar .infobox h2,
+#sidebar .infobox h3,
+#sidebar .infobox h4 {
+  margin: 0 0 8px !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-display) !important;
+  text-shadow: 0 0 6px rgba(0, 255, 255, 0.5);
+}
+#sidebar .infobox a { color: var(--g-link) !important; }
+#sidebar .infobox img { border-radius: 4px; }
+#sidebar details { border: none !important; }
+#sidebar details summary,
+#sidebar .title {
+  margin: 0 !important;
+  padding: 6px 0 !important;
+  color: #7fcfcf !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.86rem !important;
+  letter-spacing: 0.04em !important;
+  cursor: pointer;
+}
+#sidebar details summary:hover { color: var(--neon-yellow) !important; }
+#sidebar table { width: 100% !important; font-size: 0.86rem !important; border-collapse: collapse !important; }
+#sidebar table td { padding: 3px 6px 3px 0 !important; vertical-align: top !important; }
+#sidebar table a { color: #8fdede !important; }
+#sidebar .bar-chart-bar { background: var(--neon-cyan) !important; }
+#sidebar-end-collapsible { border-bottom: 1px solid rgba(0, 255, 255, 0.2) !important; }
+#sidebar input[type="submit"],
+#sidebar button {
+  background: transparent !important;
+  color: var(--g-link) !important;
+  border: 1px solid rgba(0, 255, 255, 0.45) !important;
+  box-shadow: none !important;
+  padding: 2px 10px !important;
+  font-size: 0.82rem !important;
+}
+#sidebar input[type="submit"]:hover,
+#sidebar button:hover { color: var(--neon-yellow) !important; border-color: var(--neon-yellow) !important; background: transparent !important; }
+#sidebar input[type="text"],
+#sidebar textarea {
+  background: #000 !important;
+  color: #c8ffc8 !important;
+  border: 1px solid rgba(0, 255, 0, 0.35) !important;
+  font-family: var(--font-mono) !important;
+}
+/* Verwandte Suchen (#suggestions): Links statt pinker Klotz-Knoepfe. */
+#suggestions input[type="submit"] {
+  padding: 2px 0 !important;
+  border: none !important;
+  text-align: left !important;
+  font-family: var(--font-read) !important;
+  font-weight: normal !important;
+  letter-spacing: 0 !important;
+}
+#suggestions input[type="submit"]:hover { text-decoration: underline !important; color: var(--neon-yellow) !important; }
+
+/* Gestoerte Suchmaschinen in der Seitenleiste: Name + Grund lesbar. */
+#engines_msg .engine-name,
+#engines_msg td:first-child { color: #9fdede !important; }
+#engines_msg .response-error,
+#engines_msg td:last-child { color: #ff9ab0 !important; }
+
+/* ── 4f. Keine Treffer / Fehler ─────────────────────────────────── */
+.dialog-error,
+.dialog-error-block,
+.dialog-warning,
+.dialog-warning-block {
+  display: block !important;
+  margin: 0 0 22px !important;
+  padding: 16px 18px !important;
+  background: rgba(40, 0, 14, 0.78) !important;
+  border: 1px solid rgba(255, 70, 110, 0.6) !important;
+  border-left: 4px solid #ff3d6e !important;
+  border-radius: 0 !important;
+  color: #ffd0da !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.98rem !important;
+  line-height: 1.55 !important;
+}
+.dialog-error h4,
+.dialog-error strong,
+.dialog-error-block h4 {
+  color: #ff7d9c !important;
+  font-family: var(--font-display) !important;
+  font-size: 1.1rem !important;
+  margin: 0 0 6px !important;
+}
+.dialog-error ul,
+.dialog-error-block ul { margin: 6px 0 0 !important; padding-left: 20px !important; }
+.dialog-error a,
+.dialog-error-block a { color: var(--g-link) !important; }
+
+/* ── 4g. Seitenwechsel ─────────────────────────────────────────── */
+#main_results #pagination {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 10px !important;
+  margin: 18px 0 0 !important;
+  padding: 0 0 8px !important;
+}
+#pagination .previous_page { order: 0 !important; }
+#pagination .numbered_pagination { order: 1 !important; }
+#pagination .next_page { order: 2 !important; }
+#pagination form { margin: 0 !important; display: inline-flex !important; }
+#pagination br { display: none !important; }
+#pagination .numbered_pagination {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  gap: 4px !important;
+}
+#pagination .numbered_pagination input[type="submit"],
+#pagination .numbered_pagination input[type="button"] {
+  min-width: 2.3rem !important;
+  height: 2.3rem !important;
+  margin: 0 !important;
+  padding: 0 6px !important;
+  background: transparent !important;
+  border: 1px solid rgba(0, 255, 255, 0.45) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 1rem !important;
+  letter-spacing: 0 !important;
+  text-decoration: none !important;
+}
+/* SearXNG unterstreicht .page_number — die Klasse sitzt auch auf dem
+ * <form>, und von dort erbt die Zahl den Strich. */
+#pagination .numbered_pagination form { padding: 0 !important; border: none !important; background: transparent !important; text-decoration: none !important; }
+#pagination .numbered_pagination input:hover { border-color: var(--neon-yellow) !important; color: var(--neon-yellow) !important; background: transparent !important; }
+#pagination .numbered_pagination input.page_number_current {
+  background: var(--neon-pink) !important;
+  border-color: var(--neon-pink) !important;
+  color: #000 !important;
+  box-shadow: 0 0 10px rgba(255, 0, 255, 0.6) !important;
+  cursor: default !important;
+}
+#pagination .next_page button,
+#pagination .previous_page button {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  height: 2.3rem !important;
+  padding: 0 14px !important;
+  background: transparent !important;
+  border: 2px solid var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 8px rgba(0, 255, 255, 0.45) !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.95rem !important;
+  letter-spacing: 0.08em !important;
+}
+#pagination .next_page button:hover,
+#pagination .previous_page button:hover {
+  background: var(--neon-cyan) !important;
+  color: #000 !important;
+}
+#pagination button svg { width: 1.1em !important; height: 1.1em !important; }
+
+/* "Nach oben"-Knopf von SearXNG: unten rechts, erscheint beim Scrollen. */
+#main_results #backToTop {
+  display: block !important;
+  position: fixed !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 18px !important;
+  z-index: 50 !important;
+  margin: 0 !important;
+  background: #000 !important;
+  border: 2px solid var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 10px rgba(0, 255, 255, 0.5) !important;
+}
+#main_results #backToTop a { color: var(--neon-cyan) !important; padding: 8px !important; }
+#main_results #backToTop:hover { border-color: var(--neon-yellow) !important; }
+
+/* Tastatur-Hinweis als letzte Zeile im Seitenwechsel (glappa-search.js
+ * setzt ihn, nur auf Geraeten mit Maus/Tastatur). */
+#glappa-keyhint {
+  flex: 1 1 100%;
+  order: 9;
+  margin: 14px 0 0 !important;
+  color: #66667c !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.8rem !important;
+  letter-spacing: 0.04em !important;
+  text-align: center !important;
+}
+#glappa-keyhint kbd {
+  display: inline-block;
+  min-width: 1.2em;
+  padding: 0 4px;
+  border: 1px solid #44445a;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #a8a8c0;
+  font-family: inherit;
+  text-align: center;
+}
+@media (hover: none), (pointer: coarse) {
+  #glappa-keyhint { display: none !important; }
+}
+
+/* Kuerzel-Hilfe von SearXNG (Taste h). */
+#vim-hotkeys-help {
+  background: rgba(0, 0, 0, 0.96) !important;
+  border: 2px solid var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 22px rgba(0, 255, 255, 0.45) !important;
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
+}
+#vim-hotkeys-help h3 { color: var(--neon-pink) !important; font-family: var(--font-display) !important; }
+#vim-hotkeys-help h4 { color: var(--neon-cyan) !important; font-family: var(--font-mono) !important; }
+#vim-hotkeys-help kbd {
+  background: transparent !important;
+  color: var(--neon-yellow) !important;
+  border: 1px solid rgba(255, 255, 0, 0.6) !important;
+  border-radius: 0 !important;
+  font-family: var(--font-mono) !important;
+  padding: 0 5px !important;
+}
+#vim-hotkeys-help a { color: var(--neon-pink) !important; }
+
+/* ═══ 5. SONDERSEITEN ═══════════════════════════════════════════════ */
+
+/* ── 5a. Bilder: Raster ueber die volle Breite ──────────────────── */
+#main_results #results.only_template_images {
+  display: grid !important;
+  grid-template-columns: 100% !important;
+  grid-template-rows: auto !important;
+  grid-template-areas: "corrections" "answers" "urls" "pagination" !important;
+  margin: 18px var(--g-pad) 0 !important;
+}
+#main_results #results.only_template_images > #sidebar { display: none !important; }
+#main_results #results.only_template_images #urls {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+  gap: 0 !important;
+}
+/* Kacheln: SearXNGs eigenes Blocksatz-Raster (feste Zeilenhoehe, Breite
+ * nach Bildformat, wie bei Google Bilder) — nur Farben und Schrift neu.
+ * KEINE festen Breiten/Hoehen setzen, sonst fuellen die Bilder ihre
+ * Kachel nicht mehr und die Aufloesung rutscht in den Text. */
+#urls article.result-images {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+#urls article.result-images .image_thumbnail {
+  border: 1px solid rgba(0, 255, 255, 0.18) !important;
+  border-radius: 0 !important;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+#urls article.result-images > a:hover .image_thumbnail,
+#urls article.result-images > a:focus-visible .image_thumbnail {
+  border-color: var(--neon-yellow) !important;
+  box-shadow: 0 0 12px var(--neon-yellow) !important;
+}
+#urls article.result-images[data-vim-selected] {
+  background: rgba(255, 0, 255, 0.18) !important;
+  border-radius: 0 !important;
+}
+#urls .result-images .image_resolution {
+  background: rgba(0, 0, 0, 0.78) !important;
+  color: var(--neon-cyan) !important;
+  border-radius: 0 !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.72rem !important;
+  padding: 2px 6px !important;
+}
+#urls .result-images span.title {
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.82rem !important;
+}
+#urls .result-images span.source {
+  color: var(--g-url) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.72rem !important;
+}
+/* Detailansicht (Klick auf ein Bild): Bild voll und unverzerrt — die
+ * native Regel zwingt sonst auch dem Detailbild 130px Hoehe auf. */
+html body .detail img,
+html body .detail .result-images-source img {
+  width: auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 80vh !important;
+  object-fit: contain !important;
+  display: block !important;
+  margin: 0 auto !important;
+}
+html body #results .detail {
+  background: rgba(0, 0, 0, 0.96) !important;
+  border-left: 2px solid var(--neon-cyan) !important;
+}
+
+/* Kein Bild laeuft aus seinem Kasten. */
+#urls img, #sidebar img, #results img { max-width: 100% !important; }
+
+/* ── 5b. Footer: eine schlanke Zeile ────────────────────────────────
+ * Statt pinkem Balken + vier Zeilen Kleingedrucktem nur noch:
+ *   ★ glappa search · ohne Tracking · Info ▾
+ * glappa-search.js packt den SearXNG-Text (Version, Quellcode, Bugtracker,
+ * Instanzen) in ein <details>, das sich mit Klick auf "Info" aufklappt.
+ * Ohne JavaScript steht der Originaltext klein und gedimmt da. */
+footer {
+  box-sizing: border-box !important;   /* Ursache des Scrollbalkens: width 100% + padding */
+  width: 100% !important;
+  min-height: 0 !important;
+  margin-top: 40px !important;
+  padding: 12px 12px 14px !important;
+  background: rgba(0, 0, 0, 0.7) !important;
+  border-top: 1px solid rgba(255, 0, 255, 0.4) !important;
+  color: #8a7a96 !important;
+  text-align: center !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.8rem !important;
+  letter-spacing: 0.05em !important;
+  line-height: 1.6 !important;
+}
+footer::before { content: none !important; display: none !important; }
+footer p { margin: 0 !important; font-size: inherit !important; }
+footer a { color: #6fc6cf !important; text-decoration: none !important; }
+footer a:hover { color: var(--neon-yellow) !important; text-decoration: underline !important; }
+body.index_endpoint footer { margin-top: 0 !important; }
+
+footer .glappa-footinfo summary {
+  display: inline !important;
+  list-style: none !important;
+  cursor: pointer;
+}
+footer .glappa-footinfo summary::-webkit-details-marker { display: none; }
+footer .glappa-footbrand { color: #c07ac0; }
+footer .glappa-footlink {
+  color: #6fc6cf;
+  text-decoration: underline;
+  text-decoration-color: rgba(111, 198, 207, 0.45);
+  text-underline-offset: 3px;
+}
+footer .glappa-footlink::after { content: " ▾"; }
+footer .glappa-footinfo[open] .glappa-footlink::after { content: " ▴"; }
+footer .glappa-footinfo summary:hover .glappa-footlink { color: var(--neon-yellow); text-decoration-color: currentColor; }
+footer .glappa-footinfo > p {
+  margin: 8px auto 0 !important;
+  max-width: 44rem;
+  color: #8a7a96 !important;
+  animation: g-fade 0.25s both;
+}
+
+/* ── 5c. Einstellungen & Info: Grundlesbarkeit ──────────────────── */
+/* SearXNG-Bildlogo oben auf Einstellungen/Info -> Glappa-Schriftzug. */
+main.page_with_header img.logo { display: none !important; }
+main.page_with_header > a:has(> img.logo) { text-decoration: none !important; }
+main.page_with_header > a:has(> img.logo)::before {
+  content: "★ GLAPPA SEARCH";
+  display: inline-block;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 1.6rem;
+  letter-spacing: 0.1em;
+  color: var(--neon-pink);
+  text-shadow: 1px 1px 0 #cc00aa, 2px 2px 0 #660055, 0 0 12px var(--neon-pink);
+}
+#main_preferences,
+#main_about,
+#main_stats {
+  font-family: var(--font-read) !important;
+  color: #d0f0d0 !important;
+  padding-top: 56px !important;
+}
+#main_preferences h1,
+#main_about h1,
+#main_stats h1 {
+  color: var(--neon-pink) !important;
+  font-family: var(--font-display) !important;
+  text-shadow: 0 0 10px var(--neon-pink);
+}
+#main_preferences a,
+#main_about a,
+#main_stats a { color: var(--g-link) !important; }
+
+/* Design-Umschalter (glappa-theme.js) in der Zeile "Designstil". */
 #glappa-theme-select {
   border: 2px outset var(--neon-cyan) !important;
   background: #000 !important;
@@ -1098,4 +1438,153 @@ html body .detail img {
 #glappa-theme-select:hover {
   border-color: var(--neon-yellow) !important;
   box-shadow: 0 0 10px var(--neon-yellow) !important;
+}
+
+/* ═══ RESPONSIV ═════════════════════════════════════════════════════ */
+
+/* Mittelbreit: keine Seitenleiste neben den Treffern. Infobox steht
+ * ueber den Treffern, Suchmaschinen-Meldungen darunter. */
+@media (max-width: 1179px) {
+  #main_results #results {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    max-width: var(--g-col) !important;
+  }
+  #main_results #results > #corrections { order: 0 !important; }
+  #main_results #results > #answers     { order: 1 !important; }
+  #main_results #results > #sidebar     { display: contents !important; }
+  #main_results #results #infoboxes     { order: 2 !important; margin-bottom: 22px !important; }
+  #main_results #results > #urls        { order: 3 !important; }
+  #main_results #results > #pagination  { order: 4 !important; }
+  #main_results #results #suggestions,
+  #main_results #results #search_url,
+  #main_results #results #engines_msg,
+  #main_results #results #apis,
+  #main_results #results #sidebar-end-collapsible { order: 6 !important; margin-top: 18px !important; }
+  #main_results #results #sidebar-end-collapsible { display: none !important; }
+}
+
+/* Schmal (Handy, Firefox in einer VM mit ~620px): Logo weg, Suchleiste
+ * ueber die volle Breite zwischen HOME und Einstellungen, Tabs scrollen
+ * seitlich wie bei Google mobil. */
+@media (max-width: 800px) {
+  :root { --g-pad: 12px; --g-bar-h: 44px; }
+  #main_results #search {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-areas: "search" "tabs" "filters" !important;
+    padding: 10px var(--g-pad) 0 !important;
+  }
+  #main_results #search_logo { display: none !important; }
+  #main_results #search_view {
+    width: auto !important;
+    margin: 0 44px 0 calc(var(--g-home) + 10px) !important;
+  }
+  body.results_endpoint #glappa-home { top: calc(10px + (var(--g-bar-h) - 36px) / 2) !important; }
+  body.results_endpoint #links_on_top { top: calc(10px + (var(--g-bar-h) - 26px) / 2) !important; right: 10px !important; }
+  /* Nur das Zahnrad passt neben die Leiste; "Ueber" steht im Footer-Info. */
+  body.results_endpoint #links_on_top .link_on_top_about { display: none !important; }
+  #main_results #categories {
+    margin: 4px calc(-1 * var(--g-pad)) 0 !important;
+    padding: 0 var(--g-pad) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  #main_results #categories::-webkit-scrollbar { display: none; }
+  #main_results #categories_container { flex-wrap: nowrap !important; width: max-content !important; }
+  html body #categories button.category_button { padding: 8px 9px 7px !important; font-size: 0.95rem !important; }
+  #main_results .search_filters {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+    padding: 6px 0 8px !important;
+  }
+  #main_results #results,
+  #main_results #results.only_template_images {
+    margin: 16px var(--g-pad) 0 !important;
+    max-width: none !important;
+  }
+  #urls article.result:not(.result-images),
+  #main_results #urls .category-videos,
+  #main_results #urls .category-news {
+    margin: 0 0 22px -10px !important;
+    padding-left: 8px !important;
+  }
+  #urls .result h3 { font-size: 1.14rem !important; }
+  #urls .result a.thumbnail_link { width: 5.2rem !important; margin-left: 12px !important; }
+  #urls .result-videos a.thumbnail_link { width: 7.5rem !important; margin: 4px 12px 6px 0 !important; }
+  #main_index { padding-top: 64px !important; }
+  #main_index .search_box { height: 54px; }
+}
+@media (max-width: 420px) {
+  #glappa-home .ghome-text { display: none !important; }
+  #main_index #glappa-home, body.index_endpoint #glappa-home { padding: 0 10px !important; }
+  #q { font-size: 1.1rem !important; padding: 0 10px !important; }
+  #send_search { width: 48px !important; }
+  #clear_search { width: 36px !important; }
+}
+
+/* ═══ 6. BEWEGUNG ═══════════════════════════════════════════════════ */
+
+/* Uebergang Start -> Ergebnisse: beim Absenden blendet der Titel aus und
+ * oben laeuft ein Ladebalken; auf der Ergebnisseite gleiten Kopfzeile und
+ * Treffer weich herein. (Bewusst KEIN @view-transition: Chrome brach den
+ * seitenuebergreifenden Uebergang auf der Ergebnisseite im Test jedes Mal
+ * ab und meldete "Transition was skipped" als Konsolenfehler.) */
+#main_results #search { animation: g-slide 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes g-slide { from { opacity: 0.4; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+
+/* Ladebalken oben, solange die Suche laeuft (Metasuche braucht 1-3 s). */
+#glappa-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100000;
+  height: 3px;
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--neon-pink), var(--neon-cyan), var(--neon-yellow));
+  box-shadow: 0 0 10px var(--neon-cyan), 0 0 4px var(--neon-pink);
+}
+html.glappa-loading #glappa-progress {
+  opacity: 1;
+  animation: g-progress 6s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+}
+html.glappa-loading #send_search { animation: g-pulse 0.9s ease-in-out infinite alternate; }
+html.glappa-loading #main_index .index::before { opacity: 0.35; transform: translateY(-6px); }
+
+@keyframes g-progress { from { width: 0; } to { width: 92%; } }
+@keyframes g-pulse { from { background: var(--neon-pink); } to { background: var(--neon-yellow); } }
+@keyframes g-drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes g-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes g-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Treffer blenden nacheinander ein (nur die ersten zehn gestaffelt). */
+#urls > article.result:not(.result-images),
+#urls > .dialog-error,
+#answers,
+#corrections { animation: g-rise 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+#urls > article.result:nth-of-type(2)  { animation-delay: 0.03s; }
+#urls > article.result:nth-of-type(3)  { animation-delay: 0.06s; }
+#urls > article.result:nth-of-type(4)  { animation-delay: 0.09s; }
+#urls > article.result:nth-of-type(5)  { animation-delay: 0.12s; }
+#urls > article.result:nth-of-type(6)  { animation-delay: 0.15s; }
+#urls > article.result:nth-of-type(7)  { animation-delay: 0.18s; }
+#urls > article.result:nth-of-type(8)  { animation-delay: 0.21s; }
+#urls > article.result:nth-of-type(9)  { animation-delay: 0.24s; }
+#urls > article.result:nth-of-type(n+10) { animation-delay: 0.27s; }
+#sidebar,
+#urls > article.result-images { animation: g-fade 0.4s 0.08s both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001s !important;
+  }
+  html.glappa-loading #glappa-progress { width: 92%; }
 }
