@@ -123,9 +123,10 @@ export function loslassen(r) {
 }
 /* Gemeinsame Zwischenablage. In der VM braucht sie spice-vdagent: Glappa-Linux (64-Bit) hat es,
  * in Mint, Ubuntu und Debian installiert man es nach.
- * PC -> VM nur bei Strg+V (auch mit Umschalt): die VM kann die Zwischenablage des PCs also nicht belauschen.
- *   Den Text holt das gewoehnliche Einfuegen des Browsers in ein verstecktes Feld, das braucht keine
- *   Erlaubnis. Danach bekommt die VM den Text und erst dann ihr Strg+V.
+ * PC -> VM nur bei Strg+V (auch mit Umschalt) und Rechtsklick auf ein Terminal: die VM kann die Zwischenablage
+ *   des PCs also nicht belauschen. Den Text holt das gewoehnliche Einfuegen des Browsers in ein verstecktes Feld,
+ *   das braucht keine Erlaubnis. Danach bekommt die VM den Text und erst dann ihr Strg+V. In einem Terminal
+ *   (on.terminal) bekommt sie Strg+Umschalt+V: dort fuegt erst das ein, Strg+V allein waere ein Steuerzeichen.
  * VM -> PC, sobald in der VM etwas kopiert wird und man gerade in ihr ist. */
 const warte = ms => new Promise(r => setTimeout(r, ms));
 /* Der Text fuer QEMU, als zlib-Strom mit ordentlichem Ende (ungepackte Bloecke, Adler-32). noVNC laesst
@@ -181,6 +182,8 @@ function videoweg(r, RFB, geht) {
 	f.lege = () => Object.assign(flaeche.style, { left: unten.offsetLeft + "px", top: unten.offsetTop + "px", width: unten.offsetWidth + "px", height: unten.offsetHeight + "px", clipPath: unten.style.clipPath });
 	unten.after(flaeche);
 	new ResizeObserver(f.lege).observe(unten);
+	/* Stellt die VM ihre Groesse um, passt das Video nicht mehr darauf: weg damit, bis eins in der neuen Groesse kommt */
+	new MutationObserver(() => { flaeche.hidden = true; }).observe(unten, { attributes: true, attributeFilter: ["width", "height"] });
 	function bild(b, neu, w, h) {
 		if (neu) {
 			lauf++;
@@ -188,12 +191,24 @@ function videoweg(r, RFB, geht) {
 			let i = 0;
 			while (i < b.length - 8 && !(b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 31) === 7)) i++;   /* Profil und Stufe stehen im SPS */
 			const codec = "avc1." + [b[i + 4], b[i + 5], b[i + 6]].map(x => x.toString(16).padStart(2, "0")).join("");
+			/* Die Flaeche ist so gross wie das Bild von noVNC, dann liegen beide Punkt fuer Punkt aufeinander. Das Video ist oft
+			 * groesser (QEMU kodiert seine ganze Zeichenflaeche, z. B. 832 Punkte breit bei 819 sichtbaren, oder noch die vor dem
+			 * Umstellen der Groesse) und manchmal eine Zeile kleiner: es kommt 1:1 hinein, was darueber hinausgeht, faellt weg.
+			 * Gestaucht waere alles darin zu klein und laege nicht mehr unter den Rahmen der Seite. Zuerst das Bild von noVNC
+			 * hinein, so bleibt am Rand nichts schwarz. Hat sich die Groesse seit dem Anfang dieses Videos geaendert, gilt es nicht. */
+			const vw = w, vh = h, fw = unten.width, fh = unten.height;
+			let erst = true;
 			dec = new VideoDecoder({ error: kaputt, output(v) {
-				if (flaeche.width !== v.displayWidth || flaeche.height !== v.displayHeight) { flaeche.width = v.displayWidth; flaeche.height = v.displayHeight; }
-				ctx.drawImage(v, 0, 0);
+				const passt = unten.width === fw && unten.height === fh;
+				if (passt) {
+					if (flaeche.width !== fw || flaeche.height !== fh) { flaeche.width = fw; flaeche.height = fh; erst = true; }
+					if (erst) { ctx.drawImage(unten, 0, 0); erst = false; }
+					const sw = Math.min(vw, fw, v.displayWidth), sh = Math.min(vh, fh, v.displayHeight);
+					ctx.drawImage(v, 0, 0, sw, sh, 0, 0, sw, sh);
+				}
 				v.close();
 				f.bilder++;
-				if (flaeche.hidden) { flaeche.hidden = false; f.lege(); }
+				if (passt && flaeche.hidden) { flaeche.hidden = false; f.lege(); }
 				weiter();
 			} });
 			dec.configure({ codec, codedWidth: w, codedHeight: h, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
@@ -253,7 +268,7 @@ function tonweg(r) {
 		return true;
 	};
 }
-function ablage(box, r) {
+function ablage(box, r, on) {
 	const feld = Object.assign(document.createElement("textarea"), { className: "ablage", tabIndex: -1, ariaHidden: "true" });
 	box.append(feld);
 	const gedrueckt = new Set();          /* welche Tasten der Mensch wirklich haelt */
@@ -293,14 +308,30 @@ function ablage(box, r) {
 		if (e.code !== "KeyV" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
 		vweg = true;
 		e.stopPropagation();                  /* noVNC soll das V nicht schicken, der Browser fuegt ins Feld ein */
-		if (e.repeat || offen !== null) { e.preventDefault(); if (!e.repeat) hinein("", e.shiftKey); return; }
-		const n = ++lauf, umschalt = e.shiftKey;
+		const umschalt = e.shiftKey || on.terminal?.() > 0;
+		if (e.repeat || offen !== null) { e.preventDefault(); if (!e.repeat) hinein("", umschalt); return; }
+		const n = ++lauf;
 		feld.focus({ preventScroll: true });
 		feld.onpaste = p => { p.preventDefault(); p.stopPropagation(); hinein(p.clipboardData.getData("text/plain"), umschalt); };
 		setTimeout(() => { if (n === lauf) hinein("", umschalt); }, 200);   /* nichts zum Einfuegen da: dann nur Strg+V */
 	}, true);
 	box.addEventListener("keyup", e => { taste(e); if (e.code === "KeyV" && vweg) { vweg = false; e.stopPropagation(); } }, true);
 	box.addEventListener("pointerdown", () => { if (offen !== null) raus(); }, true);
+	/* Rechtsklick auf ein Terminal fuegt ein, was auf dem PC kopiert ist (wie in PuTTY). Den Text gibt der Browser nur her,
+	 * wenn man zustimmt: Firefox zeigt dafuer an der Maus "Einfuegen", Chrome fragt beim ersten Mal. Hat die VM das
+	 * Neuere, nimmt sie ihr eigenes. Den Klick selbst bekommt sie dort nicht. on.terminal(e, true) holt das Fenster nach
+	 * vorn und sagt, wie lange es dauert, bis die VM das weiss. */
+	for (const art of ["mousedown", "mouseup"]) box.addEventListener(art, e => { if (e.button === 2 && on.terminal?.(e) > 0) { e.stopPropagation(); e.preventDefault(); } }, true);
+	box.addEventListener("contextmenu", async e => {
+		const vorn = on.terminal?.(e, true);
+		if (!(vorn > 0)) return;
+		e.stopPropagation();
+		e.preventDefault();
+		let text = "";
+		if (offen === null) try { text = await navigator.clipboard.readText(); } catch { return; }   /* abgelehnt: nichts */
+		await warte(vorn - 1);
+		hinein(text, true);
+	}, true);
 	/* Auf dem PC weitergemacht: was dort kopiert wird, ist ab jetzt das Neuere */
 	const weg = () => { gedrueckt.clear(); offen = null; };
 	addEventListener("blur", weg);
@@ -356,7 +387,7 @@ export async function schirm(box, url, on, qemu) {
 		bios();
 	}
 	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht); }
-	ablage(box, r);
+	ablage(box, r, on);
 	r.addEventListener("connect", () => on.an?.());
 	r.addEventListener("disconnect", e => on.weg?.(e.detail?.clean));
 	return r;

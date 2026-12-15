@@ -1381,6 +1381,18 @@ async function verbinde(m, frisch) {
 	m.rfb = await wirt(m.c).bild(box, m.c.id, {
 		ruhe: frisch ? 15000 : 0,
 		mass: (w, h) => schirmgroesse(m, w, h),
+		/* Ist das Fenster vorn (ohne e) oder das unter der Maus ein Terminal? 0: nein. vor: dann kommt es nach vorn,
+		 * die Zahl ist 1 + so viele ms, bis die VM das weiss */
+		terminal(e, vor) {
+			const d = m.desk;
+			if (!e) return +!!d.terms?.has(d.active);
+			const r = d.el.getBoundingClientRect(), x = e.clientX - r.left - d.el.clientLeft, y = e.clientY - r.top - d.el.clientTop;
+			const f = d.alle?.findLast(f => f.id && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
+			if (!f || !d.terms?.has(f.id)) return 0;
+			if (!vor || f.id === d.active) return 1;
+			ctl(m, "wm fokus 0 " + f.id);
+			return 121;
+		},
 		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
@@ -2165,6 +2177,9 @@ function desks(m, line) {
 	else if (m.legt && !d.gemeldet && art !== d.art) ctl(m, "wm lay " + d.art), d.gelegt = Date.now();   /* ihr dwm faengt gerade erst an: es gilt, was hier eingestellt ist */
 	else if (m.legt && d.gemeldet && art !== d.art && Date.now() - d.gelegt > 800) anordnen(art);
 	d.list = rest.map(x => { const [id, i, kind, ...t] = x.split(" "); return { id: +id, i: +i + m.ab, floating: kind[0] === "~", mini: kind[1] === "_", title: t.join(" ") || "Fenster" }; });
+	/* Terminals heissen am Anfang und nach jedem Befehl "Terminal ~" (etc/glappa/bashrc), waehrend eines Befehls wie er.
+	 * Einmal Terminal, immer Terminal: dort fuegen Strg+V und Rechtsklick ein (turbo.js ablage) */
+	d.terms = new Set(d.list.filter(w => d.terms?.has(w.id) || /^Terminal\b/.test(w.title)).map(w => w.id));
 	const neu = d.gemeldet && d.list.find(w => !old.has(w.id));   /* beim ersten Mal sind alle neu: dann nicht springen */
 	d.gemeldet = true;
 	zuhause(m);

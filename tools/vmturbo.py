@@ -39,7 +39,7 @@ Platten (qcow2) und ISOs liegen in ~/glappa-vms, unter Windows mit WSL dort in W
 in basis/NAME-FASSUNG/ (glappa64.qcow2, vmlinuz, initramfs), die neueste Fassung steht in basis/NAME.aktuell,
 welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kernel passen).
 QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket."""
-import hashlib, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request
+import gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request
 
 WIN = sys.platform == 'win32'
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
@@ -65,8 +65,17 @@ def lauf(argv, **kw):
     return subprocess.run(argv, capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0, **kw)
 
 
-def holen(url, timeout=30):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'glappa-vm'}), timeout=timeout, context=TLS)
+def holen(url, timeout=30, ab=0):
+    """ab: erst ab diesem Byte (ein abgebrochener Download geht dort weiter)"""
+    kopf = {'User-Agent': 'glappa-vm', **({'Range': f'bytes={ab}-'} if ab else {})}
+    return urllib.request.urlopen(urllib.request.Request(url, headers=kopf), timeout=timeout, context=TLS)
+
+
+def lesen(url):
+    """Eine kleine Textdatei. Manche Server packen sie mit gzip, auch ungefragt"""
+    with holen(url, 15) as r:
+        b = r.read()
+    return (gzip.decompress(b) if b[:2] == b'\x1f\x8b' else b).decode('utf-8', 'replace')
 
 
 def ram_hier():
@@ -154,31 +163,37 @@ class Wirt:
 
 
 # ── Betriebssysteme: immer die neueste Fassung von der offiziellen Quelle, gegen ihre SHA-256 geprueft ──
-def neueste(url, muster, nur=lambda v: True):
-    vs = {v for v in re.findall(muster, holen(url).read().decode('utf-8', 'replace')) if nur(v)}
-    return max(vs, key=lambda v: [int(x) for x in v.split('.')])
+# Je System: Server (der offizielle zuerst, dahinter Spiegel), Muster der Ordner je Fassung (None: es gibt nur die aktuelle),
+# welche davon in Frage kommen, Datei mit den Pruefsummen, Name des Abbilds. Antwortet ein Server gerade nicht oder bricht
+# mittendrin ab, geht es beim naechsten weiter, an derselben Stelle.
+QUELLEN = {
+    'mint': (['https://pub.linuxmint.io/stable/', 'https://mirrors.edge.kernel.org/linuxmint/stable/', 'https://ftp.fau.de/mint/iso/stable/',
+              'https://mirror.netcologne.de/linuxmint/iso/stable/', 'https://mirrors.kernel.org/linuxmint/stable/'],
+             r'href="(\d+(?:\.\d+)*)/"', None, 'sha256sum.txt', r'linuxmint-[\d.]+-xfce-64bit\.iso'),
+    'ubuntu': (['https://releases.ubuntu.com/'], r'href="(\d\d\.04(?:\.\d+)?)/"', lambda v: int(v[:2]) % 2 == 0,   # nur LTS: gerades Jahr, April
+               'SHA256SUMS', r'ubuntu-[\d.]+-desktop-amd64\.iso'),
+    'debian': (['https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/'], None, None, 'SHA256SUMS', r'debian-live-[\d.]+-amd64-xfce\.iso'),
+}
+nummern = lambda v: [int(x) for x in re.findall(r'\d+', v)]
 
 
 def quelle(art):
-    """(url, sha256, dateiname) des Abbilds"""
+    """([urls], sha256, dateiname) des Abbilds, die urls in der Reihenfolge, in der man es versucht"""
     if art in FERTIG:
         name = f'{art}-{FERTIG[art][0]}.tar'
-        return FERTIG_VON + name, FERTIG[art][1], name
-    if art == 'mint':
-        v = neueste('https://mirrors.kernel.org/linuxmint/stable/', r'href="(\d+(?:\.\d+)*)/"')
-        basis, summen, muster = f'https://mirrors.kernel.org/linuxmint/stable/{v}/', 'sha256sum.txt', r'linuxmint-[\d.]+-xfce-64bit\.iso'
-    elif art == 'ubuntu':                # nur LTS: gerades Jahr, April
-        v = neueste('https://releases.ubuntu.com/', r'href="(\d\d\.04(?:\.\d+)?)/"', lambda v: int(v[:2]) % 2 == 0)
-        basis, summen, muster = f'https://releases.ubuntu.com/{v}/', 'SHA256SUMS', r'ubuntu-[\d.]+-desktop-amd64\.iso'
-    elif art == 'debian':
-        basis, summen, muster = 'https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/', 'SHA256SUMS', r'debian-live-[\d.]+-amd64-xfce\.iso'
-    else:
-        raise ValueError(art)
-    for z in holen(basis + summen).read().decode().splitlines():
-        m = re.fullmatch(r'([0-9a-f]{64})\s+\*?(' + muster + ')', z.strip())
-        if m:
-            return basis + m[2], m[1], m[2]
-    raise ValueError('nichts gefunden')
+        return [FERTIG_VON + name], FERTIG[art][1], name
+    server, ordner, nur, summen, muster = QUELLEN[art]
+    fehler = ValueError('nichts gefunden')
+    for i, s in enumerate(server):
+        try:
+            v = max({v for v in re.findall(ordner, lesen(s)) if not nur or nur(v)}, key=nummern) + '/' if ordner else ''
+            for z in lesen(s + v + summen).splitlines():
+                m = re.fullmatch(r'([0-9a-f]{64})\s+\*?(' + muster + ')', z.strip())
+                if m:
+                    return [x + v + m[2] for x in server[i:] + server[:i]], m[1], m[2]
+        except (OSError, ValueError, http.client.HTTPException) as e:     # dieser antwortet gerade nicht: der naechste
+            fehler = e
+    raise fehler
 
 
 def cd_abbild(ziel, dateien):
@@ -475,19 +490,50 @@ class Turbo:
     def holen(self, art):
         z = self.laden[art]
         try:
-            url, sha, name = quelle(art)
+            try:
+                urls, sha, name = quelle(art)
+            except (OSError, ValueError, http.client.HTTPException):
+                # Kein Server antwortet: Liegt das System schon hier (geprueft, als es kam), reicht das, die neueste Fassung
+                ordner, muster = self.wirt.p('iso'), QUELLEN.get(art, [None] * 5)[4]
+                da = sorted((f for f in os.listdir(ordner) if re.fullmatch(muster, f)), key=nummern) if muster and os.path.isdir(ordner) else []
+                if not da:
+                    raise
+                z.update(teil=None, fertig=da[-1])
+                return
             ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
             if os.path.exists(ziel) or (self.fassung(art) if art in BASEN else art in FERTIG and self.eigenes()):
                 z.update(teil=None, fertig=name)
                 return
             h, teil = hashlib.sha256(), ziel + '.teil'
-            with holen(url, 60) as r, open(teil, 'wb') as f:
-                z['ganz'] = int(r.headers.get('Content-Length') or 0)
-                while b := r.read(1 << 20):
-                    f.write(b)
-                    h.update(b)
-                    z['teil'] += len(b)
+            if os.path.exists(teil):              # vom letzten Mal abgebrochen: es geht dort weiter
+                with open(teil, 'rb') as f:
+                    while b := f.read(1 << 20):
+                        h.update(b)
+            with open(teil, 'ab') as f:
+                z['teil'], fehler = f.tell(), None
+                for url in urls * 3:              # jeder Server bis zu dreimal, immer ab da, wo es abbrach
+                    try:
+                        with holen(url, 60, f.tell()) as r:
+                            if f.tell() and r.status != 206:   # der kann nicht mittendrin anfangen: von vorn
+                                f.seek(0)
+                                f.truncate()
+                                h, z['teil'] = hashlib.sha256(), 0
+                            z['ganz'] = f.tell() + int(r.headers.get('Content-Length') or 0)
+                            while b := r.read(1 << 20):
+                                f.write(b)
+                                h.update(b)
+                                z['teil'] += len(b)
+                        if f.tell() >= z['ganz']:
+                            break
+                        fehler = OSError('die Verbindung brach ab')
+                    except (OSError, http.client.HTTPException) as e:   # auch: mittendrin abgerissen
+                        if getattr(e, 'code', 0) == 416:   # schon alles da, die Pruefsumme sagt, ob es stimmt
+                            break
+                        fehler = e
+                    time.sleep(2)
+                else:
+                    raise OSError(f'kein Server liefert es gerade, es geht beim nächsten Versuch weiter ({fehler})')
             if h.hexdigest() != sha:
                 os.remove(teil)
                 raise ValueError('Prüfsumme stimmt nicht, nichts übernommen')

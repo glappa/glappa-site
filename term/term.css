@@ -298,7 +298,8 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 @media (prefers-reduced-motion: reduce) { .card .os { transition: none; } }
 
 /* ── Tag 2: deine Rechner. Oben Reiter (Uebersicht, je laufende VM ihre Shell, +), darunter die Seite ── */
-.vmwin { display: flex; flex-direction: column; }
+.vmwin { display: flex; flex-direction: column; user-select: none; }   /* wie ein Programm: Klicks markieren nichts. Eingabefelder und Befehle (code) schon */
+.vmwin :is(input, textarea) { user-select: text; }
 .reiter { flex: none; display: flex; overflow-x: auto; scrollbar-width: none; background: var(--grund); border-bottom: 1px solid var(--g5); }
 .reiter button { flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 3px 12px; font: inherit; font-size: 14px; line-height: 20px; color: var(--neon-green); background: none; border: 0; border-right: 1px solid var(--g3); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reiter button:hover, .reiter button:focus-visible { background: var(--g3); outline: 0; }
