@@ -601,7 +601,7 @@ async function editfast(c, auf = "Allgemein") {
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
 	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
 		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat ? "ort" : "utc", boot: "platte", firmware: "bios", cache: "writeback", hz: 0, pin: "", durch: "" };
-	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", ...(c.hw || {}) };
+	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", lan: true, ...(c.hw || {}) };
 	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
 	const nachher = m ? klein(" gilt ab dem nächsten Einschalten") : "";
 	const fest = (text, warum) => [text, klein(" " + warum)];
@@ -741,6 +741,8 @@ async function editfast(c, auf = "Allgemein") {
 			anon ? null : ["MAC-Adresse", mac, " ", button("Neu", () => { mac.value = zufallsmac(); }, "leise"), nachher],
 			["Kabel eingesteckt", make("label", "haken", kabel, m ? " gilt sofort" : " (geht, wenn sie läuft)")],
 			["Anschluss", anon ? "nur über Tor, eine Firewall sperrt alles andere" : "über deinen PC (NAT), volles Internet"],
+			["Abgeschottet", "an diesen PC und andere VMs kommt sie nicht", klein(" (ein Filter vor QEMUs NAT, auch über 10.0.2.2 nicht)")],
+			["Lokales Netz", ...(anon ? fest("gesperrt", "sie kommt nur ins Internet") : [haken("lan", "Geräte im lokalen Netz erreichbar (Router, NAS, Drucker)"), nachher])],
 			["IP-Adresse", "10.0.2.15/24", klein(" (per DHCP)")],
 			anon ? ["DNS", "macht Tor, die VM selbst fragt niemanden"] : basis ? ["DNS", "in der VM, verschlüsselt", klein(" (unbound, per TLS an Quad9 und Mullvad)")]
 				: ["Router und DNS", "10.0.2.2 und 10.0.2.3", klein(" (QEMU spielt sie)")],
@@ -781,7 +783,7 @@ async function editfast(c, auf = "Allgemein") {
 		hw.mac = macneu;
 		hw.hz = +hw.hz;
 		const neu = {};
-		for (const [k, v] of Object.entries(hw)) if (k !== "pinart" && v !== (k in STD ? STD[k] : { ton: true, ordner: false, seriell: false, mac: "" }[k])) neu[k] = v;
+		for (const [k, v] of Object.entries(hw)) if (k !== "pinart" && v !== (k in STD ? STD[k] : { ton: true, ordner: false, seriell: false, mac: "", lan: true }[k])) neu[k] = v;
 		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked, hw: neu, notiz: notiz.value.trim() });
 		if (!basis) c.iso = cdwahl.value || undefined;
 		if (!anon) { c.ports = ports.value.split(/[^0-9]+/).filter(Boolean).map(Number); oeffne(m, c); }

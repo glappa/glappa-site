@@ -5,7 +5,8 @@
 
 Ein Browser darf weder lauschen noch rohe Verbindungen aufbauen. Das macht dieses Programm
 fuer ihn, mehr nicht, und es braucht nur Python, keine Admin-Rechte:
-  * Die VM kommt mit TCP ueberall hin: https, ssh, git, Geraete im eigenen Netz.
+  * Die VM kommt mit TCP ueberall hin: https, ssh, git, Geraete im eigenen Netz. Nur nicht an
+    diesen PC selbst (gesperrt()): dort lauschen dieses Programm und QMP/VNC der schnellen VMs.
   * Jeder Port, auf dem in der VM jemand lauscht, ist unter der Adresse dieses PCs offen,
     auf allen Geraeten im lokalen Netz. Schliesst sich die VM, ist alles wieder zu.
 
@@ -15,7 +16,7 @@ lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche e
 
 Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
 Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
-import base64, hashlib, http.server, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
+import base64, hashlib, http.server, ipaddress, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
 
 PORT = 8087
 WIN = sys.platform == 'win32'
@@ -95,6 +96,74 @@ def anschluss():
     return _anschluss[1]
 
 
+_eigen, _eigen_lock = (-1e9, frozenset(), ()), threading.Lock()
+
+
+def eigen(lan):
+    """Adressen dieses PCs und die Netze seiner virtuellen Karten (WSL, Docker, VirtualBox), ausser dem Netz, in dem lan
+    liegt (haengt der PC ueber einen virtuellen Switch am Router). Hoechstens jede Minute neu nachgesehen."""
+    global _eigen
+    with _eigen_lock:
+        if time.monotonic() - _eigen[0] < 60:
+            return _eigen[1:]
+        adr, netze = set(), []
+        try:
+            adr |= {ipaddress.ip_address(a[4][0].split('%')[0]) for a in socket.getaddrinfo(socket.gethostname(), None)}
+        except (OSError, ValueError):
+            pass
+        if WIN:
+            cmd = "Get-NetIPAddress | ForEach-Object { $_.InterfaceAlias + '|' + $_.IPAddress + '|' + $_.PrefixLength }"
+            out = subprocess.run(['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + cmd], capture_output=True,
+                                 creationflags=subprocess.CREATE_NO_WINDOW).stdout.decode('utf-8', 'replace')
+            for z in out.splitlines():
+                t = z.strip().rsplit('|', 2)
+                try:
+                    a = ipaddress.ip_address(t[1].split('%')[0])
+                    adr.add(a)
+                    if VIRTUELL.search(t[0].lower()):
+                        netze.append(ipaddress.ip_network(f'{a}/{t[2]}', strict=False))
+                except (IndexError, ValueError):
+                    pass
+        elif sys.platform.startswith('linux'):
+            try:
+                ip = None
+                for z in open('/proc/net/fib_trie'):
+                    if '|--' in z:
+                        ip = z.split()[-1]
+                    elif '/32 host LOCAL' in z and ip:
+                        adr.add(ipaddress.ip_address(ip))
+                for z in open('/proc/net/route').read().splitlines()[1:]:
+                    t = z.split()
+                    if VIRTUELL.search(t[0]) or t[0].startswith('br-'):
+                        ziel, maske = (ipaddress.ip_address(int.from_bytes(bytes.fromhex(x), 'little')) for x in (t[1], t[7]))
+                        netze.append(ipaddress.ip_network(f'{ziel}/{maske}', strict=False))
+                adr |= {ipaddress.ip_address(bytes.fromhex(z.split()[0])) for z in open('/proc/net/if_inet6')}
+            except (OSError, ValueError, IndexError):
+                pass
+        try:
+            netze = [n for n in netze if ipaddress.ip_address(lan) not in n]
+        except ValueError:
+            pass
+        _eigen = (time.monotonic(), frozenset(adr), tuple(netze))
+        return _eigen[1:]
+
+
+def gesperrt(ip, lan):
+    """Darf eine VM im Browser nicht hin? Gesperrt ist dieser PC selbst, also das, was nur er erreicht: 127.0.0.1 (dort lauschen
+    dieses Programm und, weitergereicht von WSL, QMP und VNC der schnellen VMs: wer QMP hat, steuert den PC), seine Adressen,
+    seine virtuellen Netze (WSL, Docker), dazu link-local und Multicast. Das lokale Netz bleibt offen."""
+    try:
+        a = ipaddress.ip_address(ip.split('%')[0])
+    except ValueError:
+        return True
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.is_loopback or a.is_unspecified or a.is_link_local or a.is_multicast or a.is_reserved:
+        return True
+    adr, netze = eigen(lan)
+    return a in adr or any(a in n for n in netze)
+
+
 def dns(q):
     """Antwort auf eine DNS-Anfrage der VM. Gefragt wird das Betriebssystem dieses PCs."""
     end = 12
@@ -170,9 +239,25 @@ class Strom:
         self.schreiben()
 
     def verbinden(self, host, port):
+        """Zur ersten erlaubten Adresse des Ziels. Es wird nur einmal aufgeloest: geprueft wird, wohin es wirklich geht"""
+        sock = None
         try:
-            self.start(socket.create_connection((host, port), 15))
-        except OSError:
+            for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+                if gesperrt(a[4][0], self.netz.ip):
+                    continue
+                sock = socket.socket(a[0], a[1], a[2])
+                sock.settimeout(15)
+                try:
+                    sock.connect(a[4])
+                    break
+                except OSError:
+                    sock.close()
+                    sock = None
+        except (OSError, UnicodeError):
+            sock = None
+        if sock:
+            self.start(sock)
+        else:
             self.netz.zu(self.nr)
 
     def lesen(self):

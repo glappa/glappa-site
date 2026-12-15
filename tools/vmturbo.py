@@ -11,7 +11,7 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
   POST laden  {"art"}             Betriebssystem holen (mint, ubuntu, debian) oder eine fertige Grundplatte
                                   (glappa64, privat64, von GitHub), geprueft mit SHA-256
   POST iso?name=...               eigenes ISO hochladen, der Rumpf ist die Datei
-  POST start  {"id", "mem", "cpus", "platte", "iso", "profil", "bild", "basis", "cmdline", "fluechtig", "daten", "karte"}
+  POST start  {"id", "mem", "cpus", "platte", "iso", "profil", "bild", "basis", "cmdline", "fluechtig", "daten", "karte", "hw"}
                                   profil: linux (virtio), kompatibel (Windows) oder alt (alles mit 32 Bit: PC mit IDE),
                                   fluechtig: ihre Platte ist nach dem Ausschalten geloescht, bild: [breite, hoehe]
                                   des Fensters, so gross wird der Bildschirm. basis: eine Grundplatte aus
@@ -38,7 +38,9 @@ Stand (etc/glappa/umzug darin). Ihre Platte baut weiter auf der alten auf, ID.st
 Platten (qcow2) und ISOs liegen in ~/glappa-vms, unter Windows mit WSL dort in WSL. Grundplatten liegen
 in basis/NAME-FASSUNG/ (glappa64.qcow2, vmlinuz, initramfs), die neueste Fassung steht in basis/NAME.aktuell,
 welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kernel passen).
-QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket."""
+QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket. Die VM selbst kommt
+da nicht hin: ihr Netz geht durch einen Filter (FILTER, abschotten()), der diesen PC, die anderen VMs und das, was
+QEMUs NAT unter 10.0.2.2 auf 127.0.0.1 umlenkt, sperrt. Im Bearbeiten-Blatt (hw.lan) auch das lokale Netz."""
 import gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zlib
 
 WIN = sys.platform == 'win32'
@@ -228,8 +230,234 @@ while any(t.is_alive() for t in leser):
     os.replace(sys.argv[4] + '.teil', sys.argv[4])
     time.sleep(1)
 '''
+# Die Abschottung einer VM (abschotten()). QEMUs NAT macht aus 10.0.2.2 den PC selbst (127.0.0.1): dort lauschen QMP, VNC und
+# Draht aller VMs, und wer QMP hat, steuert QEMU und damit den PC. Darum gibt QEMU jedes Paket, das die VM ins Netz schickt,
+# zuerst an diesen Filter (filter-redirector), und bei seinem NAT kommt nur an, was der Filter zurueckgibt. Laeuft er nicht,
+# geht nichts durch. Gesperrt ist dieser PC (127.0.0.0/8, seine Adressen, unter WSL auch Windows), was QEMU der VM spielt
+# (10.0.2.0/24, ausser DNS, DHCP und dem gemeinsamen Ordner), Docker und andere virtuelle Netze, link-local, Multicast;
+# im Modus "zu" auch das lokale Netz, dann kommt sie nur ins Internet. Was keine neue Verbindung oeffnet, geht trotzdem durch:
+# TCP ohne SYN (die Antworten in Verbindungen, die ueber offene Ports von aussen kamen), ICMPv6 (Nachbarn, Router).
+#   glappa-filter AB EIN MODUS ERLAUBT EXTRA   AB, EIN: Unix-Socket oder Port von QEMU. ERLAUBT: "10.0.2.4:445,...".
+#   EXTRA: weitere Adressen dieses PCs, mit Komma. Unter Windows ohne WSL laeuft dasselbe als Thread im Hilfsprogramm (laufen()).
+FILTER = r'''import collections, os, socket, struct, sys, threading, time
+NETZ4, ROUTER4, DNS4 = 0x0a000200, 0x0a000202, 0x0a000203          # was QEMU der VM spielt: 10.0.2.0/24, Router, DNS
+DNS6 = bytes.fromhex('fec00000000000000000000000000003')
+V4 = (bytes(10) + b'\xff\xff', bytes.fromhex('0064ff9b0000000000000000'))   # IPv4 in IPv6 verpackt: zaehlt wie IPv4
+I32, H16 = struct.Struct('>I').unpack_from, struct.Struct('>H').unpack_from
+VIRTUELL = ('docker', 'br-', 'veth', 'virbr', 'vnet', 'lxc', 'lxd', 'cni', 'flannel', 'podman', 'vboxnet', 'vmnet')
+
+def netz(text):
+    a, _, b = text.partition('/')
+    m = (0xffffffff << (32 - int(b or 32))) & 0xffffffff
+    return I32(socket.inet_aton(a))[0] & m, m
+
+IMMER = [netz(x) for x in ('0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '224.0.0.0/4', '240.0.0.0/4', '10.0.2.0/24')]
+LAN = [netz(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', '192.0.0.0/24', '198.18.0.0/15')]
+
+
+class Regeln:
+    def __init__(self, modus, erlaubt, extra):
+        self.zu, self.extra, self.erlaubt = modus != 'lan', [x for x in extra.split(',') if x], set()
+        for x in filter(None, erlaubt.split(',')):
+            a, p = x.rsplit(':', 1)
+            self.erlaubt.add((I32(socket.inet_aton(a))[0], int(p)))
+        self.laden()
+
+    def laden(self):
+        """Die Adressen dieses Rechners und seine Netze, alle 30 s neu (Docker legt Netze an, DHCP vergibt neue Adressen)"""
+        netze, eigen4, eigen6 = IMMER + (LAN if self.zu else []), set(), set()
+        for x in self.extra:
+            try:
+                (eigen6.add(socket.inet_pton(socket.AF_INET6, x.split('%')[0])) if ':' in x else eigen4.add(netz(x)[0]))
+            except (OSError, ValueError):
+                pass
+        try:
+            ip = None
+            for z in open('/proc/net/fib_trie'):
+                if '|--' in z:
+                    ip = z.split()[-1]
+                elif '/32 host LOCAL' in z and ip:
+                    eigen4.add(netz(ip)[0])
+        except (OSError, ValueError):
+            pass
+        try:
+            wsl = 'microsoft' in open('/proc/sys/kernel/osrelease').read().lower()
+            for z in open('/proc/net/route').read().splitlines()[1:]:
+                t = z.split()
+                ziel, gw, maske = (int.from_bytes(bytes.fromhex(x), 'little') for x in (t[1], t[2], t[7]))
+                if t[0].startswith(VIRTUELL) or self.zu and not gw and maske and t[0] != 'lo':
+                    netze.append((ziel & maske, maske))          # Docker und Co., im Modus zu auch jedes Netz, das direkt dranhaengt
+                if wsl and not maske and gw:
+                    eigen4.add(gw)                              # unter WSL ist der Router Windows, also dieser PC
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            eigen6 |= {bytes.fromhex(z.split()[0]) for z in open('/proc/net/if_inet6')}
+        except (OSError, ValueError):
+            pass
+        self.netze, self.eigen4, self.eigen6, self.c4, self.c6 = netze, eigen4, eigen6, {}, {}
+
+    def sperre4(self, d):
+        return d in self.eigen4 or any(d & m == n for n, m in self.netze)
+
+    def sperre6(self, a):
+        if a[:12] in V4:
+            return self.sperre4(I32(a, 12)[0])
+        return (a[:12] == bytes(12) or a[0] == 0xff or a[0] == 0xfe and a[1] >= 0x80 or a in self.eigen6     # ::1, Multicast, fe80::, fec0::
+                or self.zu and a[0] & 0xfe == 0xfc)
+
+    def frei(self, b, o, l):
+        """Darf das Paket der VM (Ethernet, ab b[o], l Bytes) zu QEMU? Im Zweifel nicht"""
+        if l < 14:
+            return False
+        t = H16(b, o + 12)[0]
+        if t == 0x0800:
+            if l < 34 or b[o + 14] >> 4 != 4:
+                return False
+            d = I32(b, o + 30)[0]
+            v = self.c4.get(d)
+            if v is None:
+                if len(self.c4) > 65536:
+                    self.c4.clear()
+                v = self.c4[d] = self.sperre4(d)
+            return not v or self.ausnahme4(b, o + 14, l - 14, d)
+        if t == 0x86dd:
+            if l < 54 or b[o + 14] >> 4 != 6:
+                return False
+            a = b[o + 38:o + 54]
+            v = self.c6.get(a)
+            if v is None:
+                if len(self.c6) > 65536:
+                    self.c6.clear()
+                v = self.c6[a] = self.sperre6(a)
+            return not v or self.ausnahme6(b, o + 14, l - 14, a)
+        return t == 0x0806                                      # ARP
+
+    def ausnahme4(self, b, o, l, d):
+        """Das Ziel ist gesperrt. Durch darf nur, was dort keine neue Verbindung oeffnet, und was QEMU selbst beantwortet"""
+        k = (b[o] & 15) * 4
+        if k < 20 or l < k:
+            return False
+        p, frag = b[o + 9], H16(b, o + 6)[0]
+        if p == 6:
+            if frag & 0x3fff or l < k + 14:                     # TCP in Stuecken gibt es nicht, ausser jemand will an der Pruefung vorbei
+                return False
+            port, fl = H16(b, o + k + 2)[0], b[o + k + 13]
+            if d == DNS4 and port == 53 or (d, port) in self.erlaubt:
+                return True
+            return not (fl & 2 and not fl & 16)                # SYN ohne ACK: daraus macht QEMU eine neue Verbindung
+        if p == 17:
+            if frag & 0x1fff:                                   # Rest eines zerlegten Pakets: der Anfang mit dem Port ist geprueft
+                return d == DNS4
+            if l < k + 8:
+                return False
+            port = H16(b, o + k + 2)[0]
+            return d == DNS4 and port == 53 or port == 67 and d in (ROUTER4, 0xffffffff)   # DNS, DHCP
+        return p == 1 and d & 0xffffff00 == NETZ4               # Ping an QEMU
+
+    def ausnahme6(self, b, o, l, a):
+        nh = b[o + 6]
+        if nh == 58:                                            # ICMPv6: Nachbarn und Router finden, Ping
+            return True
+        if nh == 6 and l >= 54:
+            if a == DNS6 and H16(b, o + 42)[0] == 53:
+                return True
+            return not (b[o + 53] & 2 and not b[o + 53] & 16)
+        return nh == 17 and l >= 48 and a == DNS6 and H16(b, o + 42)[0] == 53
+
+
+def verbinden(wo):
+    for _ in range(240):                                        # bis QEMU lauscht, hoechstens eine Minute
+        try:
+            if wo.isdigit():
+                s = socket.create_connection(('127.0.0.1', int(wo)), 3)
+            else:
+                s = socket.socket(socket.AF_UNIX)
+                s.connect(wo)
+            s.settimeout(None)
+            for o in (socket.SO_RCVBUF, socket.SO_SNDBUF):
+                s.setsockopt(socket.SOL_SOCKET, o, 4 << 20)
+            return s
+        except OSError:
+            time.sleep(0.25)
+
+
+def laufen(ab, ein, modus, erlaubt='', extra=''):
+    """Lesen und Zurueckgeben in zwei Threads: QEMU schreibt AB, bevor es EIN wieder liest. Wartete das Lesen auf das
+    Zurueckgeben, hingen beide. Staut es sich bei QEMU, gehen Pakete verloren wie in einem vollen Netz."""
+    r, a = Regeln(modus, erlaubt, extra), verbinden(ab)
+    e = a and verbinden(ein)
+    if not e:
+        return
+    raus, platz, menge = collections.deque(), threading.Condition(), [0]
+
+    def zurueck():
+        while True:
+            with platz:
+                platz.wait_for(lambda: raus)
+                teile, menge[0] = list(raus), 0
+                raus.clear()
+            ende = teile[-1] is None
+            try:
+                e.sendall(b''.join(teile[:-1] if ende else teile))
+            except OSError:
+                ende = True
+            if ende:
+                return e.close()
+    threading.Thread(target=zurueck, daemon=True).start()
+    rest, neu = b'', time.monotonic() + 30
+    try:
+        while b := a.recv(1 << 18):
+            rest = rest + b if rest else b
+            i, n, von, gut = 0, len(rest), 0, []
+            while n - i >= 4:
+                l = I32(rest, i)[0]
+                if l > 70000:
+                    raise OSError('aus dem Takt')
+                if n - i - 4 < l:
+                    break
+                if not r.frei(rest, i + 4, l):
+                    if von < i:
+                        gut.append(rest[von:i])
+                    von = i + 4 + l
+                i += 4 + l
+            if von < i:
+                gut.append(rest[von:i])
+            rest = rest[i:]
+            if gut and menge[0] < 32 << 20:
+                with platz:
+                    raus.extend(gut)
+                    menge[0] += sum(map(len, gut))
+                    platz.notify()
+            if time.monotonic() > neu:
+                r.laden()
+                neu = time.monotonic() + 30
+    except OSError:
+        pass
+    a.close()
+    with platz:
+        raus.append(None)
+        platz.notify()
+
+
+if __name__ == '__main__':
+    try:
+        os.setsid()
+    except (AttributeError, OSError):
+        pass
+    laufen(*sys.argv[2:7])
+'''
+
+
+def sperre_argumente(ab, ein):
+    """Was QEMU fuer den Filter braucht (FILTER): zwei Anschluesse, Unix-Sockets oder Ports auf 127.0.0.1"""
+    adr = lambda x: f'host=127.0.0.1,port={x}' if x.isdigit() else f'path={x}'
+    return ['-chardev', f'socket,id=sperre-ab,{adr(ab)},server=on,wait=off', '-chardev', f'socket,id=sperre-ein,{adr(ein)},server=on,wait=off',
+            '-object', 'filter-redirector,id=sperre,netdev=netz,queue=rx,outdev=sperre-ab,indev=sperre-ein']
+
+
 # Je CPU: Nummer, ihre Geschwister (Hyperthreading), hoechster Takt
-TOPO_SKRIPT = r'''for c in $S/devices/system/cpu/cpu[0-9]*; do [ -e $c/topology/thread_siblings_list ] || continue; echo "${c##*cpu} $(cat $c/topology/thread_siblings_list) $(cat $c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)"; done'''
+TOPO_SKRIPT =r'''for c in $S/devices/system/cpu/cpu[0-9]*; do [ -e $c/topology/thread_siblings_list ] || continue; echo "${c##*cpu} $(cat $c/topology/thread_siblings_list) $(cat $c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)"; done'''
 
 
 def quelle(art):
@@ -438,6 +666,8 @@ class Turbo:
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
                     self.zaehlen(vm, m[1])
+                if 'id=netz' in z:                  # der Filter genauso. VMs von vor der Abschottung bekommen ihn im Betrieb
+                    threading.Thread(target=self.nachruesten, args=(vm, m[1], not any(f'/basis/{b}-' in z for b in FLUECHTIG)), daemon=True).start()
                 if any(f'/basis/{b}-' in z for b in FLUECHTIG):
                     vm['privat'] = True
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
@@ -504,6 +734,63 @@ class Turbo:
                 time.sleep(0.5)
         for port, feld in zip(map(int, ports), ('ab', 'auf')):
             threading.Thread(target=lies, args=(port, feld), daemon=True).start()
+
+    def sperre(self, i, n, lan, erlaubt=()):
+        """Die Abschottung (FILTER) fuer eine VM, die gleich startet: ihre QEMU-Argumente. Was der Filter wissen muss, steht in
+        .ID.sperre, damit ihn auch ein neu gestartetes Hilfsprogramm wieder anwerfen kann. lan: das lokale Netz ist erlaubt"""
+        w = self.wirt
+        ab, ein = (w.q(f'.{i}.ab'), w.q(f'.{i}.ein')) if w.wsl or not WIN else (str(4500 + n), str(4600 + n))
+        with open(w.p(f'.{i}.sperre'), 'w') as f:
+            json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen())], f)
+        if w.wsl or not WIN:                  # ein Filter von vorher (selbe VM) bekaeme sonst die neuen Anschluesse
+            lauf(w.cmd(['pkill', '-f', f'[g]lappa-filter {ab} ']), timeout=10)
+        return sperre_argumente(ab, ein)
+
+    def pc_adressen(self):
+        """Laeuft QEMU in WSL oder unter Windows, gehoeren auch die Adressen von Windows zu diesem PC"""
+        if not WIN:
+            return []
+        try:
+            return sorted({a[4][0].split('%')[0] for a in socket.getaddrinfo(socket.gethostname(), None)})
+        except OSError:
+            return []
+
+    def abschotten(self, vm, i):
+        """Startet den Filter einer laufenden VM, wenn er nicht schon laeuft. Neben QEMU wie der Zaehler (unter WSL und Linux),
+        unter Windows als Thread hier. Laeuft die VM von frueher noch ohne, baut nachruesten() ihn ein."""
+        w = self.wirt
+        try:
+            with open(w.p(f'.{i}.sperre')) as f:
+                args = [str(x) for x in json.load(f)][:5]
+        except (OSError, ValueError):
+            return
+        if w.wsl or not WIN:
+            if lauf(w.cmd(['pgrep', '-f', f'[g]lappa-filter {args[0]} ']), timeout=10).returncode != 0:
+                lauf(w.cmd(['sh', '-c', '(python3 -c "$0" glappa-filter "$@" >/dev/null 2>&1 </dev/null &); sleep 0.3', FILTER, *args]), timeout=15)
+        elif not (vm.get('filter') and vm['filter'].is_alive()):
+            ns = {'__name__': 'glappa_filter'}
+            exec(FILTER, ns)
+            vm['filter'] = threading.Thread(target=ns['laufen'], args=args, daemon=True)
+            vm['filter'].start()
+
+    def nachruesten(self, vm, i, lan):
+        """Eine VM, die schon lief, bevor es die Abschottung gab: Filter im Betrieb einbauen (QMP). Bis er verbunden ist,
+        kommt nichts durch, eine halbe Sekunde etwa. Hat sie keine Netzkarte (-nic none), gibt es nichts zu tun"""
+        objekte = self.qmp(vm, ('qom-list', {'path': '/objects'}))
+        if objekte is None:
+            return
+        if any(o.get('name') == 'sperre' for o in objekte):
+            return self.abschotten(vm, i)
+        if not re.search(r'\bnetz: .*type=user', self.qmp(vm, ('human-monitor-command', {'command-line': 'info network'})) or ''):
+            return
+        args = self.sperre(i, vm['n'], lan)
+        for k in (1, 3):                      # die beiden Anschluesse, dann der Filter
+            t = dict(x.split('=', 1) for x in args[k].split(',')[1:])
+            adr = {'type': 'inet', 'data': {'host': '127.0.0.1', 'port': t['port']}} if 'port' in t else {'type': 'unix', 'data': {'path': t['path']}}
+            self.qmp(vm, ('chardev-add', {'id': t['id'], 'backend': {'type': 'socket', 'data': {'addr': adr, 'server': True, 'wait': False}}}))
+        r = self.qmp(vm, ('object-add', {'qom-type': 'filter-redirector', 'id': 'sperre', 'netdev': 'netz', 'queue': 'rx', 'outdev': 'sperre-ab', 'indev': 'sperre-ein'}))
+        if r is not None:
+            self.abschotten(vm, i)
 
     def lebt(self, vm):
         if vm.get('proc') and vm['proc'].poll() is not None:
@@ -792,7 +1079,7 @@ class Turbo:
                 with open(w.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
                     json.dump(d['karte'], f, ensure_ascii=False)
             belegt = {vm['n'] for vm in self.vms.values()}
-            n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 4400, 4300, 4200, 4100, 4000)))
+            n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 4600, 4500, 4400, 4300, 4200, 4100, 4000)))
             iso = d.get('iso') and os.path.basename(str(d['iso']))
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
             hw_beschl = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
@@ -853,6 +1140,8 @@ class Turbo:
             smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
             model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
             geraete += ['-nic', 'none'] if nic == 'aus' else ['-nic', f'user,id=netz,model={model}' + (f',mac={mac}' if mac else '') + smb]
+            if nic != 'aus':                    # abgeschottet: an diesen PC und andere VMs kommt sie nicht (FILTER), anonym nur ins Internet
+                geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, ['10.0.2.4:445'] if smb else [])
             if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
                 geraete += ['-chardev', f'socket,id=zab,host=127.0.0.1,port={4100 + n},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
                             '-chardev', f'socket,id=zauf,host=127.0.0.1,port={4000 + n},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
@@ -921,6 +1210,7 @@ class Turbo:
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch}
             if nic != 'aus':
+                self.abschotten(self.vms[i], i)
                 self.zaehlen(self.vms[i], i)
             if plan:                       # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
                 threading.Thread(target=self.pinnen, args=(self.vms[i], i, plan), daemon=True).start()
@@ -1434,7 +1724,7 @@ class Turbo:
 
     def loeschen(self, i):
         self.aufraeumen(i)
-        for f in (f'.{i}.netz', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
+        for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
             except OSError:
