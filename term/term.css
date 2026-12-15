@@ -111,6 +111,23 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 #anzeige[hidden] { display: none; }
 #anzeige.rechts { text-align: right; }
 #bar .status { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* kuerzt sich, bevor das Menue verschwindet */
+/* Datum und Uhrzeit: eigene Teile, ein Klick oeffnet ihre Einstellungen (wm.js zeitmenu, datummenu, kalender) */
+#bar .datum, #bar .zeit { flex: none; padding: 0 4px; cursor: pointer; white-space: nowrap; }
+#bar .datum { margin-left: 5px; }
+#bar .datum:hover, #bar .zeit:hover, #bar .datum:focus-visible, #bar .zeit:focus-visible { color: #000; background: var(--neon-green); outline: 0; }
+#bar .datum[hidden], #bar .zeit[hidden] { display: none; }
+.popup.kalender { padding: 8px 10px; min-width: 250px; line-height: 1.4; }
+.kalender .kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.kalender .kopf b { color: var(--neon-cyan); font-weight: bold; }
+.popup.kalender button { padding: 2px 8px; font: inherit; color: var(--neon-green); background: none; border: 1px solid var(--g5); cursor: pointer; }
+.popup.kalender button:hover, .popup.kalender button:focus-visible { color: #000; background: var(--neon-green); outline: 0; }
+.kalender .tage { display: grid; grid-template-columns: repeat(8, 2.2em); text-align: center; }
+.kalender .wt { color: var(--neon-yellow); }
+.kalender .kw { opacity: 0.55; font-size: 0.85em; align-self: center; }
+.kalender .tag.fremd { opacity: 0.35; }
+.kalender .tag.we { color: var(--neon-cyan); }
+.kalender .tag.heute { color: #000; background: var(--neon-green); border-radius: 3px; font-weight: bold; }
+.kalender .fuss { display: flex; justify-content: space-between; margin-top: 8px; }
 /* Symbole (symbole.js). Sie bleiben beim Neuzeichnen der Leiste stehen, ihren Platz gibt ihnen order */
 #bar .symbole { order: 1; flex: none; display: flex; padding: 0 3px; }
 #bar .menu { order: 2; } #bar .full:not(.tag) { order: 3; }
@@ -246,6 +263,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 @media (max-width: 760px) {
 	#bar { height: 38px; line-height: 38px; }
 	#bar .status, #bar .layout { display: none; }
+	#bar .datum { display: none; }   /* auf dem Handy reicht die Uhrzeit */
 	#bar .tag { font-size: 0; padding: 0 7px; }
 	#bar .tag::first-letter { font-size: 16px; }
 	.term-wrap { padding: 6px 4px 40px; }

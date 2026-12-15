@@ -63,6 +63,10 @@ const buttons = [
 	["name",        0,      1,      zoom],
 	["name",        0,      2,      context,        null],
 	["menu",        0,      0,      dmenu],
+	["datum",       0,      0,      datummenu],
+	["datum",       0,      2,      datummenu],
+	["zeit",        0,      0,      zeitmenu],
+	["zeit",        0,      2,      zeitmenu],
 	["full",        0,      0,      fullscreen],
 	["win",         ALT,    0,      movemouse],
 	["win",         ALT,    1,      togglefloating],
@@ -355,13 +359,23 @@ function drawbar() {
 	chips = now & now - 1 ? clients.filter(hier).map(c => ({ c, title: c.title, active: true, mini: c.mini })) : windows(i);
 	chips.forEach((w, k) => el("name" + (w.mini ? " mini" : w.c === sel && w.active ? " on" : ""), (w.mini ? "▁ " : w.floating ? "□ " : "") + w.title, bar).dataset.k = k);
 	if (!chips.length) el("name", "", bar);
-	const { uhr, werte, netz, ...rest } = texts, da = (uhr + "|" + (werte || "")).split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false), oben = aussehen.symbole ? da.filter(t => t === uhr) : da;
-	el("status", [...Object.values(rest), !aussehen.symbole && netz, ...(aussehen.anzeige === "oben" ? oben : [])].filter(Boolean).join(" | "), bar);
+	/* Hinweise und Werte der VM, dahinter Datum und Uhrzeit als eigene Teile: ein Klick darauf oeffnet ihre Einstellungen */
+	const { uhr: jetzt, werte, netz, ...rest } = texts, oben = aussehen.anzeige === "oben";
+	const text = [...Object.values(rest), !aussehen.symbole && netz, ...(oben && !aussehen.symbole ? werteliste() : [])].filter(Boolean).join(" | ");
+	el("status", text + (text && oben && jetzt ? " |" : ""), bar);
+	if (oben) bar.append(uhrteile.datum, uhrteile.zeit);
+	anzeigezeile();
+	el("menu", "Menü", bar).title = "Programme (Alt+P)";
+	el("full", "⛶", bar).title = "Vollbild (Alt+Umschalt+F)";
+}
+
+const werteliste = () => (texts.werte || "").split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false);
+/* Die Anzeige als eigene Zeile unten (aussehen.anzeige links oder rechts) */
+function anzeigezeile() {
+	const da = [texts.uhr, ...werteliste()].filter(Boolean);
 	zeile.textContent = da.join(" | ");
 	zeile.className = aussehen.anzeige;
 	zeile.hidden = !["links", "rechts"].includes(aussehen.anzeige) || !da.length;
-	el("menu", "Menü", bar).title = "Programme (Alt+P)";
-	el("full", "⛶", bar).title = "Vollbild (Alt+Umschalt+F)";
 }
 
 export function settitle(c, t) { c.title = t; if (c === sel) drawbar(); }
@@ -865,8 +879,152 @@ new ResizeObserver(() => arrange()).observe(screen);
 let letzte = 0;
 addEventListener("wmstil", () => { clock(); drawbar(); if (aussehen.luecke !== letzte) { letzte = aussehen.luecke; arrange(); } });
 
-const clock = () => status("uhr", [aussehen.datum && { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }, aussehen.uhr && { hour: "2-digit", minute: "2-digit" }].filter(Boolean).map(f => new Date().toLocaleString("de-DE", f)).join(" "));
-setInterval(clock, 5000);
+/* ── Datum und Uhrzeit in der Leiste. Ein Klick darauf oeffnet ihre Einstellungen: 24 oder 12 Stunden, Sekunden, Zeitzone,
+ * Format des Datums, Kalenderwoche, ein Monatskalender. Gemerkt in glappaUhr. ── */
+const UHR = "glappaUhr";
+const uhr = { h12: false, sekunden: false, zone: "", format: "kurz", kw: false, ...JSON.parse(localStorage.getItem(UHR) || "{}") };
+const DATUM = {
+	kurz: { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" },
+	zahlen: { day: "2-digit", month: "2-digit", year: "numeric" },
+	mittel: { day: "numeric", month: "short", year: "numeric" },
+	lang: { weekday: "long", day: "numeric", month: "long", year: "numeric" },
+	iso: null,
+};
+const ZONEN = [["", "Automatisch"], ["UTC", "UTC"], ["Europe/London", "London"], ["America/New_York", "New York"], ["America/Los_Angeles", "Los Angeles"],
+	["Asia/Tokyo", "Tokio"], ["Australia/Sydney", "Sydney"]];
+const hierzone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+const zonename = z => ZONEN.find(x => x[0] === z)?.[1] || z;
+/* Jahr, Monat, Tag in der gewaehlten Zeitzone */
+function tagteile(d, zone = uhr.zone) {
+	const t = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "numeric", day: "numeric", timeZone: zone || undefined }).formatToParts(d).map(p => [p.type, +p.value]));
+	return [t.year, t.month, t.day];
+}
+/* Kalenderwoche nach ISO 8601: Woche mit dem ersten Donnerstag des Jahres ist KW 1 */
+function kalenderwoche(j, m, t) {
+	const d = new Date(Date.UTC(j, m - 1, t)), wt = d.getUTCDay() || 7;
+	d.setUTCDate(d.getUTCDate() + 4 - wt);
+	return Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+}
+function datumtext(d = new Date(), format = uhr.format, kw = uhr.kw) {
+	const [j, m, t] = tagteile(d);
+	const text = format === "iso" ? `${j}-${String(m).padStart(2, "0")}-${String(t).padStart(2, "0")}` : d.toLocaleDateString("de-DE", { ...(DATUM[format] || DATUM.kurz), timeZone: uhr.zone || undefined });
+	return text + (kw ? " · KW " + kalenderwoche(j, m, t) : "");
+}
+function zeittext(d = new Date(), h12 = uhr.h12, sekunden = uhr.sekunden, zone = uhr.zone, mitzone = true) {
+	const text = d.toLocaleTimeString("de-DE", { hour: h12 ? "numeric" : "2-digit", minute: "2-digit", ...(sekunden && { second: "2-digit" }), hour12: h12, timeZone: zone || undefined });
+	return text + (zone && mitzone ? " " + zonename(zone) : "");
+}
+/* Die beiden Teile in der Leiste. Sie bleiben dieselben Elemente, so springt beim Sekundentakt nichts */
+const uhrteil = (cls, name, fn) => {
+	const s = document.createElement("span");
+	Object.assign(s, { className: cls, tabIndex: 0, title: name + ": Klick für Einstellungen" });
+	s.setAttribute("role", "button");
+	s.addEventListener("keydown", e => {
+		if (e.key !== "Enter" && e.key !== " ") return;
+		e.preventDefault();
+		const r = s.getBoundingClientRect();
+		fn(null, { clientX: r.left, clientY: r.bottom, preventDefault() {} });
+	});
+	return s;
+};
+const uhrteile = { datum: uhrteil("datum", "Datum", (a, e) => datummenu(a, e)), zeit: uhrteil("zeit", "Uhrzeit", (a, e) => zeitmenu(a, e)) };
+function setzuhr(neu) {
+	Object.assign(uhr, neu);
+	localStorage.setItem(UHR, JSON.stringify(uhr));
+	uhrminute = "";
+	clock();
+}
+function kopiere(text) {
+	navigator.clipboard?.writeText(text).then(() => status("note", "Kopiert: " + text), () => status("note", text));
+	setTimeout(() => status("note", ""), 4000);
+}
+function zeitmenu(_, e) {
+	const d = new Date();
+	popmenu("Uhrzeit", [
+		[mark(!uhr.h12) + "24 Stunden (" + zeittext(d, false, false, uhr.zone, false) + ")", () => setzuhr({ h12: false })],
+		[mark(uhr.h12) + "12 Stunden (" + zeittext(d, true, false, uhr.zone, false) + ")", () => setzuhr({ h12: true })],
+		[mark(uhr.sekunden) + "Sekunden zeigen", () => setzuhr({ sekunden: !uhr.sekunden })],
+		["Zeitzone", null],
+		...ZONEN.map(([z, n]) => [mark(uhr.zone === z) + (z ? n : `${n} (${hierzone.replace(/_/g, " ")})`) + " · " + zeittext(d, uhr.h12, false, z, false), () => setzuhr({ zone: z })]),
+		["", null],
+		["Uhrzeit kopieren", () => kopiere(zeittext(new Date()))],
+		["Was die Leiste zeigt …", () => queueMicrotask(() => anzeigemenu(e))],
+	], e);
+}
+function datummenu(_, e) {
+	const d = new Date();
+	popmenu("Datum", [
+		["Kalender …", () => queueMicrotask(() => kalender(e))],
+		["Format", null],
+		...Object.keys(DATUM).map(k => [mark(uhr.format === k) + datumtext(d, k, false), () => setzuhr({ format: k })]),
+		[mark(uhr.kw) + "Kalenderwoche zeigen (KW " + kalenderwoche(...tagteile(d)) + ")", () => setzuhr({ kw: !uhr.kw })],
+		["", null],
+		["Datum kopieren", () => kopiere(datumtext(new Date()))],
+		["Was die Leiste zeigt …", () => queueMicrotask(() => anzeigemenu(e))],
+	], e);
+}
+/* Ein Monatskalender mit Kalenderwochen, heute hervorgehoben, blaettern mit ‹ › oder den Pfeiltasten */
+function kalender(e) {
+	document.querySelector(".kalender")?.remove();
+	const [hj, hm, ht] = tagteile(new Date());
+	let j = hj, m = hm;
+	const k = document.createElement("div");
+	k.className = "popup kalender";
+	k.setAttribute("role", "dialog");
+	k.setAttribute("aria-label", "Kalender");
+	const knopf = (text, fn, label) => { const b = document.createElement("button"); b.textContent = text; b.onclick = fn; if (label) b.setAttribute("aria-label", label); return b; };
+	const zeichne = () => {
+		const kopf = document.createElement("div"), titel = document.createElement("b"), netz = document.createElement("div");
+		kopf.className = "kopf";
+		titel.textContent = new Date(Date.UTC(j, m - 1, 1)).toLocaleDateString("de-DE", { month: "long", year: "numeric", timeZone: "UTC" });
+		kopf.append(knopf("‹", () => blaettern(-1), "Monat davor"), titel, knopf("›", () => blaettern(1), "Monat danach"));
+		netz.className = "tage";
+		for (const t of ["KW", "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) el("wt", t, netz);
+		const erster = (new Date(Date.UTC(j, m - 1, 1)).getUTCDay() + 6) % 7, anzahl = new Date(Date.UTC(j, m, 0)).getUTCDate();
+		for (let z = 0; z < Math.ceil((erster + anzahl) / 7); z++) {
+			const montag = new Date(Date.UTC(j, m - 1, 1 + z * 7 - erster));
+			el("kw", kalenderwoche(montag.getUTCFullYear(), montag.getUTCMonth() + 1, montag.getUTCDate()), netz);
+			for (let s = 0; s < 7; s++) {
+				const tag = new Date(montag); tag.setUTCDate(montag.getUTCDate() + s);
+				const heute = tag.getUTCFullYear() === hj && tag.getUTCMonth() + 1 === hm && tag.getUTCDate() === ht;
+				el("tag" + (tag.getUTCMonth() + 1 !== m ? " fremd" : "") + (s > 4 ? " we" : "") + (heute ? " heute" : ""), tag.getUTCDate(), netz);
+			}
+		}
+		const fuss = document.createElement("div");
+		fuss.className = "fuss";
+		fuss.append(knopf("Heute", () => { j = hj; m = hm; zeichne(); }), knopf("Schließen", zu));
+		k.replaceChildren(kopf, netz, fuss);
+	};
+	const blaettern = n => { m += n; if (m < 1) { m = 12; j--; } if (m > 12) { m = 1; j++; } zeichne(); };
+	const zu = () => { k.remove(); removeEventListener("pointerdown", aussen, true); focus(sel); };
+	const aussen = ev => { if (!k.contains(ev.target)) zu(); };
+	k.onkeydown = ev => {
+		if (ev.key === "Escape") zu(); else if (ev.key === "ArrowLeft" || ev.key === "PageUp") blaettern(-1); else if (ev.key === "ArrowRight" || ev.key === "PageDown") blaettern(1); else return;
+		ev.preventDefault();
+		ev.stopPropagation();
+	};
+	zeichne();
+	wm.append(k);
+	const r = wm.getBoundingClientRect();
+	k.style.left = Math.max(0, Math.min(e.clientX - r.left, r.width - k.offsetWidth - 4)) + "px";
+	k.style.top = Math.max(bar.offsetHeight, Math.min(e.clientY - r.top, r.height - k.offsetHeight - 4)) + "px";
+	k.tabIndex = -1;
+	k.focus();
+	setTimeout(() => addEventListener("pointerdown", aussen, true));
+}
+/* Jede Sekunde: die Teile in der Leiste neu beschriften. Die Leiste neu zeichnen nur, wenn sich mehr als die Sekunden aendert */
+let uhrminute = "";
+function clock() {
+	const d = new Date(), dt = aussehen.datum ? datumtext(d) : "", zt = aussehen.uhr ? zeittext(d) : "";
+	uhrteile.datum.textContent = dt;
+	uhrteile.zeit.textContent = zt;
+	uhrteile.datum.hidden = !dt;
+	uhrteile.zeit.hidden = !zt;
+	texts.uhr = [dt, zt].filter(Boolean).join(" ");
+	const minute = [dt, aussehen.uhr && zeittext(d, uhr.h12, false), aussehen.anzeige, aussehen.symbole].join("|");
+	if (minute !== uhrminute) { uhrminute = minute; drawbar(); } else anzeigezeile();
+}
+setInterval(clock, 1000);
 
 /* Start, nachdem sich alle in apps angemeldet haben */
 export function run() {

@@ -32,6 +32,7 @@ nach dem ersten Laden auch ohne Internet (`terminal-sw.js`).
 | `Alt+Umschalt+N` | Fenster minimieren (es bleibt als blasses Schild in der Leiste, ein Klick holt es zurueck) |
 | `Strg` + Mausrad | dieses Fenster vergroessern, `Alt` `+` `-` alle |
 | Rechtsklick in der Leiste | Menue zum Fenster: maximieren, Groesse, Desktop, beenden, kill |
+| Klick auf Uhrzeit / Datum | Uhrzeit: 24 oder 12 Stunden, Sekunden, Zeitzone, kopieren. Datum: Kalender (mit KW, blaettern mit Pfeilen), Format, Kalenderwoche zeigen, kopieren. Gemerkt in `glappaUhr` (`zeitmenu`, `datummenu`, `kalender` in `term/wm.js`) |
 | Rechtsklick auf freien Desktop | Terminal, Programme, Helfer, eigenes Hintergrundbild (Datei waehlen, fuellen/einpassen/kacheln, abdunkeln), Roehrenbild, Neon-Leuchten, Anordnung, Schrift, Leiste, Vollbild (`term/ansicht.js`) |
 | `Alt+Umschalt+Leertaste` / `Alt+Umschalt+F` | schweben an/aus / Vollbild |
 | `Alt` + Maus | verschieben (links), Groesse (rechts) |
