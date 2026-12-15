@@ -345,8 +345,9 @@ def handle(h, erlaubt):
 
 # ── Von selbst starten: der Link glappa-hilfe:// und die Anmeldung, nur fuer diesen Benutzer, ohne Admin ──
 def selbst(link=False):
-    """Wie dieses Programm ohne Fenster startet"""
-    py = sys.executable
+    """Wie dieses Programm ohne Fenster startet. Mit dem Python des Systems, nicht dem einer virtuellen Umgebung, aus der man es
+    vielleicht gerade aufruft: verschwindet die, startete es sonst nicht mehr. Es braucht ohnehin nur die Standardbibliothek."""
+    py = getattr(sys, '_base_executable', '') or sys.executable
     if WIN and os.path.exists(os.path.join(os.path.dirname(py), 'pythonw.exe')):
         py = os.path.join(os.path.dirname(py), 'pythonw.exe')
     return [py, os.path.abspath(__file__), *(['--vom-link'] if link else [])]
@@ -413,7 +414,7 @@ def einrichten(an=True):
         return getan
     if sys.platform == 'darwin':
         return ['Auf dem Mac geht das noch nicht von selbst: python3 vmnetz.py in einem Terminal starten']
-    o, py = orte(), [sys.executable, os.path.abspath(__file__)]
+    o, py = orte(), [getattr(sys, '_base_executable', '') or sys.executable, os.path.abspath(__file__)]
     lauf = lambda *a: subprocess.run(a, capture_output=True, text=True)
     systemd = bool(shutil.which('systemctl')) and lauf('systemctl', '--user', 'show-environment').returncode == 0
     if an:
