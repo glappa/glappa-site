@@ -3,7 +3,20 @@
  * tools/vmturbo.py, ein Teil von tools/vmnetz.py (beim lokalen Testen steckt es in terminal-lokal.py).
  * Hier: fragen, was der PC kann, Betriebssystem holen, starten, stoppen, Bildschirm per noVNC. */
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-const base = (local ? location.origin : "http://localhost:8087") + "/netz/turbo/";
+/* Wo das Hilfsprogramm lauscht. Von selbst auf diesem PC. Eine andere Adresse (nur http://localhost:PORT, mehr darf eine Seite
+ * aus dem Internet nicht) ist ein SSH-Tunnel zu einem anderen Rechner, etwa einer Linux-Maschine fuer VMs mit Grafikkarte:
+ *   ssh -N -L 8097:localhost:8087 benutzer@rechner        dann hier http://localhost:8097 */
+const anders = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(localStorage.getItem("glappaHelfer") || "") ? localStorage.getItem("glappaHelfer") : "";
+export const helfer = () => anders || (local ? location.origin : "http://localhost:8087");
+export const fern = () => !!anders && !/:8087$/.test(anders);
+export function setzehelfer(url) {
+	url = (url || "").trim().replace(/\/+$/, "");
+	if (url && !/^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(url)) return false;
+	if (url) localStorage.setItem("glappaHelfer", url); else localStorage.removeItem("glappaHelfer");
+	location.reload();
+	return true;
+}
+const base = helfer() + "/netz/turbo/";
 /* Auf der echten Seite nur, wenn der Besucher das Hilfsprogramm eingeschaltet hat (wie beim Netz, netz.js) */
 const wanted = () => (localStorage.getItem("glappaNetz") ?? (local ? "1" : "0")) === "1";
 
@@ -30,8 +43,25 @@ async function los(neu, zeit) {
 		.then(r => r.ok ? r.json() : null).catch(() => null);
 	if (jetzt && !jetzt.qemu) jetzt.fehlt = true;
 	if (jetzt && !jetzt.fehlt) localStorage.setItem("glappaTurbo", JSON.stringify({ befehl: jetzt.befehl || "" }));
+	if (jetzt && "link" in jetzt && !fern()) localStorage.setItem("glappaHilfeLink", jetzt.link ? "1" : "0");
 	return jetzt;
 }
+/* Das Hilfsprogramm starten lassen: ueber den Link glappa-hilfe://, den "vmnetz.py --einrichten" anmeldet. Der Browser fragt beim
+ * ersten Mal, ob er "Glappa Hilfsprogramm" oeffnen darf. Nur nach einem Klick (sonst laesst der Browser es nicht zu), nur auf
+ * diesem PC und hoechstens alle 20 Sekunden. */
+export const eingerichtet = () => localStorage.getItem("glappaHilfeLink") === "1";
+let geweckt = 0;
+export function wecken(immer) {
+	if (fern() || !immer && (!eingerichtet() || Date.now() - geweckt < 20000)) return false;
+	geweckt = Date.now();
+	const a = Object.assign(document.createElement("a"), { href: "glappa-hilfe://start" });
+	document.body.append(a);
+	a.click();
+	a.remove();
+	return true;
+}
+/* Beenden (die VMs laufen weiter): fuer ein veraltetes Hilfsprogramm, danach startet wecken() das neue */
+export const beenden = () => schick("beenden", {});
 /* War es auf diesem PC schon einmal bereit (mit QEMU)? Dann { befehl }, wie man es startet, sonst null */
 export const war = () => JSON.parse(localStorage.getItem("glappaTurbo") || "null");
 export const schick = (was, daten) => fetch(base + was, { method: "POST", body: JSON.stringify(daten), headers: { "Content-Type": "text/plain" } })

@@ -1,5 +1,8 @@
 """Haengt die VM aus terminal.html ans lokale Netz:  python vmnetz.py      (Strg+C beendet)
 
+  python vmnetz.py --einrichten   einmal: danach startet die Seite es selbst (Link glappa-hilfe://) und es laeuft ab der Anmeldung
+  python vmnetz.py --entfernen    das wieder rueckgaengig machen
+
 Ein Browser darf weder lauschen noch rohe Verbindungen aufbauen. Das macht dieses Programm
 fuer ihn, mehr nicht, und es braucht nur Python, keine Admin-Rechte:
   * Die VM kommt mit TCP ueberall hin: https, ssh, git, Geraete im eigenen Netz.
@@ -12,10 +15,14 @@ lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche e
 
 Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
 Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
-import base64, hashlib, http.server, json, os, queue, re, socket, struct, subprocess, sys, threading, time
+import base64, hashlib, http.server, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
 
 PORT = 8087
+WIN = sys.platform == 'win32'
+LINK = 'glappa-hilfe'                    # glappa-hilfe://start: so startet die Seite dieses Programm (einrichten())
+BEDINGUNGEN = 'https://home.glappa.de/vm-bedingungen.html'
 ERLAUBT = {'https://home.glappa.de', 'https://glappa.de', 'https://www.glappa.de'}
+ERLAUBT |= {o for o in os.environ.get('GLAPPA_ERLAUBT', '').split(',') if re.fullmatch(r'https?://[\w.-]+(:\d+)?', o)}   # zum Testen, etwa http://localhost:8078
 OPEN, DATA, ACK, CLOSE, LISTEN, SHUT = 1, 2, 3, 4, 5, 6
 VPN = re.compile(r'vpn|mullvad|wireguard|wintun|tap|tailscale|zerotier')
 VIRTUELL = re.compile(r'vethernet|hyper-v|virtualbox|vmware|docker|veth|virbr')
@@ -336,6 +343,129 @@ def handle(h, erlaubt):
     return True
 
 
+# ── Von selbst starten: der Link glappa-hilfe:// und die Anmeldung, nur fuer diesen Benutzer, ohne Admin ──
+def selbst(link=False):
+    """Wie dieses Programm ohne Fenster startet"""
+    py = sys.executable
+    if WIN and os.path.exists(os.path.join(os.path.dirname(py), 'pythonw.exe')):
+        py = os.path.join(os.path.dirname(py), 'pythonw.exe')
+    return [py, os.path.abspath(__file__), *(['--vom-link'] if link else [])]
+
+
+def orte():
+    """Wo unter Linux was liegt"""
+    h = os.path.expanduser('~')
+    return {'link': os.path.join(h, '.local/share/applications', LINK + '.desktop'), 'dienst': os.path.join(h, '.config/systemd/user', LINK + '.service'),
+            'autostart': os.path.join(h, '.config/autostart', LINK + '.desktop')}
+
+
+def eingerichtet():
+    """{link, anmeldung}: startet die Seite es selbst, startet es mit der Anmeldung?"""
+    if WIN:
+        import winreg
+        try:
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf'Software\Classes\{LINK}\shell\open\command'))
+            link = True
+        except OSError:
+            link = False
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run') as k:
+                winreg.QueryValueEx(k, 'GlappaHilfsprogramm')
+            an = True
+        except OSError:
+            an = False
+        return {'link': link, 'anmeldung': an}
+    o = orte()
+    return {'link': os.path.exists(o['link']), 'anmeldung': os.path.exists(o['dienst']) or os.path.exists(o['autostart'])}
+
+
+def befehl(args):
+    return ' '.join(f'"{a}"' if ' ' in a else a for a in args)
+
+
+def einrichten(an=True):
+    """--einrichten (an) und --entfernen. Windows: Registry unter HKCU (Link-Schema und Run), Linux: .desktop-Datei fuer das
+    Schema und ein systemd-Benutzerdienst (sonst XDG-Autostart). Gibt zurueck, was es getan hat."""
+    getan = []
+    if WIN:
+        import winreg
+        if an:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf'Software\Classes\{LINK}') as k:
+                winreg.SetValueEx(k, '', 0, winreg.REG_SZ, 'URL:Glappa Hilfsprogramm')
+                winreg.SetValueEx(k, 'URL Protocol', 0, winreg.REG_SZ, '')
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf'Software\Classes\{LINK}\shell\open\command') as k:
+                winreg.SetValueEx(k, '', 0, winreg.REG_SZ, befehl(selbst(True)) + ' "%1"')
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run') as k:
+                winreg.SetValueEx(k, 'GlappaHilfsprogramm', 0, winreg.REG_SZ, befehl(selbst()))
+            getan += [f'Link {LINK}:// startet: ' + befehl(selbst(True)), 'startet mit der Anmeldung (Autostart, ohne Fenster)']
+        else:
+            for pfad in (rf'Software\Classes\{LINK}\shell\open\command', rf'Software\Classes\{LINK}\shell\open', rf'Software\Classes\{LINK}\shell', rf'Software\Classes\{LINK}'):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, pfad)
+                except OSError:
+                    pass
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.DeleteValue(k, 'GlappaHilfsprogramm')
+            except OSError:
+                pass
+            getan += ['Link und Autostart entfernt']
+        return getan
+    if sys.platform == 'darwin':
+        return ['Auf dem Mac geht das noch nicht von selbst: python3 vmnetz.py in einem Terminal starten']
+    o, py = orte(), [sys.executable, os.path.abspath(__file__)]
+    lauf = lambda *a: subprocess.run(a, capture_output=True, text=True)
+    systemd = bool(shutil.which('systemctl')) and lauf('systemctl', '--user', 'show-environment').returncode == 0
+    if an:
+        os.makedirs(os.path.dirname(o['link']), exist_ok=True)
+        with open(o['link'], 'w') as f:
+            f.write(f'[Desktop Entry]\nType=Application\nName=Glappa Hilfsprogramm\nExec={befehl(py)} --vom-link %u\nMimeType=x-scheme-handler/{LINK};\nNoDisplay=true\nTerminal=false\n')
+        if shutil.which('xdg-mime'):
+            lauf('xdg-mime', 'default', LINK + '.desktop', 'x-scheme-handler/' + LINK)
+        if shutil.which('update-desktop-database'):
+            lauf('update-desktop-database', os.path.dirname(o['link']))
+        getan.append(f'Link {LINK}:// startet es ({o["link"]})')
+        dienst = False
+        if systemd:                          # ein Benutzerdienst: startet mit der Anmeldung, mit linger schon beim Hochfahren
+            os.makedirs(os.path.dirname(o['dienst']), exist_ok=True)
+            with open(o['dienst'], 'w') as f:
+                f.write(f'[Unit]\nDescription=Glappa Hilfsprogramm (schnelle VMs fuer terminal.html)\n\n[Service]\nExecStart={befehl(py)}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n')
+            lauf('systemctl', '--user', 'daemon-reload')
+            r = lauf('systemctl', '--user', 'enable', '--now', LINK + '.service')
+            dienst = r.returncode == 0
+            if dienst:
+                getan.append('Dienst ' + LINK + '.service laeuft und startet mit der Anmeldung')
+                r = lauf('loginctl', 'enable-linger', os.environ.get('USER', ''))
+                getan.append('laeuft auch ohne Anmeldung, gleich ab dem Hochfahren (linger)' if r.returncode == 0 else
+                             'ab dem Hochfahren ohne Anmeldung ginge mit: sudo loginctl enable-linger ' + os.environ.get('USER', ''))
+            else:
+                os.remove(o['dienst'])
+                getan.append('Benutzerdienst ging nicht (' + (r.stderr or r.stdout).strip()[-120:] + '), nehme den Autostart der Anmeldung')
+        if not dienst:
+            os.makedirs(os.path.dirname(o['autostart']), exist_ok=True)
+            with open(o['autostart'], 'w') as f:
+                f.write(f'[Desktop Entry]\nType=Application\nName=Glappa Hilfsprogramm\nExec={befehl(py)}\nNoDisplay=true\nTerminal=false\n')
+            getan.append('startet mit der Anmeldung (' + o['autostart'] + ')')
+    else:
+        if systemd and os.path.exists(o['dienst']):
+            lauf('systemctl', '--user', 'disable', '--now', LINK + '.service')
+        for f in o.values():
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        getan.append('Link und Autostart entfernt')
+    return getan
+
+
+def laeuft_schon():
+    try:
+        socket.create_connection(('127.0.0.1', PORT), 1).close()
+        return True
+    except OSError:
+        return False
+
+
 if __name__ == '__main__':
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -348,8 +478,28 @@ if __name__ == '__main__':
         def log_message(self, *args):
             pass
 
-    print(f'Bereit. VMs aus terminal.html haengen jetzt an diesem PC ({lan_ip()}). Strg+C beendet.', flush=True)
+    if '--einrichten' in sys.argv or '--entfernen' in sys.argv:
+        an = '--einrichten' in sys.argv
+        if an and '--ja' not in sys.argv:
+            print('Das Hilfsprogramm startet QEMU auf diesem Rechner fuer die schnellen VMs von terminal.html. Benutzung auf eigene Verantwortung,')
+            print('ohne Gewaehr: fuer Daten in den VMs und fuer Schaeden durch Einstellungen (etwa GPU-Durchreichen) haften wir nur nach')
+            print(f'den Nutzungsbedingungen: {BEDINGUNGEN}')
+            if input('Einverstanden? (ja/nein) ').strip().lower() not in ('ja', 'j', 'yes', 'y'):
+                sys.exit('Nichts geaendert.')
+        for z in einrichten(an):
+            print('  ' + z)
+        print('Fertig.' + (' Die Seite startet es jetzt selbst, wenn sie es braucht.' if an else ''))
+        sys.exit(0)
+    if laeuft_schon():                       # schon da (der Link oder der Autostart kam doppelt): nichts zu tun
+        print(f'Laeuft schon auf Port {PORT}.', flush=True)
+        sys.exit(0)
     try:
-        http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    except OSError as e:
+        sys.exit(f'Port {PORT} ist belegt: {e}')
+    # erst lauschen, dann die (langsame) Adresse im Netz suchen: so antwortet es der Seite gleich
+    threading.Thread(target=lambda: print(f'Bereit. VMs aus terminal.html haengen jetzt an diesem PC ({lan_ip()}). Strg+C beendet.', flush=True), daemon=True).start()
+    try:
+        server.serve_forever()
     except KeyboardInterrupt:
         pass

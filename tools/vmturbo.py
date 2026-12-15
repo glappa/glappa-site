@@ -49,7 +49,8 @@ FERTIG = {'glappa64': ('338e6fc6722c', 'd3853efca54d684ad761e13f691d7c18d246d5af
           'privat64': ('1a076dbbf72d', 'db8482935389982babdabc405cabb061eef617415870c56ea97ef814686461c4', 444),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
-ORDNER = os.environ.get('GLAPPA_VM_ORDNER', 'glappa-vms')   # ein anderer Ordner: ein zweites Hilfsprogramm zum Testen, das die echten VMs nicht sieht
+ORDNER = os.environ.get('GLAPPA_VM_ORDNER', 'glappa-vms')
+SYS, DEV = os.environ.get('GLAPPA_SYS', '/sys'), os.environ.get('GLAPPA_DEV', '/dev')   # zum Testen ein nachgebautes sysfs   # ein anderer Ordner: ein zweites Hilfsprogramm zum Testen, das die echten VMs nicht sieht
 TLS = ssl.create_default_context()
 if WIN:                                  # nur die Wurzeln von Windows: daneben liegen oft abgelaufene
     TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -175,6 +176,24 @@ QUELLEN = {
     'debian': (['https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/'], None, None, 'SHA256SUMS', r'debian-live-[\d.]+-amd64-xfce\.iso'),
 }
 nummern = lambda v: [int(x) for x in re.findall(r'\d+', v)]
+
+# Grafikkarten und Kerne aus dem sysfs (S, D davor gesetzt). Eine Zeile "I <IOMMU-Gruppen> <memlock>", dann je Karte "K adresse|hersteller|
+# treiber|gruppe|mitglieder (adresse;klasse;treiber,...)|boot_vga|bildschirm an|darf /dev/vfio/gruppe|name"
+KARTEN_SKRIPT = r'''echo "I $(ls $S/kernel/iommu_groups 2>/dev/null | wc -l) $(ulimit -l)"
+for d in $S/bus/pci/devices/*; do
+  k=$(cat $d/class 2>/dev/null) || continue
+  case $k in 0x03*) ;; *) continue;; esac
+  a=${d##*/}; t=-; g=-; m=; an=0; z=0
+  [ -e $d/driver ] && t=$(basename "$(readlink $d/driver)")
+  [ -e $d/iommu_group ] && g=$(basename "$(readlink $d/iommu_group)")
+  if [ "$g" != - ]; then for x in $S/kernel/iommu_groups/$g/devices/*; do b=${x##*/}; y=-; [ -e $S/bus/pci/devices/$b/driver ] && y=$(basename "$(readlink $S/bus/pci/devices/$b/driver)"); m="$m$b;$(cat $S/bus/pci/devices/$b/class 2>/dev/null);$y,"; done; fi
+  for c in $d/drm/card*/card*-*/status; do [ "$(cat $c 2>/dev/null)" = connected ] && an=1; done
+  [ "$g" != - ] && [ -r $D/vfio/$g ] && [ -w $D/vfio/$g ] && z=1
+  n=$(lspci -s ${a#0000:} 2>/dev/null | cut -d: -f3- | sed 's/^ //')
+  echo "K $a|$(cat $d/vendor 2>/dev/null)|$t|$g|$m|$(cat $d/boot_vga 2>/dev/null || echo 0)|$an|$z|$n"
+done'''
+# Je CPU: Nummer, ihre Geschwister (Hyperthreading), hoechster Takt
+TOPO_SKRIPT = r'''for c in $S/devices/system/cpu/cpu[0-9]*; do [ -e $c/topology/thread_siblings_list ] || continue; echo "${c##*cpu} $(cat $c/topology/thread_siblings_list) $(cat $c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)"; done'''
 
 
 def quelle(art):
@@ -446,7 +465,11 @@ class Turbo:
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', '')} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
-                'werkzeuge': 2,                        # was dieses Hilfsprogramm kann: 2 = Einstellungen wie VirtualBox, Schnappschuesse, Einfrieren, Klonen
+                'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
+                'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
+                'skripte': os.path.dirname(os.path.abspath(__file__)),
+                'werkzeuge': 3,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
+                **self.start_art(),
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
@@ -457,6 +480,17 @@ class Turbo:
                 'draht': [d.split('-')[1] for d in (os.listdir(w.p('basis')) if w.qemu and os.path.isdir(w.p('basis')) else [])
                           if '-' in d and os.path.exists(w.p('basis', d, 'draht'))],   # Grundplatten, deren dwm die Webseite steuern kann
                 'basen': {n: self.fassung(n) for n in BASEN if self.fassung(n)} if w.qemu else {}}
+
+    def start_art(self):
+        """Startet die Seite es selbst (Link glappa-hilfe://), startet es mit der Anmeldung, kann sie es beenden (nur vmnetz.py, nicht
+        der Testserver)?"""
+        try:
+            import vmnetz
+            out = vmnetz.eingerichtet()
+        except Exception:
+            out = {'link': False, 'anmeldung': False}
+        out['beenden'] = os.path.basename(getattr(sys.modules['__main__'], '__file__', '') or '') == 'vmnetz.py'
+        return out
 
     def karten(self):
         """{id: was die Seite ueber die VM wissen muss} fuer jede Platte hier, ausser den fluechtigen. Von vor den Karten
@@ -685,8 +719,17 @@ class Turbo:
             karte_ton = wahl('soundkarte', ('hda', 'ac97', 'sb16') if chip == 'pc' else ('hda', 'ac97'), 'ac97' if alt else 'hda')
             uefi = None if v or weg or hw.get('firmware') != 'uefi' else self.uefi(i)
             lade = d.get('loadvm') if isinstance(d.get('loadvm'), str) and any(x['name'] == d['loadvm'] and x['ram'] for x in self.bilder(i)) else None
-            gpu = self.karte() if eigen and d.get('gpu') and not weg and vga == 'virtio' and not lade else {}
-            durch = hw.get('durch') if not weg and hw.get('durch') in {x['adresse'] for x in self.durchreichbar()} else ''
+            karte_durch = None if weg else next((k for k in self.durchreichbar() if k['adresse'] == hw.get('durch')), None)
+            durch = karte_durch['adresse'] if karte_durch else ''
+            if hw.get('durch') and not durch:
+                return {'fehler': 'Die Grafikkarte ' + str(hw['durch']) + ' ist gerade nicht freigegeben. Im Blatt Bearbeiten, Anzeige, steht, wie es geht.', 'kennung': 'G2'}
+            if durch:                           # QEMU muss den ganzen Arbeitsspeicher der VM festhalten, damit die Karte direkt hineinschreiben kann
+                lim = self.grafikkarten()['memlock']
+                if lim != -1 and lim < (mem + 256) * 1024:
+                    return {'fehler': f'Für die Grafikkarte muss QEMU {mem} MB Arbeitsspeicher festhalten dürfen, erlaubt sind {lim // 1024} MB (memlock). '
+                                      'Das Freigabe-Skript stellt das ein, danach einmal ab- und wieder anmelden.', 'kennung': 'G3'}
+            plan, threads = (self.kernplan(cpus) if hw.get('pin') == 'auto' else (self.kernliste(hw['pin'], w.kerne), 1)) if hw.get('pin') else ([], 1)
+            gpu = self.karte() if eigen and d.get('gpu') and not weg and vga == 'virtio' and not lade and not durch else {}
             if geheim:
                 platte += ',encrypt.key-secret=geheim'
             # die Platte und die CD, in der Reihenfolge, in der gestartet wird (bootindex: gilt fuer BIOS und UEFI)
@@ -732,13 +775,21 @@ class Turbo:
                 geraete += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={uefi[0]}', '-drive', f'if=pflash,format=raw,unit=1,file={uefi[1]}']
             if hw.get('seriell') and not weg:
                 geraete += ['-serial', f'file:{w.q(f"{i}.seriell.log")}']
-            if durch:                           # eine Karte dieses PCs ganz an die VM (VFIO): ihr Bild kommt dann an deren Anschluss, nicht hierher
-                geraete += ['-device', f'vfio-pci,host={durch}']
+            if karte_durch:                     # eine Karte dieses PCs ganz an die VM (VFIO), mit allem in ihrer IOMMU-Gruppe (ihr Ton).
+                steck = {}                      # Ihr Bild kommt an ihrem eigenen Anschluss, hier bleibt das virtio-Bild daneben
+                for x in karte_durch['mitglieder']:
+                    steck.setdefault(x['adresse'].rsplit('.', 1)[0], []).append(x['adresse'])
+                for k, (_, fn) in enumerate(sorted(steck.items())):
+                    if chip == 'q35':           # wie in einem echten PC an PCI Express, eigene Buchse je Steckplatz, die Funktionen beisammen
+                        geraete += ['-device', f'pcie-root-port,id=karte{k},chassis={20 + k},slot={20 + k}']
+                        geraete += [x for a in sorted(fn) for x in ('-device', f'vfio-pci,host={a},bus=karte{k},addr=00.{a[-1]}' + (',multifunction=on' if a.endswith('.0') and len(fn) > 1 else ''))]
+                    else:
+                        geraete += [x for a in sorted(fn) for x in ('-device', f'vfio-pci,host={a}')]
             uhr = 'base=localtime' if kompat and hw.get('uhr') != 'utc' or hw.get('uhr') == 'ort' or d.get('uhr') == 'ort' else 'base=utc'
             hz = max(30, min(int(hw.get('hz') or d.get('hz') or 60), 500))
             argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen else [w.qemu]),
                     *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', chip, *hw_beschl,
-                    '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
+                    '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     '-rtc', uhr, '-vnc', f'127.0.0.1:{n}' + (',audiodev=ton' if ton else ''), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off',
                     *([] if v or weg else ['-boot', 'menu=on'])]                 # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
@@ -772,8 +823,8 @@ class Turbo:
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch}
-            if hw.get('pin'):              # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
-                threading.Thread(target=self.pinnen, args=(self.vms[i], str(hw['pin']), cpus), daemon=True).start()
+            if plan:                       # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
+                threading.Thread(target=self.pinnen, args=(self.vms[i], i, plan), daemon=True).start()
             if weg:
                 self.vms[i]['privat'] = True
                 self.zuschauen(self.vms[i], sanft=daten)
@@ -896,37 +947,84 @@ class Turbo:
         smbd = '/usr/sbin/smbd' if lauf(w.cmd(['test', '-x', '/usr/sbin/smbd']), timeout=10).returncode == 0 else 'smbd'
         return f',guestfwd=tcp:10.0.2.4:445-cmd:{smbd} -l {hier} -s {hier}/smb.conf'
 
-    def durchreichbar(self):
-        """Grafikkarten (und ihr Ton), die man ganz an eine VM geben kann: an vfio-pci gebunden, und ihre IOMMU-Gruppe darf
-        dieser Benutzer oeffnen. Das richtet man einmal als root ein. Unter WSL gibt es keine IOMMU-Gruppen, also nie."""
+    def grafikkarten(self, neu=False):
+        """Alle Grafikkarten dieses Rechners und ob eine VM eine ganz bekommen kann (VFIO). Geht nur, wo Linux selbst auf dem
+        Rechner laeuft: in WSL gibt es keine IOMMU-Gruppen. {karten: [{adresse, name, treiber, gruppe, mitglieder, status, grund}],
+        iommu, memlock (KB, -1: unbegrenzt)}. status: bereit (an vfio-pci, QEMU darf sie oeffnen), frei (das System benutzt sie
+        nicht, einmal freigeben mit tools/vfio-einrichten.sh), belegt (zeigt das Bild dieses Rechners), gesperrt (keine IOMMU)."""
         w = self.wirt
+        leer = {'karten': [], 'iommu': False, 'memlock': 0}
         if not w or not w.qemu or WIN and not w.wsl:
-            return []
-        if time.time() - self.__dict__.get('_durch', (0, []))[0] < 60:     # aendert sich nur, wenn root etwas umbindet
-            return self.__dict__['_durch'][1]
-        r = lauf(w.cmd(['sh', '-c', 'for d in /sys/bus/pci/drivers/vfio-pci/0000:*; do [ -e "$d" ] || continue; a=${d##*/}; '
-                        'g=$(basename "$(readlink "$d/iommu_group")"); [ -r /dev/vfio/$g ] && [ -w /dev/vfio/$g ] || continue; '
-                        'echo "$a $(cat $d/class) $(lspci -s $a 2>/dev/null | cut -d" " -f2-)"; done']), timeout=10)
-        out = []
+            return leer
+        if not neu and time.time() - self.__dict__.get('_karten', (0, None))[0] < 30:     # aendert sich nur, wenn root etwas umbindet
+            return self.__dict__['_karten'][1]
+        skript = f'S="{SYS}"; D="{DEV}"; ' + KARTEN_SKRIPT
+        r = lauf(w.cmd(['sh', '-c', skript]), timeout=15)
+        out, iommu, memlock = [], False, 0
         for z in (r.stdout or '').splitlines():
-            a, k, *name = z.split(' ')
-            if re.fullmatch(r'0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', a) and k[:4] in ('0x03', '0x04'):   # 03: Grafik, 04: ihr Ton
-                out.append({'adresse': a, 'art': 'Grafik' if k.startswith('0x03') else 'Ton', 'name': ' '.join(name) or a})
-        self.__dict__['_durch'] = (time.time(), out)
-        return out
+            if z.startswith('I '):
+                _, n, lim = (z + ' 0').split(' ')[:3]
+                iommu, memlock = n.isdigit() and int(n) > 0, -1 if lim == 'unlimited' else int(lim) if lim.isdigit() else 0
+            elif z.startswith('K ') and z.count('|') >= 8:
+                a, ven, drv, g, m, boot, an, zug, name = z[2:].split('|', 8)
+                if not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', a):
+                    continue
+                teile = [dict(zip(('adresse', 'klasse', 'treiber'), x.split(';', 2))) for x in m.split(',') if x.count(';') == 2]
+                teile = [x for x in teile if not x['klasse'].startswith('0x0604')]          # Bruecken bleiben beim System
+                fremd = [x['adresse'] for x in teile if x['adresse'].rsplit('.', 1)[0] != a.rsplit('.', 1)[0]]
+                name = name.strip() or {'0x10de': 'NVIDIA-Grafikkarte', '0x1002': 'AMD-Grafikkarte', '0x8086': 'Intel-Grafik'}.get(ven, 'Grafikkarte')
+                if not iommu:
+                    status, grund = 'gesperrt', 'IOMMU ist aus'
+                elif teile and all(x['treiber'] == 'vfio-pci' for x in teile) and zug == '1':
+                    status, grund = 'bereit', 'freigegeben, eine VM kann sie bekommen'
+                elif boot == '1' or an == '1':
+                    status, grund = 'belegt', 'zeigt gerade das Bild dieses Rechners' if boot == '1' else 'an ihr hängt ein eingeschalteter Bildschirm dieses Rechners'
+                else:
+                    status, grund = 'frei', ('an vfio-pci, aber QEMU darf sie noch nicht öffnen' if drv == 'vfio-pci' else
+                                             'dieser Rechner benutzt sie nicht' if drv == '-' else f'nur der Treiber {drv} hält sie, kein Bildschirm hängt dran')
+                if fremd:
+                    grund += '. Sie teilt sich die IOMMU-Gruppe mit ' + ', '.join(fremd) + ', das geht mit an die VM'
+                out.append({'adresse': a, 'name': name, 'treiber': drv, 'gruppe': g, 'mitglieder': teile, 'status': status, 'grund': grund, 'art': 'Grafik'})
+        ergebnis = {'karten': out, 'iommu': iommu, 'memlock': memlock}
+        self.__dict__['_karten'] = (time.time(), ergebnis)
+        return ergebnis
 
-    def pinnen(self, vm, pin, cpus):
-        """CPU-Pinning: jeden Kern der VM (ein Thread von QEMU) fest an einen Kern des PCs. pin: 'auto' (die letzten Kerne)
-        oder eine Liste wie '2-5,8'. Unter WSL sind es die Kerne der WSL-VM, die Windows selbst weiterverteilt."""
+    def durchreichbar(self):
+        """Die Karten, die eine VM jetzt gleich bekommen kann"""
+        return [k for k in self.grafikkarten()['karten'] if k['status'] == 'bereit']
+
+    def kernplan(self, cpus):
+        """Welche Kerne des PCs bekommt eine VM mit cpus Kernen beim automatischen Pinning? Ganze Kerne (mit Hyperthreading beide
+        Threads, dann sieht die VM sie auch als Paare), die schnellsten zuerst (P-Kerne vor E-Kernen), der Kern mit CPU 0 zuletzt:
+        dort arbeitet das System. Liefert (Liste: Kern des PCs je Kern der VM, Threads je Kern)."""
         w = self.wirt
-        if pin == 'auto':
-            kerne = list(range(max(0, w.kerne - cpus), w.kerne))
-        else:
-            kerne = []
-            for t in pin.split(','):
-                m = re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+))?\s*', t)
-                if m:
-                    kerne += [k for k in range(int(m[1]), int(m[2] or m[1]) + 1) if k < w.kerne]
+        r = lauf(w.cmd(['sh', '-c', f'S="{SYS}"; ' + TOPO_SKRIPT]), timeout=10)
+
+        def liste(t):
+            out = []
+            for x in t.split(','):
+                a, _, b = x.partition('-')
+                if a.isdigit():
+                    out += list(range(int(a), int(b or a) + 1))
+            return out
+        kerne, takt = {}, {}
+        for z in (r.stdout or '').splitlines():
+            n, sib, f = (z.split(' ') + ['0', '0'])[:3]
+            if n.isdigit():
+                kerne[tuple(sorted(liste(sib)) or [int(n)])] = True
+                takt[int(n)] = int(f) if f.isdigit() else 0
+        kerne = sorted(kerne, key=lambda k: (0 in k, -max(takt.get(c, 0) for c in k), -k[0]))
+        if not kerne:
+            return list(range(max(0, w.kerne - cpus), w.kerne)), 1
+        if all(len(k) == 2 for k in kerne) and cpus % 2 == 0 and cpus // 2 <= len(kerne):
+            return [c for k in kerne[:cpus // 2] for c in k], 2
+        erst = [k[0] for k in kerne] + [c for k in kerne for c in k[1:]]
+        return [erst[k % len(erst)] for k in range(cpus)], 1
+
+    def pinnen(self, vm, i, kerne):
+        """CPU-Pinning: den k-ten Kern der VM (ein Thread von QEMU) fest an kerne[k] des PCs. Alles andere von QEMU (Platte, Netz,
+        Bild) bekommt die uebrigen Kerne und kommt denen der VM nicht in die Quere. Unter WSL sind es die Kerne der WSL-VM."""
+        w = self.wirt
         if not kerne:
             return
         for _ in range(40):
@@ -934,12 +1032,26 @@ class Turbo:
             if r:
                 break
             time.sleep(0.5)
+        rest = [k for k in range(w.kerne) if k not in kerne]
+        pid = lauf(w.cmd(['pgrep', '-f', f'name glappa-{i} ']), timeout=10).stdout.split()   # das Muster ohne - vorn, sonst haelt pgrep es fuer eine Option
+        if rest and pid:
+            lauf(w.cmd(['taskset', '-a', '-pc', ','.join(map(str, rest)), pid[0]]), timeout=10)
         fest = []
         for k, c in enumerate(r or []):
             ziel = kerne[k % len(kerne)]
             if lauf(w.cmd(['taskset', '-pc', str(ziel), str(c['thread-id'])]), timeout=10).returncode == 0:
                 fest.append([c['cpu-index'], ziel])
         vm['pins'] = fest
+
+    @staticmethod
+    def kernliste(pin, anzahl):
+        """'2-5,8' -> [2, 3, 4, 5, 8], nur Kerne, die es gibt"""
+        out = []
+        for t in str(pin).split(','):
+            m = re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+))?\s*', t)
+            if m:
+                out += [k for k in range(int(m[1]), int(m[2] or m[1]) + 1) if k < anzahl]
+        return out
 
     # ── Werkzeuge: Einfrieren, Schnappschuesse, Klonen ... (Menue der VM auf der Seite) ──
     def bilder(self, i):
@@ -1444,6 +1556,13 @@ def handle(h, origin, websocket):
             return kopf(404, 0)
         kopf(200, len(b), 'image/png')
         h.wfile.write(b)
+        return
+    elif was == 'beenden' and h.command == 'POST' and TURBO.start_art()['beenden']:
+        body = b'{"ok": "beendet"}'                 # die VMs laufen weiter, ein neues Hilfsprogramm nimmt sie auf (finden())
+        kopf(200, len(body), 'application/json')
+        h.wfile.write(body)
+        h.wfile.flush()
+        threading.Timer(0.5, lambda: os._exit(0)).start()
         return
     elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz', 'werkzeug'):
         try:

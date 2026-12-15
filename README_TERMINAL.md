@@ -212,6 +212,36 @@ snapshot -a`, neu starten. Ein Stand mit Arbeitsspeicher bei ausgeschalteter VM 
 kopiert die ausgeschaltete VM samt Grundplatte, Schnappschuessen und Einstellungen, mit neuer MAC-Adresse.
 Verschluesselte Platten fragen dafuer nach ihrem Passwort.
 
+**Grafikkarte durchreichen** (VFIO) geht, wo Linux selbst auf dem Rechner laeuft (nicht in WSL, dort gibt es keine
+IOMMU). `grafikkarten()` in `vmturbo.py` liest das sysfs und meldet jede Karte als `bereit` (an vfio-pci, `/dev/vfio/<Gruppe>`
+fuer den Benutzer offen), `frei` (das System benutzt sie nicht), `belegt` (`boot_vga` oder ein eingeschalteter Bildschirm) oder
+`gesperrt` (keine IOMMU). Fuer eine freie Karte zeigt das Blatt den Befehl fuer `tools/vfio-einrichten.sh`: einmal als root, bindet
+die Karte und ihre IOMMU-Gruppe (ohne Bruecken) per `driver_override` an vfio-pci, schreibt eine udev-Regel (bleibt nach dem
+Neustart), gibt dem Benutzer `/dev/vfio/<Gruppe>` und memlock unbegrenzt; prueft vorher, ob ein Programm die Karte offen hat.
+`--trocken` zeigt nur, `--zurueck` gibt sie dem System wieder, `--trotzdem` nimmt auch die Karte mit dem Bild (Rechner ohne
+Bildschirm). Gestartet wird mit allen Funktionen der Gruppe an einer eigenen `pcie-root-port` (Q35), daneben bleibt das
+virtio-Bild; ohne genug memlock bricht der Start mit G3 ab. Waehlt man eine Karte, steht das **CPU-Pinning** auf automatisch:
+`kernplan()` nimmt ganze Kerne (beide Hyperthreads, die VM sieht `threads=2`), die schnellsten zuerst, den mit CPU 0 zuletzt;
+alle uebrigen Threads von QEMU kommen auf die anderen Kerne. Zum Testen ohne echte Karte: `GLAPPA_SYS`/`GLAPPA_DEV` auf ein
+nachgebautes sysfs, `GLAPPA_ETC` fuer das Skript.
+
+**Anderer Rechner:** Eine Seite aus dem Internet darf nur mit `http://localhost` reden. Eine Linux-Maschine mit KVM steuert man
+darum ueber einen SSH-Tunnel: dort `python3 vmnetz.py`, auf dem PC `ssh -N -L 8097:localhost:8087 benutzer@rechner`, im Blatt
+Bearbeiten unter Allgemein, Rechner, `http://localhost:8097` eintragen (`glappaHelfer` im Browser, `turbo.js helfer()`).
+
+**Von selbst starten:** `python vmnetz.py --einrichten` (fragt nach dem Einverstaendnis) meldet den Link `glappa-hilfe://` an
+(Windows: HKCU\Software\Classes, Linux: .desktop + xdg-mime) und einen Autostart (Windows: Run, Linux: systemd-Benutzerdienst
+mit linger, sonst XDG-Autostart). Laeuft es nicht, oeffnet die Seite beim naechsten Klick auf eine schnelle VM den Link
+(`turbo.wecken()`), der Browser fragt beim ersten Mal. `--entfernen` nimmt alles heraus. Laeuft schon eins, beendet sich ein
+zweites gleich; `POST /netz/turbo/beenden` beendet es (fuer „veraltet“, die VMs laufen weiter).
+
+**Fehler** haben eine Kennung, eine Ursache und Schritte mit Knopf oder Befehl (`diagnose()`/`hilfebox()` in `vm.js`, sie sehen
+alle paar Sekunden nach und machen von selbst weiter): H0 nicht eingerichtet, H1 laeuft nicht, H2 Browser verbietet/fragt,
+H3 veraltet, H4 anderer Rechner antwortet nicht, Q1 QEMU fehlt, K1 KVM gesperrt, G2 Karte nicht freigegeben, G3 memlock zu klein.
+
+**Nutzungsbedingungen:** Vor der ersten Nutzung (Neue VM, Einschalten, Bearbeiten) eine Kurzfassung zum Abhaken, ganz in
+`vm-bedingungen.html`. Die Zustimmung steht mit Fassung (`BEDINGUNGEN` in `vm.js`) im Browser; eine neue Fassung fragt neu.
+
 **Dateien** zieht man einfach in das Fenster einer schnellen VM (oder ⋮, „Dateien hineingeben …“). Glappa-Linux (64-Bit)
 nimmt sie ueber einen eigenen Anschluss (virtio `glappa.post`, `/etc/glappa/post`, laeuft als der Benutzer) und legt sie
 nach `~/Downloads`, gemessen 300 MB in gut 2 s. `runterladen DATEI` gibt sie als Download an den Browser zurueck. Jedes

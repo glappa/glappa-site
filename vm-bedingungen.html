@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nutzungsbedingungen: VMs im Glappa-Terminal</title>
+  <meta name="robots" content="noindex">
+  <style>
+    :root { color-scheme: dark; --gruen: #39ff14; --cyan: #00ffff; --gelb: #ffff66; }
+    body { margin: 0; padding: 24px 16px 60px; background: #0b0b0b; color: #c8f7c0; font: 16px/1.6 "Consolas", "DejaVu Sans Mono", monospace; }
+    main { max-width: 78ch; margin: 0 auto; }
+    h1 { color: var(--cyan); text-shadow: 0 0 6px var(--cyan); font-size: 1.6em; line-height: 1.3; }
+    h2 { color: var(--gelb); font-size: 1.1em; margin-top: 2em; border-bottom: 1px solid #2a4a2a; padding-bottom: 2px; }
+    a { color: var(--cyan); }
+    strong { color: var(--gruen); }
+    code { color: var(--gelb); overflow-wrap: anywhere; }
+    .stand { opacity: 0.75; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<main>
+<h1>Nutzungsbedingungen für die VMs im Glappa-Terminal</h1>
+<p class="stand">Fassung vom 15. Dezember 2026. Ändert sie sich, fragt das Terminal dich vor der nächsten Nutzung noch einmal.</p>
+
+<h2>1. Worum es geht</h2>
+<p>Diese Bedingungen gelten für die virtuellen Maschinen (VMs) im Terminal unter <a href="terminal.html">terminal.html</a>:
+VMs, die im Browser rechnen, <strong>schnelle VMs</strong>, die das Hilfsprogramm (<code>vmnetz.py</code>, <code>vmturbo.py</code>)
+mit QEMU auf deinem eigenen Rechner startet, die dazugehörigen Werkzeuge (Schnappschüsse, Klonen, Grafikkarte durchreichen,
+Freigabe-Skript <code>vfio-einrichten.sh</code> und so weiter) sowie die Server-VM. Mit einem Klick auf „Einverstanden“ stimmst du ihnen zu.</p>
+
+<h2>2. Kostenlos und ohne Anspruch</h2>
+<p>Das Angebot ist <strong>freiwillig und unentgeltlich</strong>. Es gibt keinen Anspruch darauf, dass es verfügbar ist, fehlerfrei
+funktioniert, für einen bestimmten Zweck taugt oder weiterentwickelt wird. Wir können es jederzeit ändern, einschränken oder einstellen.
+Es ist ein Hobby-Projekt und keine Software für den Einsatz in Betrieben oder für wichtige Daten.</p>
+
+<h2>3. Haftung</h2>
+<p>Weil das Angebot unentgeltlich ist, haften wir nur für <strong>Vorsatz und grobe Fahrlässigkeit</strong> (vergleiche
+§§ 521, 599 BGB). Unberührt bleibt die Haftung für Schäden aus der Verletzung von Leben, Körper oder Gesundheit, nach dem
+Produkthaftungsgesetz und für arglistig verschwiegene Mängel.</p>
+<p>Im Übrigen ist die Haftung ausgeschlossen, insbesondere für:</p>
+<ul>
+  <li>Verlust oder Beschädigung von Daten in VMs, auf ihren Platten und in Schnappschüssen, etwa durch Fehler, Abstürze,
+      Stromausfall, Aktualisierungen der Grundplatten, Löschen, Zurückspringen auf einen Schnappschuss oder Bedienfehler,</li>
+  <li>VMs, die nicht mehr starten oder sich nicht mehr einrichten lassen,</li>
+  <li>Folgen von Einstellungen, die du selbst vornimmst (siehe Abschnitt 7),</li>
+  <li>Inhalte und Dienste Dritter, die du in den VMs benutzt oder herunterlädst.</li>
+</ul>
+<p><strong>Datensicherung ist deine Sache.</strong> Schnappschüsse liegen in derselben Datei wie die VM und ersetzen keine Sicherung
+auf einem anderen Datenträger.</p>
+
+<h2>4. Deine VMs und was darin ist</h2>
+<p>Deine VMs liegen auf deinem Rechner oder in deinem Browser, nicht bei uns. Wir haben keinen Zugriff darauf und sehen nicht, was du
+darin tust. Alles, was du in einer VM erstellst, speicherst, installierst oder ausführst, liegt <strong>allein in deiner Verantwortung</strong>.
+Wir sind nicht Anbieter oder Verbreiter dieser Inhalte. Für die Server-VM gilt dasselbe für ihren Inhalt; sie läuft auf unserem Server und ist mit deinem Passkey geschützt.</p>
+
+<h2>5. Erlaubte Nutzung</h2>
+<ul>
+  <li>Benutze die VMs nur im Rahmen der geltenden Gesetze. Verboten sind insbesondere Straftaten, Angriffe auf fremde Rechner und Netze,
+      das Verbreiten rechtswidriger Inhalte, Urheberrechtsverletzungen und das Umgehen von Schutzmaßnahmen.</li>
+  <li>Das anonyme Linux mit dem Tor Browser darf nur rechtmäßig benutzt werden. Anonymität ist kein Freibrief.</li>
+  <li>Für Betriebssysteme und Programme in den VMs brauchst du die nötigen Lizenzen, etwa eine gültige Windows-Lizenz. Linux Mint,
+      Ubuntu und Debian lädt das Hilfsprogramm direkt von deren offiziellen Servern; es gelten deren Bedingungen.</li>
+  <li>Öffnest du Ports einer VM im lokalen Netz, bist du für das verantwortlich, was darüber erreichbar ist.</li>
+  <li>Verursachst du durch eine rechtswidrige Nutzung, die du zu vertreten hast, Ansprüche Dritter gegen uns, stellst du uns davon frei.</li>
+</ul>
+
+<h2>6. Das Hilfsprogramm auf deinem Rechner</h2>
+<p>Das Hilfsprogramm startest du selbst, auf deinem Rechner und auf eigene Verantwortung. Es nimmt nur Befehle von den Glappa-Seiten an,
+lauscht nur auf <code>127.0.0.1</code> und öffnet Ports im lokalen Netz nur, wenn du es im Terminal einstellst. Es lädt Betriebssysteme
+aus offiziellen Quellen und prüft sie mit deren Prüfsummen. <code>--einrichten</code> trägt bei deinem Benutzer einen Link
+(<code>glappa-hilfe://</code>) und einen Autostart ein; <code>--entfernen</code> nimmt beides wieder heraus.</p>
+
+<h2>7. Systemnahe Funktionen: auf eigenes Risiko</h2>
+<p>Manche Funktionen greifen tief in deinen Rechner ein: Grafikkarte durchreichen (das Freigabe-Skript läuft mit root-Rechten, bindet
+Geräte um und ändert udev-Regeln und Grenzen), CPU-Pinning, UEFI, Hardware-Einstellungen der VMs, Platte vergrößern, Rechte für KVM.
+Das kann deinen Rechner instabil machen, seinen Bildschirm schwarz werden lassen oder Daten in VMs unbrauchbar machen. Benutze sie
+nur, wenn du weißt, was du tust, und sichere vorher. Rückgängig machen: <code>vfio-einrichten.sh --zurueck</code>,
+<code>vmnetz.py --entfernen</code>.</p>
+
+<h2>8. Datenschutz in Kürze</h2>
+<ul>
+  <li>Schnelle VMs laufen ganz auf deinem Rechner. Das Hilfsprogramm schickt keine Daten an uns.</li>
+  <li>Betriebssysteme kommen von deren offiziellen Servern und Spiegeln, Grundplatten und unser QEMU von GitHub. Diese Server sehen dabei deine IP-Adresse.</li>
+  <li>Im Browser bleiben auf deinem Gerät: die Liste deiner VMs, ihre Einstellungen, deine Zustimmung zu diesen Bedingungen
+      (localStorage), VMs im Browser (IndexedDB). Löschen kannst du das über die Website-Daten deines Browsers.</li>
+</ul>
+
+<h2>9. Fremde Software und Lizenzen</h2>
+<p>Das Terminal benutzt und verbreitet freie Software anderer. Es gelten jeweils deren Lizenzen:</p>
+<ul>
+  <li><strong>QEMU</strong> (GPL-2.0): Wir liefern eine angepasste Fassung aus. Unsere Änderungen und das Bau-Skript liegen öffentlich
+      im Repository <a href="https://github.com/glappa/glappa-site">github.com/glappa/glappa-site</a> (Ordner <code>_docker/glappa-qemu</code>),
+      den Quelltext von QEMU gibt es bei <a href="https://www.qemu.org/">qemu.org</a>. Mitgelieferte Bibliotheken (unter anderem Mesa,
+      FFmpeg, glibc) stehen unter ihren eigenen freien Lizenzen.</li>
+  <li><strong>Glappa-Linux</strong> und das anonyme Linux bestehen aus Paketen von Alpine Linux (verschiedene freie Lizenzen, unter anderem
+      GPL), der Linux-Kernel unter GPL-2.0, der Tor Browser vom Tor Project unter seinen Lizenzen.</li>
+  <li><strong>noVNC</strong> (MPL-2.0), <strong>v86</strong> (BSD-2-Clause), <strong>xterm.js</strong> (MIT) und weitere Bibliotheken im Repository.</li>
+</ul>
+<p>Für die GPL-Software, die wir selbst verbreiten (QEMU, Grundplatten), stellen wir auf Anfrage den vollständigen zugehörigen
+Quelltext bereit, mindestens drei Jahre lang nach der letzten Verbreitung. Anfrage über die Issues des Repositorys.</p>
+
+<h2>10. Änderungen</h2>
+<p>Diese Bedingungen können sich ändern, etwa wenn neue Funktionen dazukommen. Das Terminal fragt dich dann vor der nächsten Nutzung
+noch einmal. Ohne Zustimmung kannst du die VMs nicht weiter benutzen.</p>
+
+<h2>11. Schluss</h2>
+<p>Es gilt deutsches Recht. Bist du Verbraucher, bleiben zwingende Vorschriften des Staates, in dem du lebst, unberührt. Ist eine
+Bestimmung unwirksam, bleibt der Rest wirksam.</p>
+
+<p><a href="terminal.html">Zurück zum Terminal</a></p>
+</main>
+</body>
+</html>

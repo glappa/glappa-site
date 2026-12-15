@@ -358,6 +358,8 @@ function setname(c, name) {
 }
 /* VM aufmachen: einschalten, wenn noetig, und hinspringen */
 function open(c, at) {
+	if (!on.has(c.id) && !zugestimmt()) return zustimmen(() => open(c, at));
+	if (turbine(c) && !fern(c) && !turbo.jetzt) turbo.wecken();   /* das Hilfsprogramm laeuft nicht: starten lassen, solange der Klick frisch ist */
 	if (!on.has(c.id)) herholen();            /* eine Shell im Browser ist ein Reiter in diesem Fenster */
 	const m = start(c, at);
 	setcur(c);
@@ -489,15 +491,105 @@ async function abmelden(c) {
 	note("Abgemeldet. Über die Secret Page kommst du wieder hinein.");
 }
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
+/* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
+ * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
+const WERKZEUGE = 3;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
+async function diagnose(i) {
+	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
+	const recht = i ? "granted" : await turbo.erlaubt();
+	if (!i && recht === "denied") return { k: "H2", titel: "Dein Browser verbietet dieser Seite den Zugriff auf das Hilfsprogramm",
+		ursache: "Die Frage nach dem Zugriff auf Geräte im lokalen Netzwerk wurde einmal abgelehnt. Seitdem lässt der Browser die Seite nicht mehr hin.",
+		schritte: [["Links neben der Adresse auf das Symbol klicken (Schloss oder Regler)."], ["Bei „Lokales Netzwerk“ (Chrome, Edge) bzw. „Geräte im lokalen Netzwerk“ (Firefox) auf „Zulassen“ stellen."],
+			["Die Seite neu laden:", button("Neu laden", () => location.reload())]] };
+	if (!i && recht === "prompt") return { k: "H2", titel: "Dein Browser wartet auf deine Erlaubnis",
+		ursache: "Das Hilfsprogramm läuft wohl, aber der Browser fragt erst, ob diese Seite es benutzen darf.",
+		schritte: [["Links neben der Adresse ist eine Frage aufgegangen: auf „Zulassen“ klicken."], ["Keine Frage zu sehen? Auf das Symbol links neben der Adresse klicken, dort „Lokales Netzwerk“ zulassen."]] };
+	if (!i && turbo.fern()) return { k: "H4", titel: "Das Hilfsprogramm auf dem anderen Rechner antwortet nicht",
+		ursache: `Die Seite fragt ${turbo.helfer()}. Das ist ein SSH-Tunnel zum anderen Rechner: entweder steht er gerade nicht, oder dort läuft das Hilfsprogramm nicht.`,
+		schritte: [["Den Tunnel auf diesem PC neu aufbauen (Benutzer und Rechner ersetzen):", ...befehl(`ssh -N -L ${turbo.helfer().split(":").pop()}:localhost:8087 benutzer@rechner`)],
+			["Auf dem anderen Rechner das Hilfsprogramm starten:", ...befehl("python3 vmnetz.py")],
+			["Oder wieder das Hilfsprogramm auf diesem PC benutzen:", button("Dieser PC", () => turbo.setzehelfer(""), "leise")]] };
+	if (!i && !war) return { k: "H0", titel: "Das Hilfsprogramm ist auf diesem PC noch nicht eingerichtet",
+		ursache: "Schnelle VMs rechnen in QEMU auf deinem PC. Das startet ein kleines Programm, das hier noch fehlt.",
+		schritte: [["Einmal einrichten, das dauert ein paar Minuten:", button("So geht's", anleitung)]] };
+	const neu = war?.befehl ? war.befehl.replace(/\s+--\S+/g, "") : (win ? "python" : "python3") + " vmnetz.py";
+	if (!i) return { k: "H1", titel: "Das Hilfsprogramm läuft nicht",
+		ursache: turbo.eingerichtet() ? "Es ist eingerichtet, startet aber gerade nicht von selbst, oder es wurde beendet." : "Es ist gerade aus, meist weil der PC neu gestartet wurde. Von selbst startet es noch nicht.",
+		schritte: [
+			...(turbo.eingerichtet() ? [["Starten:", button("Hilfsprogramm starten", () => turbo.wecken(true)),
+				klein(" Der Browser fragt beim ersten Mal, ob er „Glappa Hilfsprogramm“ öffnen darf: „Öffnen“ und am besten „Immer erlauben“.")]] : []),
+			[(turbo.eingerichtet() ? "Klappt das nicht: " : "") + (win ? "In PowerShell (Windows-Taste, „PowerShell“ tippen, Enter) eingeben:" : "Im Terminal eingeben:"), ...befehl(neu)],
+			...(turbo.eingerichtet() ? [] : [["Damit du das nie wieder brauchst, einmal: ", ...befehl(neu + " --einrichten"),
+				klein(" Danach startet die Seite es selbst, sobald du eine schnelle VM benutzt, und es läuft ab der Anmeldung.")]])] };
+	if (i.fehlt) {
+		const kvm = /gesperrt/.test(i.hinweis || ""), cmd = (i.hinweis || "").match(/(wsl -u root usermod[^,.]*|sudo usermod -aG kvm \$USER)/)?.[1];
+		return kvm ? { k: "K1", titel: "KVM ist da, aber für dich gesperrt", ursache: "Dein Benutzer ist nicht in der Gruppe kvm. Ohne sie rechnet QEMU nachgemacht und sehr langsam.",
+			schritte: [["Einmal eingeben:", ...befehl(cmd || "sudo usermod -aG kvm $USER")], [win ? "Dann WSL neu starten: wsl --shutdown, und das Hilfsprogramm neu starten." : "Dann einmal ab- und wieder anmelden."]] }
+			: { k: "Q1", titel: "QEMU fehlt auf diesem Rechner", ursache: "Das Hilfsprogramm läuft, findet aber kein QEMU, mit dem es VMs starten könnte.",
+				schritte: [[win ? "In WSL (dort gibt es KVM, am schnellsten):" : mac ? "Mit Homebrew:" : "Installieren:", ...befehl(win ? "wsl sudo apt install qemu-system-x86 qemu-utils" : mac ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils")],
+					["Dann das Hilfsprogramm neu starten."]] };
+	}
+	if ((i.werkzeuge || 0) < WERKZEUGE) return { k: "H3", titel: "Das Hilfsprogramm ist veraltet",
+		ursache: "Es läuft noch in einer älteren Fassung. Neue Einstellungen und Werkzeuge kennt es nicht.",
+		schritte: i.beenden ? [["Neu starten, deine VMs laufen dabei weiter:", button("Neu starten", async () => { await turbo.beenden(); setTimeout(() => turbo.wecken(true), 1500); })]]
+			: [["Das Fenster des Hilfsprogramms schließen (oder Strg+C darin), dann neu starten:", ...befehl(neu)], ["Hast du es aus GitHub geladen: erst die neue Fassung holen (git pull)."]] };
+	return null;
+}
+/* Die Diagnose als Kasten. Sieht alle 2 Sekunden nach und ruft weiter(), sobald es geht */
+function hilfebox(d, weiter) {
+	const box = make("div", "hilfe", make("p", "kennung", "Fehler " + d.k), make("h4", "", d.titel), make("p", "", make("b", "", "Woran es liegt: "), d.ursache),
+		make("p", "", make("b", "", "So behebst du es:")), make("ol", "", ...d.schritte.map(s => make("li", "", ...s))),
+		make("p", "msg", "Ich sehe alle paar Sekunden nach. Sobald es geht, geht es hier von selbst weiter."));
+	box.setAttribute("role", "alert");
+	(async () => {
+		for (;;) {
+			await new Promise(r => setTimeout(r, 2500));
+			if (!box.isConnected) return;
+			const neu = await diagnose(await turbo.frag());
+			if (!box.isConnected) return;
+			if (!neu) return weiter ? weiter() : box.remove();
+			if (neu.k !== d.k) return box.replaceWith(hilfebox(neu, weiter));
+		}
+	})();
+	return box;
+}
+/* Faengt startturbo ab: ein Fehler mit Diagnose statt nur Text */
+const hilfefehler = d => Object.assign(new Error(`Fehler ${d.k}: ${d.titel}`), { hilfe: d });
+
+/* ── Nutzungsbedingungen: einmal zustimmen, bevor man VMs benutzt. Neue Fassung: nochmal ── */
+const BEDINGUNGEN = "2026-12-15";
+const zugestimmt = () => localStorage.getItem("glappaVmBedingungen") === BEDINGUNGEN;
+function zustimmen(weiter) {
+	const haken = Object.assign(make("input", ""), { type: "checkbox" }), punkt = t => make("li", "", t);
+	const ja = button("Einverstanden", () => {
+		if (!haken.checked) { note("Erst den Haken setzen: dass du die Bedingungen gelesen hast und einverstanden bist."); return haken.focus(); }
+		localStorage.setItem("glappaVmBedingungen", BEDINGUNGEN);
+		localStorage.setItem("glappaVmBedingungenAm", new Date().toISOString());
+		weiter();
+	});
+	sheet("NUTZUNGSBEDINGUNGEN", "Bevor du VMs benutzt, das Wichtigste in Kürze:",
+		make("ul", "bedingungen",
+			punkt("Kostenlos und ohne Gewähr: Es gibt keine Garantie, dass alles funktioniert oder immer verfügbar ist."),
+			punkt("Deine VMs und alles darin gehören dir, und du bist dafür verantwortlich. Mach Sicherungen: Geht eine VM kaputt oder werden Daten gelöscht, haften wir nur bei Vorsatz und grober Fahrlässigkeit."),
+			punkt("Nur rechtmäßig benutzen. Für Betriebssysteme und Programme in den VMs brauchst du die nötigen Lizenzen (etwa für Windows)."),
+			punkt("Das Hilfsprogramm läuft auf deinem PC. Einstellungen wie Grafikkarte durchreichen, CPU-Pinning oder das Freigabe-Skript ändern dein System: auf eigenes Risiko."),
+			punkt("Deine VMs liegen nur auf deinem PC, nicht bei uns.")),
+		make("p", "", Object.assign(make("a", "", "Die ganzen Nutzungsbedingungen lesen"), { href: "vm-bedingungen.html", target: "_blank", rel: "noopener" })),
+		make("p", "", make("label", "haken", haken, " Ich habe die Nutzungsbedingungen gelesen und bin einverstanden.")),
+		ja, button("Nicht jetzt", () => show(null), "leise"));
+	haken.focus();
+}
 /* ── Bearbeiten einer schnellen VM: wie die Einstellungen von VirtualBox, links die Bereiche, rechts was darin steckt.
  * Die Hardware steht in c.hw (vmturbo.py anlaufen liest sie), nur was vom Profil abweicht. Gilt ab dem naechsten Einschalten,
  * Ports und Netzwerkkabel sofort. auf: welcher Bereich offen ist. ── */
 const BEREICHE = ["Allgemein", "System", "Anzeige", "Massenspeicher", "Audio", "Netzwerk", "USB und Ordner", "Schnittstellen", "Schnappschüsse", "Speicherort"];
 const zufallsmac = () => "52:54:00:" + [...crypto.getRandomValues(new Uint8Array(3))].map(b => b.toString(16).padStart(2, "0")).join(":");
 async function editfast(c, auf = "Allgemein") {
-	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag();
-	if (!i || i.fehlt) return sheet("BEARBEITEN", "Das Hilfsprogramm auf deinem PC antwortet nicht. Ohne es lässt sich diese VM weder starten noch einstellen.", button("So geht's", anleitung), button("Zurück", () => show(null), "leise"));
-	if (!i.werkzeuge) note("Dein Hilfsprogramm ist älter als diese Seite: starte es neu, damit alle Einstellungen wirken.");
+	if (!zugestimmt()) return zustimmen(() => editfast(c, auf));
+	if (!turbo.jetzt) turbo.wecken();             /* laeuft es nicht, gleich starten lassen (geht nur hier, direkt nach dem Klick) */
+	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag(), d = await diagnose(i);
+	if (d && d.k !== "H3") return sheet("BEARBEITEN", `„${c.name}“ lässt sich gerade nicht einstellen.`, hilfebox(d, () => editfast(c, auf)), button("Zurück", () => show(null), "leise"));
+	if (d) note(`Fehler ${d.k}: ${d.titel}. Unter Neue VM steht, wie du es neu startest.`);
 	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
 	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
@@ -548,9 +640,20 @@ async function editfast(c, auf = "Allgemein") {
 	const vgawahl = auswahl("vga", [["virtio", "virtio-vga: schnell, passt sich dem Fenster an"], ["std", "VGA (Standard): für Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"]], "Grafikkarte",
 		() => { gpu.disabled = !gpukann || hw.vga !== "virtio"; });
 	gpu.disabled = !gpukann || hw.vga !== "virtio";
-	const durch = i.durchreichen || [];
-	const durchwahl = auswahl("durch", [["", "keine, die VM zeichnet über virtio"], ...durch.map(d => [d.adresse, `${d.art}: ${d.name} (${d.adresse})`])], "Grafikkarte durchreichen");
-	durchwahl.disabled = !durch.length;
+	/* Grafikkarte durchreichen: alle Karten dieses Rechners mit ihrem Zustand (vmturbo.py grafikkarten), waehlen kann man die bereiten */
+	const g = i.grafik || { karten: [], iommu: false, memlock: 0 }, karten = g.karten || [];
+	const STATUS = { bereit: "bereit", frei: "frei, noch nicht freigegeben", belegt: "belegt", gesperrt: "IOMMU aus" };
+	const durchwahl = auswahl("durch", [["", "keine, die VM zeichnet über virtio"], ...karten.map(k => [k.adresse, `${k.name} (${k.adresse}): ${STATUS[k.status]}`, k.status !== "bereit" && k.adresse !== hw.durch])], "Grafikkarte durchreichen", () => {
+		if (hw.durch && !hw.pinart) { hw.pinart = "auto"; pinart.value = "auto"; pinliste.hidden = true; note("Für die Grafikkarte steht das CPU-Pinning jetzt auf automatisch: die VM bekommt ganze Kerne für sich (System)."); }
+	});
+	durchwahl.disabled = !karten.some(k => k.status === "bereit") && !hw.durch;
+	const skript = (i.skripte || "~/glappa-site/tools").replace(/\\/g, "/") + "/vfio-einrichten.sh";
+	const knapp = g.memlock !== -1 && g.memlock < ((c.mem || turbo.speicher(i)) + 256) * 1024;
+	const kartenliste = make("div", "karten", ...karten.map(k => make("div", "karte " + k.status, make("b", "", k.name), " ", make("code", "", k.adresse), " ", make("span", "zustand", STATUS[k.status]),
+		make("br"), klein(k.grund + "."),
+		...(k.status === "frei" ? [make("br"), klein("Einmal freigeben, als root auf diesem Rechner:"), ...befehl("sudo bash " + skript + " " + k.adresse)]
+			: k.status === "bereit" ? [make("br"), klein("Dem System zurückgeben: "), make("code", "", "sudo bash " + skript + " --zurueck " + k.adresse)]
+			: k.status === "belegt" ? [make("br"), klein("Ein Rechner ohne Bildschirm (nur SSH) kann sie trotzdem abgeben: am Ende des Freigabe-Befehls --trotzdem. Sonst wird sein Bildschirm schwarz.")] : []))));
 	/* Massenspeicher */
 	const belegt = i.platten[c.id] || 0, gross = c.disk || 65536;
 	const groessen = [16, 32, 64, 128, 256, 512, 1024, 2048].map(g => g * 1024).filter(g => g > gross);
@@ -576,6 +679,12 @@ async function editfast(c, auf = "Allgemein") {
 	/* USB und Ordner */
 	const ordnerpfad = i.ordner + sep + "geteilt" + sep + c.id;
 
+	/* Rechner: dieser PC, oder ein anderer (etwa Linux mit KVM und Grafikkarte) ueber einen SSH-Tunnel (turbo.js helfer) */
+	const tunnel = Object.assign(make("input", "kurz"), { value: turbo.fern() ? turbo.helfer() : "", placeholder: "http://localhost:8097", maxLength: 40, ariaLabel: "Adresse des Hilfsprogramms" });
+	const rechnerwahl = make("span", "", "anderer Rechner: ", tunnel, " ", button("Verbinden", () => {
+		if (!turbo.setzehelfer(tunnel.value)) note("Nur http://localhost:PORT geht, mehr darf eine Seite aus dem Internet nicht. Ein SSH-Tunnel macht daraus einen anderen Rechner.");
+	}, "leise"), ...(turbo.fern() ? [" ", button("Dieser PC", () => turbo.setzehelfer(""), "leise")] : []), make("br"),
+		klein("Etwa eine Linux-Maschine mit KVM und Grafikkarte: dort python3 vmnetz.py starten, auf diesem PC einen SSH-Tunnel aufbauen (ssh -N -L 8097:localhost:8087 benutzer@rechner) und http://localhost:8097 eintragen. Die Seite lädt dann neu und zeigt die VMs dort."));
 	const bereiche = {
 		Allgemein: teil("Allgemein",
 			["Name", name],
@@ -584,7 +693,8 @@ async function editfast(c, auf = "Allgemein") {
 			["System", c.iso ? `${sys.name} (${c.iso})` : sys.name],
 			["Emulator", `QEMU auf deinem PC${i.wsl ? " (in WSL)" : ""}, beschleunigt mit ${turbo.BESCHLEUNIGT[i.accel]}`],
 			["Zustand", m ? (m.eis ? "eingefroren" : `an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}`) : i.laufen[c.id] ? "läuft auf deinem PC, ohne Bildschirm hier" : "aus"],
-			["Kennung", c.id]),
+			["Kennung", c.id],
+			["Rechner", make("span", "", i.rechner || "?", klein(` (${{ wsl: "Windows mit WSL", windows: "Windows", linux: "Linux", mac: "macOS" }[i.system] || "?"}, Hilfsprogramm unter ${turbo.helfer()})`)), make("br"), rechnerwahl]),
 		System: teil("Hauptplatine und Prozessor",
 			["Arbeitsspeicher", mem, " ", memtext, klein(` von ${mb(i.ram)} deines PCs`), nachher],
 			["Prozessoren", cpus, " ", cpustext, klein(` von ${i.kerne} Threads deines PCs, jeder ein echter Kern`), nachher],
@@ -600,9 +710,12 @@ async function editfast(c, auf = "Allgemein") {
 			["Grafikkarte", ...(basis || anon ? fest("virtio-vga", "fest, folgt der Größe des Fensters") : [vgawahl, nachher])],
 			["3D-Beschleunigung", gpuzeile, klein(gpukann ? " für Desktops mit Effekten, Spiele, Videos. Nur mit virtio-vga. Macht ein System damit Ärger, abschalten." : " geht nur mit der schnellen Grafik von Glappa"), nachher],
 			i.schnell ? ["Bildwiederholrate", auswahl("hz", [[0, "wie dein Monitor"], ...[30, 60, 75, 120, 144, 165, 240].map(h => [h, h + " Hz"])], "Bildwiederholrate"), klein(" so oft schickt die VM ein neues Bild"), nachher] : null,
-			anon ? null : ["Grafikkarte durchreichen", durchwahl, make("br"), klein(durch.length ? "Die Karte gehört dann ganz der VM, zum Beispiel für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss, nicht hier in den Reiter." :
-				i.wsl ? "Geht auf diesem PC nicht: QEMU läuft in WSL, und WSL reicht keine Grafikkarte an eine VM durch (keine IOMMU). Dafür muss Linux direkt auf dem PC laufen, mit IOMMU im BIOS und intel_iommu=on oder amd_iommu=on, und die Karte an vfio-pci gebunden. Was hier geht: 3D-Beschleunigung, die Karte zeichnet mit."
-				: "Keine Karte bereit: IOMMU im BIOS und im Kernel einschalten, die Karte an vfio-pci binden und /dev/vfio/<Gruppe> für deinen Benutzer freigeben."), nachher]),
+			anon ? null : ["Grafikkarte durchreichen", durchwahl, nachher, make("br"),
+				...(i.wsl || i.system === "windows" ? [klein("Geht auf diesem PC nicht: QEMU läuft " + (i.wsl ? "in WSL, und WSL" : "unter Windows, und Windows") + " reicht keine Grafikkarte an eine VM durch (keine IOMMU). Was hier geht: 3D-Beschleunigung, die Karte zeichnet mit. Hast du einen Linux-Rechner mit KVM, starte dort das Hilfsprogramm und stelle ihn unter Allgemein, Rechner, ein.")]
+					: !g.iommu ? [klein("IOMMU ist aus. Im BIOS/UEFI VT-d (Intel) oder AMD-Vi einschalten, bei Intel dazu den Kernel-Parameter intel_iommu=on, dann neu starten.")]
+					: [klein("Die Karte gehört dann ganz der VM, etwa für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss (Bildschirm dort anschließen oder per Streaming wie Sunshine/Moonlight), hier bleibt ein Bild über virtio daneben. Am besten mit UEFI und Q35 (System)."),
+						...(knapp && karten.some(k => k.status === "bereit") ? [make("br"), make("span", "msg", `Fehler G3: QEMU darf nur ${Math.max(0, g.memlock >> 10)} MB festhalten, die VM braucht so viel wie ihr Arbeitsspeicher. Das Freigabe-Skript stellt memlock ein, danach einmal ab- und wieder anmelden.`)] : [])]),
+				kartenliste]),
 		Massenspeicher: teil("Massenspeicher",
 			c.fluechtig ? ["Festplatte", anon ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(gross)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
 				: ["Festplatte", `${mb(gross)}, belegt ${mb(belegt)}`, klein(anon ? " (nur deine Dateien, das System ist jedes Mal frisch)" : " (qcow2, wächst mit dem Inhalt)"),
@@ -874,6 +987,8 @@ function sheet(head, text, ...more) { show(BLATT); fill(win.sheet, head, text, .
  * Kerne), die anderen im Browser. Ohne Hilfsprogramm steht oben, was gleich geht: die im Browser. Ein Klick fuehrt zum
  * Einrichten (einrichten), nur die Wegwerf-VM startet sofort. */
 function choose() {
+	if (!zugestimmt()) return zustimmen(choose);
+	if (!turbo.jetzt) turbo.wecken();
 	/* extra: was sich aendern kann, etwa ob das Abbild schon auf dem PC liegt: [Text, Klasse] */
 	const karte = (id, s, fn, extra = []) => {
 		const b = button("", fn, "os");
@@ -907,6 +1022,7 @@ function choose() {
 		for (const k of [erste, geheim]) k.classList.add("gross");
 		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim,
 			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), eigen));
+		if ((i.werkzeuge || 0) < WERKZEUGE) diagnose(i).then(d => d && pc.isConnected && pc.prepend(hilfebox(d)));   /* veraltet: geht, aber nicht alles */
 	};
 	const aufpc = gruppe("Schnell, auf deinem PC", stand, pc);
 	const browserraster = raster(...Object.entries(systems).filter(([id, s]) => !s.weg && s.engine !== "turbo" && id !== "eigenes")
@@ -929,8 +1045,11 @@ async function warten(box, fn) {
 /* Warum die schnellen VMs gerade nicht gehen. War das Hilfsprogramm hier schon einmal da, weiss die Seite, dass QEMU
  * installiert ist: dann fehlt nur der Start, und dafuer steht der Befehl gleich da. */
 function fehlt(i) {
-	const war = turbo.war(), box = fehltbox(i, war);
-	if (!i) darf().then(text => text && box.append(make("p", "", make("b", "", text))));
+	const box = make("div", "fehlt");
+	diagnose(i).then(d => {
+		if (!d || d.k === "H0") return box.replaceChildren(...fehltbox(null, null).childNodes);
+		box.replaceChildren(hilfebox(d));         /* geht es wieder, baut choose() die Karten selbst neu */
+	});
 	return box;
 }
 /* Laesst der Browser die Seite ueberhaupt mit dem Hilfsprogramm reden? Wenn nicht, was zu tun ist */
@@ -1030,7 +1149,8 @@ function start(c, at) {
 		m.error = e.message;
 		say(m, "startet nicht");
 		const again = async () => { const at = m.home; await halt(m); open(c, at); };
-		card(m, e.message, ["Nochmal versuchen", again], ["Ausschalten", () => halt(m)]);
+		if (e.hilfe) fill(m.el, c.name.toUpperCase(), "", hilfebox(e.hilfe, again), button("Nochmal versuchen", again), button("Ausschalten", () => halt(m), "leise"));
+		else card(m, e.message, ["Nochmal versuchen", again], ["Ausschalten", () => halt(m)]);
 		leer.fill();
 	});
 	draw();
@@ -1166,8 +1286,8 @@ async function startturbo(m) {
 	card(m, "Frage das Hilfsprogramm auf deinem PC …");
 	const info = await turbo.frag(true);
 	if (gone()) return;
-	if (!info) throw new Error(await darf() || "Das Hilfsprogramm auf deinem PC antwortet nicht. Ohne es gehen nur die VMs im Browser (Neue VM, dort steht, wie es geht).");
-	if (info.fehlt) throw new Error(info.hinweis);
+	const fehler = await diagnose(info);
+	if (fehler && fehler.k !== "H3") throw hilfefehler(fehler);
 	if (sys.basis && !info.basen?.[sys.basis]) {
 		if (!info.ladbar?.[sys.basis]) throw new Error(`${sys.name} liegt noch nicht auf deinem PC, und dein Hilfsprogramm kann es nicht laden. Hol dir die neue Fassung (Neue VM, dort steht, wie es geht).`);
 		if (!await turbo.hole(sys.basis, p => card(m, `Lade ${sys.name} auf deinen PC, nur dieses eine Mal … ${p}`), gone)) return;
@@ -1214,7 +1334,7 @@ async function startturbo(m) {
 	}
 	m.falsch = false;
 	laden.delete(c.id);
-	if (r.fehler) throw new Error(r.fehler);
+	if (r.fehler) throw new Error((r.kennung ? `Fehler ${r.kennung}: ` : "") + r.fehler);
 	erstkonto.delete(c.id);                   /* der Benutzer ist in der VM, hier wird er nicht mehr gebraucht */
 	m.turbo = r;
 	if (r.ok !== "gestartet") m.kb = null;      /* lief schon: mit welcher Tastatur, weiss man nicht, tasten() stellt sie ein */
@@ -1796,8 +1916,10 @@ function anleitung() {
 	const z = (titel, ...k) => make("li", "", make("b", "", titel + " "), ...k);
 	const qemu = z("QEMU installieren.", ...(win ? ["In WSL (dort gibt es KVM, das ist am schnellsten): ", code("sudo apt install qemu-system-x86 qemu-utils"), " Oder QEMU für Windows von qemu.org, dann das Windows-Feature „Windows-Hypervisorplattform“ einschalten."]
 		: mac ? [code("brew install qemu")] : [code("sudo apt install qemu-system-x86 qemu-utils"), " Damit es schnell ist, musst du in der Gruppe kvm sein: ", code("sudo usermod -aG kvm $USER")]));
-	const hilfe = z("Das Hilfsprogramm starten.", ...(war?.befehl ? ["Auf diesem PC:", ...befehl(war.befehl)] : ["vmnetz.py und vmturbo.py aus github.com/glappa/glappa-site (Ordner tools) in einen Ordner legen, dann ", code("python vmnetz.py"), " Es nimmt nur Befehle von dieser Seite an."]));
-	const stand = make("p", "msg", "Sehe nach …"), liste = make("ol", "schritte", qemu, hilfe);
+	const py = win ? "python" : "python3", start = war?.befehl ? war.befehl.replace(/\s+--\S+/g, "") : py + " vmnetz.py";
+	const hilfe = z("Das Hilfsprogramm starten.", ...(war?.befehl ? ["Auf diesem PC:", ...befehl(start)] : ["vmnetz.py und vmturbo.py aus github.com/glappa/glappa-site (Ordner tools) in einen Ordner legen, dann ", code(start), " Es nimmt nur Befehle von dieser Seite an."]));
+	const selbst = z("Damit es künftig von selbst startet (empfohlen):", ...befehl(start + " --einrichten"), make("small", "", " Fragt einmal nach deinem Einverständnis. Danach startet die Seite es, wenn sie es braucht, und es läuft ab der Anmeldung. Rückgängig: --entfernen"));
+	const stand = make("p", "msg", "Sehe nach …"), liste = make("ol", "schritte", qemu, hilfe, selbst);
 	stand.setAttribute("role", "status");
 	localStorage.setItem("glappaNetz", "1");
 	const zeige = async i => {

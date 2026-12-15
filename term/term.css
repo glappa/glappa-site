@@ -408,7 +408,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .card button.leise { color: var(--neon-green); background: none; font-weight: normal; }
 .card button.leise:hover, .card button.leise:focus-visible { color: #000; background: var(--neon-green); }
 /* Bearbeiten einer schnellen VM: wie die Einstellungen von VirtualBox, links die Bereiche (vm.js editfast) */
-.card .vmdaten.vbox { flex: 1 0 100%; max-width: 118ch; margin: 0 auto 6px; display: grid; grid-template-columns: max-content 1fr; gap: 0 20px; align-items: start; }
+.card .vmdaten.vbox { flex: 1 0 100%; box-sizing: border-box; padding-inline: max(0px, calc((100% - 118ch) / 2)); margin: 0 0 6px; display: grid; grid-template-columns: max-content 1fr; gap: 0 20px; align-items: start; }
 .vbox .bereiche { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 16px; }
 .card .vbox .bereiche button { padding: 5px 14px; text-align: left; font-weight: normal; color: var(--neon-green); background: none; border: 1px solid transparent; }
 .card .vbox .bereiche button:hover, .card .vbox .bereiche button:focus-visible { border-color: var(--neon-green); outline: 0; }
@@ -429,6 +429,28 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .card .vmdaten .bild button { padding: 2px 10px; }
 .card .pwfrage { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px; border: 1px solid var(--neon-yellow); }
 @container (max-width: 700px) { .card .vmdaten.vbox { grid-template-columns: 1fr; } .vbox .bereiche { position: static; flex-direction: row; flex-wrap: wrap; } }
+/* Fehler mit Kennung, Ursache und Schritten (vm.js diagnose, hilfebox) */
+.card .hilfe { flex: 0 1 min(100%, 76ch); text-align: left; padding: 12px 16px; border: 1px solid var(--neon-yellow); border-radius: 4px; background: color-mix(in srgb, var(--neon-yellow) 6%, transparent); }
+.card .hilfe p { max-width: none; margin: 0 0 6px; text-align: left; flex: none; }
+.hilfe .kennung { color: var(--neon-yellow); font-weight: bold; letter-spacing: 1px; }
+.hilfe h4 { margin: 0 0 8px; color: var(--neon-cyan); font-size: 1.1em; }
+.hilfe ol { margin: 0 0 8px; padding-left: 22px; }
+.hilfe li { margin: 4px 0; }
+.card .hilfe button { padding: 4px 12px; margin: 2px 0; }
+.hilfe .befehl, .vmdaten .befehl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; }
+.hilfe .befehl code, .vmdaten .befehl code { padding: 2px 6px; background: var(--grund); border: 1px solid var(--g5); user-select: all; overflow-wrap: anywhere; }
+.card .hilfe .msg { opacity: 0.75; font-size: 0.9em; }
+/* Grafikkarten im Blatt Bearbeiten */
+.vmdaten .karten { margin-top: 6px; }
+.vmdaten .karte { padding: 5px 0; border-top: 1px solid var(--g3); }
+.vmdaten .karte .zustand { padding: 0 6px; border-radius: 3px; font-size: 0.85em; color: #000; background: var(--neon-yellow); }
+.vmdaten .karte.bereit .zustand { background: var(--neon-green); }
+.vmdaten .karte.belegt .zustand, .vmdaten .karte.gesperrt .zustand { background: var(--neon-pink, #ff4fd8); }
+/* Nutzungsbedingungen, Kurzfassung */
+.card ul.bedingungen { flex: 0 1 min(100%, 70ch); margin: 0; padding-left: 20px; text-align: left; }
+.card ul.bedingungen li { margin: 5px 0; }
+.card .haken input[type=checkbox] { width: auto; padding: 0; margin-right: 6px; accent-color: var(--neon-green); }
+.card a { color: var(--neon-cyan); }
 /* Eingefroren: das Bild bleibt stehen, darueber ein Hinweis */
 .eis::after { content: "❄ eingefroren"; position: absolute; top: 8px; right: 8px; z-index: 5; padding: 2px 10px; color: #000; background: var(--neon-cyan); border-radius: 3px; font-weight: bold; pointer-events: none; }
 
