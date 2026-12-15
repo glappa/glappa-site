@@ -160,21 +160,291 @@ html[data-glappa-theme="light"] #glappa-keyhint kbd {
   html[data-glappa-theme="dark"] #glappa-keyhint,
   html[data-glappa-theme="light"] #glappa-keyhint { display: none; }
 }
-html[data-glappa-theme="dark"] footer .glappa-footinfo summary,
-html[data-glappa-theme="light"] footer .glappa-footinfo summary {
-  display: inline;
-  list-style: none;
-  cursor: pointer;
-  font-size: 0.85em;
-  opacity: 0.8;
+/* ── Google-Aufbau der Ergebnisseite (glappa-search.js) ─────────────
+ * Dieselben Bausteine wie im Retro-Look, hier schlicht in den nativen
+ * Farben (SearXNG-Variablen), damit sie in Dunkel UND Hell passen. */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) {
+  --g-line: color-mix(in srgb, var(--color-base-font) 14%, transparent);
+  --g-soft: color-mix(in srgb, var(--color-base-font) 65%, transparent);
 }
-html[data-glappa-theme="dark"] footer .glappa-footinfo summary::-webkit-details-marker,
-html[data-glappa-theme="light"] footer .glappa-footinfo summary::-webkit-details-marker { display: none; }
-html[data-glappa-theme="dark"] footer .glappa-footlink,
-html[data-glappa-theme="light"] footer .glappa-footlink { text-decoration: underline; text-underline-offset: 3px; }
-html[data-glappa-theme="dark"] footer .glappa-footlink::after,
-html[data-glappa-theme="light"] footer .glappa-footlink::after { content: " \25BE"; }
-html[data-glappa-theme="dark"] footer .glappa-footinfo[open] .glappa-footlink::after,
-html[data-glappa-theme="light"] footer .glappa-footinfo[open] .glappa-footlink::after { content: " \25B4"; }
-html[data-glappa-theme="dark"] footer .glappa-footinfo > p,
-html[data-glappa-theme="light"] footer .glappa-footinfo > p { margin-top: 8px; }
+
+/* Treffer-Kopf: Symbol im Kreis, Seitenname, darunter die URL */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .url_header {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-areas: "fav name" "fav url";
+  column-gap: 12px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .url_header .favicon {
+  grid-area: fav;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 50%;
+  background: #f1f3f4;
+  overflow: hidden;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .url_header .favicon img { width: 18px; height: 18px; margin: 0; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .glappa-letter { font-weight: 700; color: #444; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .glappa-sitename {
+  grid-area: name;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-base-font);
+  font-size: 0.9rem;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result .url_wrapper { grid-area: url; font-size: 0.8rem; }
+
+/* Unterlinks derselben Website */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-sitelinks { clear: both; margin-top: 10px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result.glappa-sitelink {
+  position: relative;
+  margin: 0 !important;
+  padding: 10px 28px 10px 0 !important;
+  border: none !important;
+  border-top: 1px solid var(--g-line) !important;
+  border-radius: 0 !important;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result.glappa-sitelink::after {
+  content: "\203A";
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 1.4rem;
+  color: var(--g-soft);
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-sitelink :is(.url_header, .engines, a.thumbnail_link, .break) { display: none !important; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-sitelink h3 { margin: 0 0 2px; font-size: 1.05rem; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-sitelink .content {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-moresite { display: inline-block; margin-top: 8px; font-size: 0.9rem; color: var(--color-base-font); }
+
+/* Lange Listen, doppelte Antwort */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-folded,
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #answers.glappa-dupe { display: none !important; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-showmore,
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-videos-more {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 28px;
+  padding: 10px;
+  border: 1px solid var(--g-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-result-link-font);
+  font: inherit;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* Videos-Block */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) :is(.glappa-videos, #glappa-related) h2 { margin: 0 0 12px; font-size: 1.3rem; font-weight: 500; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-videos { margin: 4px 0 28px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video {
+  display: flex;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--g-line);
+  text-decoration: none;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-thumb {
+  position: relative;
+  flex: 0 0 9.5rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #222;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-len {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 0.75rem;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-play { display: none; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-title { color: var(--color-result-link-font); font-size: 1.05rem; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-meta { color: var(--g-soft); font-size: 0.85rem; }
+
+/* Aehnliche Suchanfragen */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #glappa-related { margin: 30px 0 10px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-related-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-related-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-base-font) 8%, transparent);
+  color: var(--color-base-font);
+  text-decoration: none;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-related-item svg { flex: 0 0 auto; width: 18px; height: 18px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-related-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Seitenwechsel "Glaaaappa" */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #pagination.glappa-pager-ready > :is(form, .numbered_pagination) { display: none !important; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-pager { display: flex; flex: 1 1 100%; width: 100%; justify-content: center; align-items: flex-start; margin: 10px 0 0; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-col { display: flex; flex-direction: column; align-items: center; min-width: 1.1em; text-decoration: none; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-ch { font-size: 2.4rem; font-weight: 700; line-height: 1; color: #4c8bf5; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) :is(.gp-g, .gp-end) .gp-ch { color: #e8453c; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-current .gp-ch { color: #f9bb2d; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-num { margin-top: 6px; font-size: 0.9rem; color: var(--color-result-link-font); }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-current .gp-num { color: var(--color-base-font); font-weight: 700; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) :is(.gp-prev, .gp-next) { margin: 0 12px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) a.gp-col:hover .gp-num { text-decoration: underline; }
+
+/* Wissens-Box zwischen den Treffern (schmal) */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls #infoboxes.glappa-inline { margin: 0 0 24px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #infoboxes .glappa-kp-source { margin: 6px 0 0; font-size: 0.85rem; opacity: 0.75; }
+
+/* Footer: Region + Links, Kleingedrucktes unter "Info" */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) :is(.glappa-foot-region, .glappa-foot-links) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 22px;
+  padding: 10px 16px;
+  font-size: 0.88rem;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-foot-region { border-bottom: 1px solid var(--g-line); }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-foot-lang { font-weight: 600; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) footer .glappa-footinfo summary { display: inline; list-style: none; cursor: pointer; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) footer .glappa-footinfo summary::-webkit-details-marker { display: none; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) footer .glappa-footlink::after { content: " \25BE"; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) footer .glappa-footinfo[open] { flex-basis: 100%; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) footer .glappa-footinfo[open] .glappa-footlink::after { content: " \25B4"; }
+
+@media (max-width: 800px) {
+  html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-related-grid { grid-template-columns: minmax(0, 1fr); }
+  html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-ch { font-size: 1.8rem; }
+  html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-video-thumb { flex-basis: 7.5rem; }
+}
+@media (max-width: 520px) {
+  html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .gp-far { display: none; }
+}
+
+/* Bilder wie Google Bilder: Mosaik (glappa-search.js), Chips, Nachladen */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #main_results #results.only_template_images #urls {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-auto-rows: 4px;
+  column-gap: 16px;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #main_results #results.only_template_images #urls::after { content: none; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-images {
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: none !important;
+  background: transparent !important;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-images > a { display: block; height: auto; position: relative; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-imgbox {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-base-font) 10%, transparent);
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-imgbox img.image_thumbnail { width: 100%; height: 100%; object-fit: cover; display: block; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result-images .image_resolution { left: 8px; right: auto; bottom: 8px; border-radius: 4px; font-size: 0.7rem; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result-images :is(span.title, span.source) { position: static; display: block; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result-images span.title { margin-top: 6px; font-size: 0.85rem; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .result-images span.source { font-size: 0.78rem; opacity: 0.75; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-srcdot { display: none; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #pagination.glappa-autoload > :is(form, .numbered_pagination) { display: none !important; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-loadmore {
+  display: block;
+  margin: 8px auto 0;
+  padding: 9px 26px;
+  border: 1px solid var(--g-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-result-link-font);
+  font: inherit;
+  cursor: pointer;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-chips {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) .glappa-chip {
+  flex: 0 0 auto;
+  padding: 7px 16px;
+  border: 1px solid var(--g-line);
+  border-radius: 999px;
+  color: var(--color-base-font);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Scrollen mit der mittleren Maustaste (glappa-search.js) */
+html.glappa-autoscroll,
+html.glappa-autoscroll * { cursor: all-scroll !important; user-select: none !important; }
+html.glappa-autoscroll.glappa-as-down,
+html.glappa-autoscroll.glappa-as-down * { cursor: s-resize !important; }
+html.glappa-autoscroll.glappa-as-up,
+html.glappa-autoscroll.glappa-as-up * { cursor: n-resize !important; }
+.glappa-as-mark {
+  position: fixed;
+  z-index: 100001;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-base-background) 80%, transparent);
+  pointer-events: none;
+}
+.glappa-as-mark::before,
+.glappa-as-mark::after { content: ""; position: absolute; left: 50%; margin-left: -5px; border: 5px solid transparent; }
+.glappa-as-mark::before { top: 2px; border-bottom-color: currentColor; }
+.glappa-as-mark::after { bottom: 2px; border-top-color: currentColor; }
+
+/* Videos-Tab wie Google (glappa-search.js baut "Quelle · Kanal · Datum") */
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-videos.glappa-vthumb .result_inner {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: start;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-videos.glappa-vthumb .result_inner > * { grid-column: 2; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-videos.glappa-vthumb .result_inner > a.thumbnail_link {
+  grid-column: 1;
+  grid-row: 1 / span 8;
+  float: none;
+  width: 100% !important;
+  margin: 2px 0 0 !important;
+  aspect-ratio: 16 / 9 !important;
+  border-radius: 10px;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-hidden { display: none !important; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls .glappa-vmeta { margin-bottom: 4px; font-size: 0.85rem; opacity: 0.75; }
+@media (max-width: 800px) {
+  html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #urls article.result-videos.glappa-vthumb .result_inner { grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: 12px; }
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #results.only_template_images #sidebar { display: none; }

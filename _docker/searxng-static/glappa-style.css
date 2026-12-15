@@ -714,8 +714,9 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
 #main_results #results {
   display: grid !important;
   grid-template-columns: minmax(0, var(--g-col)) var(--g-side) !important;
-  grid-template-rows: auto auto auto 1fr auto !important;
+  grid-template-rows: auto auto auto auto 1fr auto !important;
   grid-template-areas:
+    "chips       chips"
     "corrections sidebar"
     "answers     sidebar"
     "urls        sidebar"
@@ -917,10 +918,79 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
   border: 1px solid rgba(0, 255, 255, 0.25) !important;
   background: #050510 !important;
 }
+/* Videos-Tab wie Google: grosses 16:9-Bild links, rechts Kopf, Titel,
+ * "Quelle · Kanal · Datum" (glappa-search.js), Text, "Video anzeigen". */
+#urls article.result-videos.glappa-vthumb .result_inner {
+  display: grid !important;
+  grid-template-columns: 14rem minmax(0, 1fr) !important;
+  column-gap: 18px !important;
+  align-items: start !important;
+}
+#urls article.result-videos.glappa-vthumb .result_inner > * { grid-column: 2 !important; }
+#urls article.result-videos.glappa-vthumb .result_inner > a.thumbnail_link {
+  grid-column: 1 !important;
+  grid-row: 1 / span 8 !important;
+  float: none !important;
+  width: 100% !important;
+  margin: 2px 0 0 !important;
+}
+#urls .glappa-hidden { display: none !important; }
+#urls .glappa-vmeta {
+  margin: 0 0 4px;
+  color: var(--g-muted);
+  font-family: var(--font-read);
+  font-size: 0.86rem;
+}
+#urls article.result-videos p.altlink { margin: 4px 0 0 !important; }
+#urls article.result-videos p.altlink a {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  padding: 0 !important;
+  background: none !important;
+  border: none !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.82rem !important;
+  cursor: pointer;
+}
+#urls article.result-videos p.altlink a:hover { color: var(--neon-yellow) !important; text-decoration: underline !important; }
+#urls article.result-videos p.altlink svg { width: 1em; height: 1em; }
+#urls article.result-videos .content.empty_element { display: none !important; }
+#urls article.result-videos .embedded-video:not(.invisible) { margin-top: 10px; }
 #urls .result-videos a.thumbnail_link {
   float: left !important;
-  width: 10rem !important;
-  margin: 4px 16px 6px 0 !important;
+  width: 14rem !important;
+  aspect-ratio: 16 / 9 !important;
+  margin: 4px 18px 8px 0 !important;
+  border-radius: 10px !important;
+}
+#urls .result-videos a.thumbnail_link img.thumbnail { object-fit: cover !important; }
+#urls .result-videos a.thumbnail_link::after {
+  content: "\25B6";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 1.6rem;
+  text-shadow: 0 0 10px #000, 0 0 4px var(--neon-pink);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#urls .result-videos:hover a.thumbnail_link::after { opacity: 1; }
+#urls .result-videos:hover a.thumbnail_link { border-color: var(--neon-yellow) !important; }
+#urls .result a.thumbnail_link .thumbnail_length {
+  left: auto !important;
+  right: 6px !important;
+  bottom: 6px !important;
+  padding: 1px 5px !important;
+  border-radius: 4px !important;
+  background: rgba(0, 0, 0, 0.8) !important;
+  color: #fff !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.75rem !important;
 }
 
 /* Suchmaschinen + "Im Cache": eine leise Zeile unter dem Treffer. */
@@ -1024,27 +1094,98 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
   font-size: 0.92rem !important;
 }
 #sidebar > div { margin: 0 0 14px !important; }
-#sidebar .infobox {
-  margin: 0 0 14px !important;
-  padding: 16px !important;
-  background: rgba(0, 20, 12, 0.82) !important;
-  border: 1px solid rgba(0, 255, 0, 0.4) !important;
+/* Wissens-Box (Wikipedia/Wikidata) wie Googles Knowledge Panel:
+ * Bild oben, grosser Titel, Text, "Quelle: Wikipedia", Faktenzeilen,
+ * Profil-Links als Pillen. glappa-search.js raeumt Doppelpunkte und
+ * Wikidata-Rohkennungen weg. */
+#infoboxes > details > summary { display: none !important; }
+#infoboxes .infobox {
+  display: flex !important;
+  flex-direction: column !important;
+  margin: 0 0 18px !important;
+  padding: 0 0 16px !important;
+  background: rgba(8, 8, 18, 0.9) !important;
+  border: 1px solid rgba(0, 255, 255, 0.35) !important;
   border-radius: 0 !important;
-  box-shadow: 0 0 14px rgba(0, 255, 0, 0.15) !important;
-  color: #d2ecd2 !important;
+  box-shadow: 0 0 16px rgba(0, 255, 255, 0.12) !important;
+  color: var(--g-text) !important;
+  font-family: var(--font-read) !important;
   font-size: 0.95rem !important;
-  line-height: 1.5 !important;
+  line-height: 1.55 !important;
+  overflow: hidden !important;
 }
-#sidebar .infobox h2,
-#sidebar .infobox h3,
-#sidebar .infobox h4 {
-  margin: 0 0 8px !important;
-  color: var(--neon-cyan) !important;
+#infoboxes .infobox > img {
+  order: -1 !important;
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: 260px !important;
+  object-fit: cover !important;
+  margin: 0 0 14px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(0, 255, 255, 0.25) !important;
+  border-radius: 0 !important;
+  background: #111 !important;
+}
+#infoboxes .infobox h2,
+#infoboxes .infobox .title {
+  order: 0 !important;
+  margin: 14px 18px 6px !important;
+  padding: 0 !important;
+  color: #fff !important;
   font-family: var(--font-display) !important;
-  text-shadow: 0 0 6px rgba(0, 255, 255, 0.5);
+  font-size: 1.75rem !important;
+  line-height: 1.2 !important;
+  text-shadow: 0 0 10px rgba(0, 255, 255, 0.45) !important;
 }
-#sidebar .infobox a { color: var(--g-link) !important; }
-#sidebar .infobox img { border-radius: 4px; }
+#infoboxes .infobox > img + h2,
+#infoboxes .infobox > h2:not(:first-child) { margin-top: 0 !important; }
+#infoboxes .infobox > p { order: 1 !important; margin: 0 18px !important; color: var(--g-text) !important; }
+#infoboxes .infobox .glappa-kp-source { order: 2 !important; margin: 6px 18px 0 !important; color: var(--g-muted) !important; font-size: 0.86rem !important; }
+#infoboxes .infobox .attributes {
+  order: 3 !important;
+  margin: 14px 18px 0 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+#infoboxes .infobox .attributes dl {
+  display: grid !important;
+  grid-template-columns: minmax(6rem, 38%) 1fr !important;
+  gap: 12px !important;
+  margin: 0 !important;
+  padding: 9px 0 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+#infoboxes .infobox .attributes dt,
+#infoboxes .infobox .attributes dd { -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; }
+#infoboxes .infobox .attributes dt { display: block !important; margin: 0 !important; color: var(--g-muted) !important; font-weight: normal !important; }
+#infoboxes .infobox .attributes dt::first-letter { text-transform: uppercase; }
+#infoboxes .infobox .attributes dd { display: block !important; margin: 0 !important; color: var(--g-text) !important; }
+#infoboxes .infobox .urls { order: 4 !important; margin: 14px 18px 0 !important; }
+#infoboxes .infobox .urls ul {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none !important;
+}
+#infoboxes .infobox .urls li { margin: 0 !important; padding: 0 !important; }
+#infoboxes .infobox .urls li a {
+  display: inline-block !important;
+  padding: 4px 11px !important;
+  border: 1px solid rgba(0, 255, 255, 0.4) !important;
+  border-radius: 999px !important;
+  color: var(--g-link) !important;
+  font-size: 0.82rem !important;
+  text-decoration: none !important;
+}
+#infoboxes .infobox .urls li a:hover { border-color: var(--neon-yellow) !important; color: var(--neon-yellow) !important; }
+#infoboxes .infobox a { color: var(--g-link) !important; }
+/* Wissens-Box zwischen den Treffern (schmal, glappa-search.js). */
+#urls #infoboxes.glappa-inline { margin: 0 0 28px !important; }
+#urls #infoboxes.glappa-inline > details > summary { display: none !important; }
 #sidebar details { border: none !important; }
 #sidebar details summary,
 #sidebar .title {
@@ -1127,6 +1268,187 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
 .dialog-error a,
 .dialog-error-block a { color: var(--g-link) !important; }
 
+/* ── 4h. Unterlinks derselben Website (glappa-search.js) ───────────── */
+#urls .glappa-sitelinks {
+  clear: both;
+  margin: 12px 0 0;
+}
+#urls article.result.glappa-sitelink:not(.result-images) {
+  position: relative !important;
+  margin: 0 !important;
+  padding: 10px 30px 10px 0 !important;
+  border: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: transparent !important;
+  animation: none !important;
+}
+#urls article.result.glappa-sitelink[data-vim-selected]:not(.result-images) {
+  background: linear-gradient(90deg, rgba(255, 0, 255, 0.1), transparent 70%) !important;
+}
+#urls article.result.glappa-sitelink:not(.result-images)::after {
+  content: "\203A";
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--neon-cyan);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+#urls .glappa-sitelink .url_header,
+#urls .glappa-sitelink .engines,
+#urls .glappa-sitelink a.thumbnail_link,
+#urls .glappa-sitelink .break { display: none !important; }
+#urls .glappa-sitelink h3 { font-size: 1.08rem !important; margin: 0 0 2px !important; }
+#urls .glappa-sitelink .content {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden !important;
+  color: #b4b4c2 !important;
+  font-size: 0.9rem !important;
+}
+#urls .glappa-moresite {
+  display: inline-block;
+  margin: 10px 0 0;
+  color: #dcdce4;
+  font-family: var(--font-read);
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+#urls .glappa-moresite:hover { color: var(--neon-yellow); text-decoration: underline; }
+
+/* Lange Listen: Rest hinter "Weitere Ergebnisse anzeigen" (glappa-search.js). */
+#urls .glappa-folded { display: none !important; }
+#answers.glappa-dupe { display: none !important; }
+.glappa-showmore {
+  display: block !important;
+  width: 100% !important;
+  margin: 4px 0 30px !important;
+  padding: 10px !important;
+  background: transparent !important;
+  border: 1px solid rgba(0, 255, 255, 0.45) !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.95rem !important;
+  font-weight: normal !important;
+  letter-spacing: 0 !important;
+}
+.glappa-showmore:hover { border-color: var(--neon-yellow) !important; color: var(--neon-yellow) !important; background: transparent !important; }
+
+/* ── 4i. Videos-Block mit Vorschaubildern (glappa-search.js) ─────────── */
+.glappa-videos,
+#glappa-related { margin: 6px 0 30px; animation: g-fade 0.35s both; }
+.glappa-videos h2,
+#glappa-related h2 {
+  margin: 0 0 12px !important;
+  color: var(--neon-pink) !important;
+  font-family: var(--font-display) !important;
+  font-size: 1.35rem !important;
+  text-shadow: 0 0 10px rgba(255, 0, 255, 0.5) !important;
+}
+.glappa-video {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  text-decoration: none !important;
+}
+.glappa-video-thumb {
+  position: relative;
+  flex: 0 0 9.5rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 255, 255, 0.25);
+  background: #111;
+}
+.glappa-video-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.glappa-video-len {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.glappa-video-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 1.5rem;
+  text-shadow: 0 0 10px #000, 0 0 4px var(--neon-pink);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.glappa-video:hover .glappa-video-play,
+.glappa-video:focus-visible .glappa-video-play { opacity: 1; }
+.glappa-video:hover .glappa-video-thumb { border-color: var(--neon-yellow); box-shadow: 0 0 10px rgba(255, 255, 0, 0.5); }
+.glappa-video-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.glappa-video-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--g-link);
+  font-family: var(--font-read);
+  font-size: 1.08rem;
+  line-height: 1.3;
+}
+.glappa-video:hover .glappa-video-title { text-decoration: underline; text-decoration-color: var(--neon-pink); }
+.glappa-video-meta { color: var(--g-muted); font-family: var(--font-read); font-size: 0.86rem; }
+.glappa-videos-more,
+.glappa-videos-more:visited {
+  display: block;
+  margin: 8px 0 0;
+  padding: 9px;
+  border: 1px solid rgba(0, 255, 255, 0.4);
+  border-radius: 999px;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-read);
+  font-size: 0.95rem;
+  text-align: center;
+  text-decoration: none !important;
+}
+.glappa-videos-more:hover { border-color: var(--neon-yellow); color: var(--neon-yellow) !important; }
+
+/* ── 4j. "Aehnliche Suchanfragen" (glappa-search.js) ──────────────────── */
+#glappa-related { margin-top: 34px; }
+.glappa-related-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.glappa-related-item,
+.glappa-related-item:visited {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 16px;
+  background: rgba(18, 18, 30, 0.88);
+  border: 1px solid rgba(0, 255, 255, 0.22);
+  border-radius: 999px;
+  color: var(--g-text) !important;
+  font-family: var(--font-read);
+  font-size: 0.95rem;
+  text-decoration: none !important;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.glappa-related-item:hover { border-color: var(--neon-yellow); box-shadow: 0 0 10px rgba(255, 255, 0, 0.35); }
+.glappa-related-item svg { flex: 0 0 auto; width: 18px; height: 18px; color: var(--g-muted); }
+.glappa-related-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glappa-related-item b { color: #fff; font-weight: 700; }
+
 /* ── 4g. Seitenwechsel ─────────────────────────────────────────── */
 #main_results #pagination {
   display: flex !important;
@@ -1198,6 +1520,52 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
 }
 #pagination button svg { width: 1.1em !important; height: 1.1em !important; }
 
+/* "Glaaaaappa"-Seitenwechsel (glappa-search.js): jedes "a" eine Seite,
+ * darunter die Zahl — wie Googles "Gooooogle". Die Original-Formulare
+ * bleiben versteckt im DOM (Kuerzel n/p, POST-Verfahren). */
+#pagination.glappa-pager-ready > form,
+#pagination.glappa-pager-ready > .numbered_pagination { display: none !important; }
+.glappa-pager {
+  display: flex;
+  flex: 1 1 100%;
+  justify-content: center;
+  align-items: flex-start;
+  margin: 6px 0 0;
+}
+.gp-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 1.15em;
+  text-decoration: none !important;
+}
+.gp-ch {
+  color: var(--neon-cyan);
+  font-family: var(--font-display);
+  font-size: 2.7rem;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 0 10px rgba(0, 255, 255, 0.6);
+  transition: color 0.12s, text-shadow 0.12s;
+}
+.gp-g .gp-ch,
+.gp-end .gp-ch {
+  color: var(--neon-pink);
+  text-shadow: 1px 1px 0 #cc00aa, 2px 2px 0 #660055, 0 0 12px var(--neon-pink);
+}
+.gp-current .gp-ch { color: var(--neon-yellow); text-shadow: 0 0 14px var(--neon-yellow); }
+.gp-num {
+  margin-top: 6px;
+  color: var(--g-link);
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+}
+.gp-current .gp-num { color: #fff; font-weight: bold; }
+a.gp-col:hover .gp-ch { color: var(--neon-yellow); text-shadow: 0 0 12px var(--neon-yellow); }
+a.gp-col:hover .gp-num { text-decoration: underline; }
+.gp-prev, .gp-next { margin: 0 12px; }
+.gp-prev .gp-ch, .gp-next .gp-ch { font-size: 2.2rem; padding-top: 0.2rem; }
+
 /* "Nach oben"-Knopf von SearXNG: unten rechts, erscheint beim Scrollen. */
 #main_results #backToTop {
   display: block !important;
@@ -1266,63 +1634,199 @@ body.results_endpoint #glappa-home .ghome-text { display: none !important; }
 
 /* ═══ 5. SONDERSEITEN ═══════════════════════════════════════════════ */
 
-/* ── 5a. Bilder: Raster ueber die volle Breite ──────────────────── */
+/* ── 5a. Bilder wie Google Bilder ───────────────────────────────────
+ * Mosaik (glappa-search.js setzt je Kachel grid-row-end: span N), Bild in
+ * echtem Seitenverhaeltnis mit runden Ecken, darunter Titel + Quelle,
+ * Vorschlags-Chips oben, Nachladen beim Scrollen statt Seitenwechsel. */
 #main_results #results.only_template_images {
   display: grid !important;
   grid-template-columns: 100% !important;
   grid-template-rows: auto !important;
-  grid-template-areas: "corrections" "answers" "urls" "pagination" !important;
-  margin: 18px var(--g-pad) 0 !important;
+  grid-template-areas: "chips" "corrections" "answers" "urls" "pagination" !important;
+  margin: 16px var(--g-pad) 0 !important;
+  max-width: none !important;
 }
 #main_results #results.only_template_images > #sidebar { display: none !important; }
 #main_results #results.only_template_images #urls {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  justify-content: flex-start !important;
-  gap: 0 !important;
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)) !important;
+  grid-auto-rows: 4px !important;
+  column-gap: 16px !important;
+  row-gap: 0 !important;
+  align-items: start !important;
+  justify-content: stretch !important;
 }
-/* Kacheln: SearXNGs eigenes Blocksatz-Raster (feste Zeilenhoehe, Breite
- * nach Bildformat, wie bei Google Bilder) — nur Farben und Schrift neu.
- * KEINE festen Breiten/Hoehen setzen, sonst fuellen die Bilder ihre
- * Kachel nicht mehr und die Aufloesung rutscht in den Text. */
+#main_results #results.only_template_images #urls::after { content: none !important; }
 #urls article.result-images {
+  display: block !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: none !important;
   background: transparent !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
 }
-#urls article.result-images .image_thumbnail {
-  border: 1px solid rgba(0, 255, 255, 0.18) !important;
+#urls article.result-images > a {
+  display: block !important;
+  height: auto !important;
+  position: relative !important;
+  outline: none !important;
+  text-decoration: none !important;
+}
+.glappa-imgbox {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 255, 255, 0.16);
+  background: linear-gradient(110deg, #0c0c18 30%, #191930 50%, #0c0c18 70%);
+  background-size: 220% 100%;
+  animation: g-shimmer 1.3s linear infinite;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.glappa-imgbox.loaded,
+.glappa-imgbox.broken { animation: none; background: #0c0c18; }
+#urls article.result-images .glappa-imgbox img.image_thumbnail,
+#urls .result-images img.image_thumbnail {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  object-fit: cover !important;
+  border: none !important;
   border-radius: 0 !important;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  opacity: 0 !important;
+  transition: opacity 0.35s ease, transform 0.3s ease;
 }
-#urls article.result-images > a:hover .image_thumbnail,
-#urls article.result-images > a:focus-visible .image_thumbnail {
-  border-color: var(--neon-yellow) !important;
-  box-shadow: 0 0 12px var(--neon-yellow) !important;
+#urls article.result-images .glappa-imgbox.loaded img.image_thumbnail,
+#urls article.result-images .glappa-imgbox.broken img.image_thumbnail { opacity: 1 !important; }
+#urls article.result-images > a:hover .glappa-imgbox,
+#urls article.result-images > a:focus-visible .glappa-imgbox {
+  border-color: var(--neon-yellow);
+  box-shadow: 0 0 14px rgba(255, 255, 0, 0.55);
 }
-#urls article.result-images[data-vim-selected] {
-  background: rgba(255, 0, 255, 0.18) !important;
-  border-radius: 0 !important;
+#urls article.result-images > a:hover .glappa-imgbox img.image_thumbnail { transform: scale(1.03); }
+#urls article.result-images[data-vim-selected] { background: transparent !important; border-radius: 0 !important; }
+#urls article.result-images[data-vim-selected] .glappa-imgbox {
+  border-color: var(--neon-pink);
+  box-shadow: 0 0 16px rgba(255, 0, 255, 0.7);
 }
+#urls article.result-images[data-vim-selected] .image_thumbnail { filter: none !important; }
 #urls .result-images .image_resolution {
-  background: rgba(0, 0, 0, 0.78) !important;
-  color: var(--neon-cyan) !important;
-  border-radius: 0 !important;
+  position: absolute !important;
+  left: 8px !important;
+  right: auto !important;
+  bottom: 8px !important;
+  top: auto !important;
+  padding: 1px 6px !important;
+  background: rgba(0, 0, 0, 0.72) !important;
+  color: #e8e8f0 !important;
+  border-radius: 4px !important;
   font-family: var(--font-mono) !important;
-  font-size: 0.72rem !important;
-  padding: 2px 6px !important;
+  font-size: 0.7rem !important;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#urls article.result-images > a:hover .image_resolution { opacity: 1; }
+#urls .result-images span.title,
+#urls .result-images span.source {
+  position: static !important;
+  display: block !important;
+  width: auto !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }
 #urls .result-images span.title {
+  margin: 7px 0 0 !important;
   color: var(--g-text) !important;
   font-family: var(--font-read) !important;
-  font-size: 0.82rem !important;
+  font-size: 0.85rem !important;
 }
 #urls .result-images span.source {
-  color: var(--g-url) !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.72rem !important;
+  margin: 2px 0 0 !important;
+  color: var(--g-muted) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.78rem !important;
 }
+.glappa-srcdot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -3px;
+  border-radius: 50%;
+  background: #1c1c2e;
+  border: 1px solid rgba(255, 0, 255, 0.5);
+  color: var(--neon-pink);
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: bold;
+}
+@keyframes g-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+/* Nachladen statt Seitenwechsel */
+#pagination.glappa-autoload > form,
+#pagination.glappa-autoload > .numbered_pagination { display: none !important; }
+.glappa-loadmore {
+  display: block !important;
+  margin: 8px auto 0 !important;
+  padding: 9px 26px !important;
+  background: transparent !important;
+  border: 1px solid rgba(0, 255, 255, 0.45) !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  color: var(--neon-cyan) !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.95rem !important;
+  font-weight: normal !important;
+  letter-spacing: 0 !important;
+}
+.glappa-loadmore:hover { border-color: var(--neon-yellow) !important; color: var(--neon-yellow) !important; background: transparent !important; }
+.glappa-loadmore.busy { animation: g-pulse-border 0.9s ease-in-out infinite alternate; }
+.glappa-loadmore:disabled { opacity: 0.5; cursor: default !important; }
+@keyframes g-pulse-border { from { border-color: rgba(0, 255, 255, 0.3); } to { border-color: var(--neon-pink); } }
+
+/* Vorschlags-Chips oben (Bilder, Videos, News …) */
+.glappa-chips {
+  grid-area: chips;
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 2px 0 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  animation: g-fade 0.3s both;
+}
+.glappa-chips::-webkit-scrollbar { display: none; }
+.glappa-chip,
+.glappa-chip:visited {
+  flex: 0 0 auto;
+  padding: 7px 16px;
+  background: rgba(18, 18, 30, 0.9);
+  border: 1px solid rgba(0, 255, 255, 0.28);
+  border-radius: 999px;
+  color: var(--g-text) !important;
+  font-family: var(--font-read);
+  font-size: 0.9rem;
+  text-decoration: none !important;
+  white-space: nowrap;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.glappa-chip:hover { border-color: var(--neon-yellow); box-shadow: 0 0 10px rgba(255, 255, 0, 0.35); }
+.glappa-chip b { color: #fff; }
+
 /* Detailansicht (Klick auf ein Bild): Bild voll und unverzerrt — die
  * native Regel zwingt sonst auch dem Detailbild 130px Hoehe auf. */
 html body .detail img,
@@ -1344,53 +1848,62 @@ html body #results .detail {
 /* Kein Bild laeuft aus seinem Kasten. */
 #urls img, #sidebar img, #results img { max-width: 100% !important; }
 
-/* ── 5b. Footer: eine schlanke Zeile ────────────────────────────────
- * Statt pinkem Balken + vier Zeilen Kleingedrucktem nur noch:
- *   ★ glappa search · ohne Tracking · Info ▾
- * glappa-search.js packt den SearXNG-Text (Version, Quellcode, Bugtracker,
- * Instanzen) in ein <details>, das sich mit Klick auf "Info" aufklappt.
- * Ohne JavaScript steht der Originaltext klein und gedimmt da. */
+/* ── 5b. Footer wie bei Google ──────────────────────────────────────
+ * Zeile 1: Sprache/Region + "ohne Personalisierung" (statt Googles
+ * "Ergebnisse sind personalisiert"), Zeile 2: Links + "Info" zum
+ * Aufklappen (SearXNG-Version, Quellcode …). Gebaut von glappa-search.js;
+ * ohne JavaScript steht der SearXNG-Text klein und gedimmt da. */
 footer {
-  box-sizing: border-box !important;   /* Ursache des Scrollbalkens: width 100% + padding */
+  box-sizing: border-box !important;   /* Ursache des Scrollbalkens: width 100% + Padding */
   width: 100% !important;
   min-height: 0 !important;
   margin-top: 40px !important;
-  padding: 12px 12px 14px !important;
-  background: rgba(0, 0, 0, 0.7) !important;
+  padding: 0 !important;
+  background: rgba(8, 8, 14, 0.94) !important;
   border-top: 1px solid rgba(255, 0, 255, 0.4) !important;
-  color: #8a7a96 !important;
-  text-align: center !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.8rem !important;
-  letter-spacing: 0.05em !important;
-  line-height: 1.6 !important;
+  color: #9a9aac !important;
+  text-align: left !important;
+  font-family: var(--font-read) !important;
+  font-size: 0.88rem !important;
+  line-height: 1.5 !important;
 }
 footer::before { content: none !important; display: none !important; }
-footer p { margin: 0 !important; font-size: inherit !important; }
-footer a { color: #6fc6cf !important; text-decoration: none !important; }
+footer > p { margin: 0 !important; padding: 12px !important; text-align: center !important; font-size: 0.8rem !important; }
+footer a { color: #b9b9ca !important; text-decoration: none !important; }
 footer a:hover { color: var(--neon-yellow) !important; text-decoration: underline !important; }
 body.index_endpoint footer { margin-top: 0 !important; }
+
+.glappa-foot-region,
+.glappa-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 22px;
+  padding: 12px var(--g-pad) 12px var(--g-left);
+}
+.glappa-foot-region { border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.glappa-foot-lang { color: #e4e4ee; font-weight: 600; }
+.glappa-foot-lang::before { content: "\25CF  "; color: var(--neon-green); font-size: 0.75em; }
+.glappa-foot-note { color: #9a9aac; }
+body.index_endpoint .glappa-foot-region,
+body.index_endpoint .glappa-foot-links { justify-content: center; padding-left: var(--g-pad); }
 
 footer .glappa-footinfo summary {
   display: inline !important;
   list-style: none !important;
   cursor: pointer;
+  color: #b9b9ca;
 }
 footer .glappa-footinfo summary::-webkit-details-marker { display: none; }
-footer .glappa-footbrand { color: #c07ac0; }
-footer .glappa-footlink {
-  color: #6fc6cf;
-  text-decoration: underline;
-  text-decoration-color: rgba(111, 198, 207, 0.45);
-  text-underline-offset: 3px;
-}
-footer .glappa-footlink::after { content: " ▾"; }
-footer .glappa-footinfo[open] .glappa-footlink::after { content: " ▴"; }
-footer .glappa-footinfo summary:hover .glappa-footlink { color: var(--neon-yellow); text-decoration-color: currentColor; }
+footer .glappa-footlink::after { content: " \25BE"; }
+footer .glappa-footinfo[open] { flex-basis: 100%; }
+footer .glappa-footinfo[open] .glappa-footlink::after { content: " \25B4"; }
+footer .glappa-footinfo summary:hover { color: var(--neon-yellow); }
 footer .glappa-footinfo > p {
-  margin: 8px auto 0 !important;
+  margin: 8px 0 0 !important;
   max-width: 44rem;
-  color: #8a7a96 !important;
+  color: #8a8a9c !important;
+  font-size: 0.82rem !important;
   animation: g-fade 0.25s both;
 }
 
@@ -1451,6 +1964,7 @@ main.page_with_header > a:has(> img.logo)::before {
     align-items: stretch !important;
     max-width: var(--g-col) !important;
   }
+  #main_results #results > #glappa-chips { order: -1 !important; }
   #main_results #results > #corrections { order: 0 !important; }
   #main_results #results > #answers     { order: 1 !important; }
   #main_results #results > #sidebar     { display: contents !important; }
@@ -1506,6 +2020,10 @@ main.page_with_header > a:has(> img.logo)::before {
     margin: 16px var(--g-pad) 0 !important;
     max-width: none !important;
   }
+  #main_results #results.only_template_images #urls {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important;
+    column-gap: 10px !important;
+  }
   #urls article.result:not(.result-images),
   #main_results #urls .category-videos,
   #main_results #urls .category-news {
@@ -1514,9 +2032,20 @@ main.page_with_header > a:has(> img.logo)::before {
   }
   #urls .result h3 { font-size: 1.14rem !important; }
   #urls .result a.thumbnail_link { width: 5.2rem !important; margin-left: 12px !important; }
-  #urls .result-videos a.thumbnail_link { width: 7.5rem !important; margin: 4px 12px 6px 0 !important; }
+  #urls article.result-videos.glappa-vthumb .result_inner { grid-template-columns: 9rem minmax(0, 1fr) !important; column-gap: 12px !important; }
   #main_index { padding-top: 64px !important; }
   #main_index .search_box { height: 54px; }
+}
+@media (max-width: 800px) {
+  .glappa-related-grid { grid-template-columns: minmax(0, 1fr); }
+  .glappa-foot-region, .glappa-foot-links { padding-left: var(--g-pad); }
+  .gp-ch { font-size: 2rem; }
+  .gp-prev .gp-ch, .gp-next .gp-ch { font-size: 1.7rem; }
+  .gp-prev, .gp-next { margin: 0 6px; }
+  .glappa-video-thumb { flex-basis: 7.5rem; }
+}
+@media (max-width: 520px) {
+  .gp-far { display: none !important; }
 }
 @media (max-width: 420px) {
   #glappa-home .ghome-text { display: none !important; }
@@ -1525,6 +2054,36 @@ main.page_with_header > a:has(> img.logo)::before {
   #send_search { width: 48px !important; }
   #clear_search { width: 36px !important; }
 }
+
+/* ── 5d. Scrollen mit der mittleren Maustaste (glappa-search.js) ───── */
+html.glappa-autoscroll,
+html.glappa-autoscroll * { cursor: all-scroll !important; user-select: none !important; }
+html.glappa-autoscroll.glappa-as-down,
+html.glappa-autoscroll.glappa-as-down * { cursor: s-resize !important; }
+html.glappa-autoscroll.glappa-as-up,
+html.glappa-autoscroll.glappa-as-up * { cursor: n-resize !important; }
+.glappa-as-mark {
+  position: fixed;
+  z-index: 100001;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 2px solid var(--neon-cyan);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.75);
+  box-shadow: 0 0 12px rgba(0, 255, 255, 0.7);
+  pointer-events: none;
+}
+.glappa-as-mark::before,
+.glappa-as-mark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+}
+.glappa-as-mark::before { top: 2px; border-bottom-color: var(--neon-pink); }
+.glappa-as-mark::after { bottom: 2px; border-top-color: var(--neon-pink); }
 
 /* ═══ 6. BEWEGUNG ═══════════════════════════════════════════════════ */
 

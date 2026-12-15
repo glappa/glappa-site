@@ -5,7 +5,10 @@ use_default_settings: true
 
 general:
   instance_name: "glappa search"
-  contact_url: false
+  # Pflicht seit SearXNG 2026.12: Wikipedia, Wikidata und OpenStreetMap
+  # laden nur mit Betreiber-Kontakt (Wikimedia-/Nominatim-Regeln fuer den
+  # User-Agent). Ohne ihn fehlen Wissens-Box (Infobox) und Karte komplett.
+  contact_url: "https://home.glappa.de/"
   enable_metrics: false
 
 server:
@@ -24,12 +27,27 @@ server:
   limiter: false
   public_instance: false
 
+  # Suchen per GET: Neu laden (Strg+R) laedt einfach neu, ohne Firefox-
+  # Rueckfrage "erneut senden" wie bei POST. Die Anfrage verlaesst die Seite
+  # trotzdem nicht — Referrer-Policy: no-referrer (siehe unten).
+  method: "GET"
+
   image_proxy: true
   default_http_headers:
     X-Content-Type-Options: nosniff
     X-Download-Options: noopen
     X-Robots-Tag: noindex, nofollow
     Referrer-Policy: no-referrer
+
+# Diese Einstellungen gelten fuer alle, auch wenn ein Besucher frueher
+# andere im Cookie gespeichert hat: Website-Symbole immer an, Bilder immer
+# ueber den eigenen Proxy (der Browser fragt nie Dritte direkt), Suchen
+# immer per GET (siehe server.method).
+preferences:
+  lock:
+    - favicon_resolver
+    - image_proxy
+    - method
 
 ui:
   static_use_hash: true
