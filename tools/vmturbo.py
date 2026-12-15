@@ -39,7 +39,7 @@ Platten (qcow2) und ISOs liegen in ~/glappa-vms, unter Windows mit WSL dort in W
 in basis/NAME-FASSUNG/ (glappa64.qcow2, vmlinuz, initramfs), die neueste Fassung steht in basis/NAME.aktuell,
 welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kernel passen).
 QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket."""
-import gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request
+import gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zlib
 
 WIN = sys.platform == 'win32'
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
@@ -49,7 +49,7 @@ FERTIG = {'glappa64': ('338e6fc6722c', 'd3853efca54d684ad761e13f691d7c18d246d5af
           'privat64': ('1a076dbbf72d', 'db8482935389982babdabc405cabb061eef617415870c56ea97ef814686461c4', 444),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
-ORDNER = 'glappa-vms'
+ORDNER = os.environ.get('GLAPPA_VM_ORDNER', 'glappa-vms')   # ein anderer Ordner: ein zweites Hilfsprogramm zum Testen, das die echten VMs nicht sieht
 TLS = ssl.create_default_context()
 if WIN:                                  # nur die Wurzeln von Windows: daneben liegen oft abgelaufene
     TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -141,7 +141,7 @@ class Wirt:
                 'ordner': rest[3], 'qordner': rest[4]}
 
     def mit_wsl(self, w, accel):
-        self.wsl, self.qemu, self.img, self.accel = True, w['qemu'], w['img'], accel
+        self.wsl, self.qemu, self.img, self.accel, self.user = True, w['qemu'], w['img'], accel, w['user']
         self.kerne, self.ram, self.ordner, self.qordner = w['kerne'], w['ram'], w['ordner'], w['qordner']
 
     def whpx(self, exe):
@@ -390,9 +390,10 @@ class Turbo:
             if f.endswith('.fluechtig') and f[:-10] not in self.vms and time.time() - os.path.getmtime(w.p(f)) > 60:
                 self.loeschen(f[:-10])
 
-    def qmp(self, vm, *befehle):
+    def qmp(self, vm, *befehle, zeit=3):
+        """Befehle an QMP, die Antwort des letzten (None: ging nicht). zeit: so lange darf einer dauern (savevm braucht mehr)"""
         try:
-            with socket.create_connection(('127.0.0.1', vm['qmp']), 3) as s:
+            with socket.create_connection(('127.0.0.1', vm['qmp']), zeit) as s:
                 f = s.makefile('rwb')
                 f.readline()
                 out = None
@@ -408,7 +409,12 @@ class Turbo:
     def lebt(self, vm):
         if vm.get('proc') and vm['proc'].poll() is not None:
             return False
-        return self.qmp(vm, 'query-status') is not None or time.time() - vm['seit'] < 20
+        if vm.get('arbeit'):                  # ein Schnappschuss laeuft: so lange ist QMP belegt
+            return True
+        r = self.qmp(vm, 'query-status')
+        if r is not None:
+            vm['status'] = r.get('status')     # running, paused (eingefroren) ...
+        return r is not None or time.time() - vm['seit'] < 20
 
     def last(self):
         """Was jede laufende VM diesen PC gerade kostet: {id: {cpu (Prozent ihrer Kerne), ram (MB), kerne, mem, seit (s)}}. Gemessen von
@@ -437,7 +443,11 @@ class Turbo:
                 del self.vms[i]
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
-                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu'))} for i, vm in self.vms.items()}, 'laden': self.laden, 'isos': isos,
+                'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', '')} for i, vm in self.vms.items()},
+                'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
+                'werkzeuge': 2,                        # was dieses Hilfsprogramm kann: 2 = Einstellungen wie VirtualBox, Schnappschuesse, Einfrieren, Klonen
+                'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
                 'ladbar': {n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))} if w.qemu else {},
@@ -657,42 +667,80 @@ class Turbo:
             n = next(n for n in range(40, 99) if n not in belegt and frei(5900 + n) and frei(4400 + n) and frei(4300 + n) and frei(4200 + n))
             iso = d.get('iso') and os.path.basename(str(d['iso']))
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
-            hw = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
-                  'tcg': ['-accel', 'tcg,thread=multi', '-cpu', 'max']}[w.accel]
+            hw_beschl = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
+                         'tcg': ['-accel', 'tcg,thread=multi', '-cpu', 'max']}[w.accel]
             eigen = self.eigenes()
-            gpu = self.karte() if eigen and d.get('gpu') and not weg and not alt and d.get('profil') != 'kompatibel' else {}
-            # Linux kennt virtio und ist damit am schnellsten. Windows bringt dafuer keine Treiber mit:
-            # dort SATA, eine Intel-Netzkarte und eine VGA-Karte, wie in einem gewoehnlichen PC.
+            # Die Hardware, wie man sie im Blatt "Bearbeiten" einstellt (d['hw']). Was fehlt, kommt vom Profil: neue Linux
+            # virtio (am schnellsten), Windows SATA, eine Intel-Netzkarte und VGA wie ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE.
+            hw, kompat = (d['hw'] if isinstance(d.get('hw'), dict) else {}), d.get('profil') == 'kompatibel'
+            def wahl(name, erlaubt, vorgabe):
+                return hw.get(name) if hw.get(name) in erlaubt else vorgabe
+            chip = 'q35' if v or weg else wahl('chip', ('q35', 'pc'), 'pc' if alt else 'q35')
+            bus = 'virtio' if v or weg else wahl('bus', ('virtio', 'sata', 'ide'), 'ide' if alt else 'sata' if kompat else 'virtio')
+            vga = 'virtio' if v or weg else wahl('vga', ('virtio', 'std', 'cirrus', 'vmware'), 'std' if alt or kompat else 'virtio')
+            nic = 'virtio' if weg else wahl('nic', ('virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3', 'aus'), 'rtl8139' if alt else 'e1000' if kompat else 'virtio')
+            usb = wahl('usb', ('xhci', 'ehci', 'uhci', 'aus'), 'uhci' if alt else 'xhci')
+            maus = 'ps2' if usb == 'aus' else wahl('maus', ('tablet', 'ps2'), 'tablet')
+            ton = not weg and hw.get('ton') is not False
+            karte_ton = wahl('soundkarte', ('hda', 'ac97', 'sb16') if chip == 'pc' else ('hda', 'ac97'), 'ac97' if alt else 'hda')
+            uefi = None if v or weg or hw.get('firmware') != 'uefi' else self.uefi(i)
+            lade = d.get('loadvm') if isinstance(d.get('loadvm'), str) and any(x['name'] == d['loadvm'] and x['ram'] for x in self.bilder(i)) else None
+            gpu = self.karte() if eigen and d.get('gpu') and not weg and vga == 'virtio' and not lade else {}
+            durch = hw.get('durch') if not weg and hw.get('durch') in {x['adresse'] for x in self.durchreichbar()} else ''
             if geheim:
                 platte += ',encrypt.key-secret=geheim'
-            if alt:                         # 32 Bit: ein PC, wie ihn Systeme aus der Zeit kennen
-                geraete = ['-drive', f'file={platte},if=ide,index=0,format=qcow2,discard=unmap,cache=writeback', '-vga', 'std', '-nic', 'user,id=netz,model=rtl8139']
-            elif d.get('profil') == 'kompatibel':
-                geraete = ['-drive', f'file={platte},if=none,id=platte,format=qcow2,discard=unmap,cache=writeback',
-                           '-device', 'ide-hd,drive=platte,bus=ide.0', '-vga', 'std', '-nic', 'user,id=netz,model=e1000']
-            else:                           # der Bildschirm so gross wie das Fenster: das meldet die Karte (EDID) als beste Aufloesung
-                try:                        # auf den Punkt genau: meldet noVNC gleich danach eine andere, faellt Linux beim Booten auf 1024 x 768
-                    bw, bh = (max(lo, min(int(v), hi)) for v, lo, hi in zip(d.get('bild') or (), (640, 480), (3840, 2160)))
+            # die Platte und die CD, in der Reihenfolge, in der gestartet wird (bootindex: gilt fuer BIOS und UEFI)
+            zuerst_cd = hw.get('boot') == 'cd' and bool(iso)
+            opt, idx = f'format=qcow2,discard=unmap,cache={wahl("cache", ("writeback", "none"), "writeback")}', ('2' if zuerst_cd else '1')
+            if bus == 'virtio':
+                eigene = ['-drive', f'file={platte},if=virtio,{opt}'] if v or weg else \
+                         ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'virtio-blk-pci,drive=platte,bootindex={idx}']
+            elif bus == 'ide':
+                eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'ide-hd,drive=platte,bus=ide.0,{"unit=0," if chip == "pc" else ""}bootindex={idx}']
+            else:
+                eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', *(['-device', 'ich9-ahci,id=sata'] if chip == 'pc' else []),
+                          '-device', f'ide-hd,drive=platte,bus={"sata" if chip == "pc" else "ide"}.0,bootindex={idx}']
+            geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else [])]
+            if vga == 'virtio':                 # der Bildschirm so gross wie das Fenster: das meldet die Karte (EDID) als beste Aufloesung
+                try:                            # auf den Punkt genau: meldet noVNC gleich danach eine andere, faellt Linux beim Booten auf 1024 x 768
+                    bw, bh = (max(lo, min(int(x), hi)) for x, lo, hi in zip(d.get('bild') or (), (640, 480), (3840, 2160)))
                     karte = f'virtio-vga,xres={bw},yres={bh}'
                 except (TypeError, ValueError):
                     karte = 'virtio-vga'
-                if gpu:                     # 3D: die VM zeichnet auf der Grafikkarte dieses PCs (virgl)
+                if gpu:                         # 3D: die VM zeichnet auf der Grafikkarte dieses PCs (virgl)
                     karte = karte.replace('virtio-vga', 'virtio-vga-gl')
-                eigene = ['-drive', f'file={platte},if=virtio,format=qcow2,discard=unmap,cache=writeback']
-                geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else []),
-                           '-device', karte, '-nic', 'user,id=netz,model=virtio-net-pci']
-                if w.ablage:                # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
-                    geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
-                                '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
+                geraete += ['-device', karte]
+            else:
+                geraete += ['-vga', vga]
+            mac = hw.get('mac') if isinstance(hw.get('mac'), str) and re.fullmatch(r'52:54:00(:[0-9a-f]{2}){3}', hw['mac']) else ''
+            smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
+            model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
+            geraete += ['-nic', 'none'] if nic == 'aus' else ['-nic', f'user,id=netz,model={model}' + (f',mac={mac}' if mac else '') + smb]
+            if w.ablage and vga == 'virtio':    # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
+                geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
+                            '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
             # Eine Soundkarte, ohne eigenen Regler (der stuende sonst auf null). Was sie spielt, holt sich die Webseite ueber VNC (turbo.js tonweg), am PC selbst bleibt es still.
             # Die anonyme VM bekommt keine: je weniger sie ueber ihre Hardware verraet, desto besser.
-            if not weg:
-                geraete += ['-audiodev', 'none,id=ton', *(['-device', 'AC97,audiodev=ton'] if alt else ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off'])]
-            hz = max(30, min(int(d.get('hz') or 60), 500))
+            if ton:
+                geraete += ['-audiodev', 'none,id=ton', *{'ac97': ['-device', 'AC97,audiodev=ton'], 'sb16': ['-device', 'sb16,audiodev=ton'],
+                                                        'hda': ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off']}[karte_ton]]
+            geraete += {'xhci': ['-device', 'qemu-xhci'], 'ehci': ['-device', 'usb-ehci'], 'aus': [],   # im alten PC steckt UHCI schon im Chipsatz (-usb)
+                        'uhci': ['-usb'] if chip == 'pc' else ['-device', 'piix3-usb-uhci']}[usb]
+            if maus == 'tablet':
+                geraete += ['-device', 'usb-tablet']
+            if uefi:
+                geraete += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={uefi[0]}', '-drive', f'if=pflash,format=raw,unit=1,file={uefi[1]}']
+            if hw.get('seriell') and not weg:
+                geraete += ['-serial', f'file:{w.q(f"{i}.seriell.log")}']
+            if durch:                           # eine Karte dieses PCs ganz an die VM (VFIO): ihr Bild kommt dann an deren Anschluss, nicht hierher
+                geraete += ['-device', f'vfio-pci,host={durch}']
+            uhr = 'base=localtime' if kompat and hw.get('uhr') != 'utc' or hw.get('uhr') == 'ort' or d.get('uhr') == 'ort' else 'base=utc'
+            hz = max(30, min(int(hw.get('hz') or d.get('hz') or 60), 500))
             argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen else [w.qemu]),
-                    *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', 'pc' if alt else 'q35', *hw, '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
-                    *(['-usb'] if alt else ['-device', 'qemu-xhci']), '-device', 'usb-tablet', '-rtc', 'base=localtime' if d.get('profil') == 'kompatibel' or d.get('uhr') == 'ort' else 'base=utc',
-                    '-vnc', f'127.0.0.1:{n}' + ('' if weg else ',audiodev=ton'), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off']
+                    *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', chip, *hw_beschl,
+                    '-smp', f'{cpus},sockets=1,cores={cpus},threads=1', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
+                    '-rtc', uhr, '-vnc', f'127.0.0.1:{n}' + (',audiodev=ton' if ton else ''), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off',
+                    *([] if v or weg else ['-boot', 'menu=on'])]                 # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
                 k = w.q('basis', f'{basis}-{v}')
                 extra = ' '.join(t for t in str(d.get('cmdline', '')).split() if re.fullmatch(r'glappa\.[a-z]+=[\w.:+/-]{1,40}', t))
@@ -700,6 +748,8 @@ class Turbo:
                          '-append', f'root=/dev/vda {"ro overlaytmpfs=yes" if weg else "rw"} rootfstype=ext4 quiet net.ifnames=0 {extra}'.strip()]
                 # der Grafiktreiber gleich als Erstes: dann laeuft schon das Hochfahren so gross wie das Fenster
                 argv[-1] += ' modules=virtio_gpu'
+                if hw.get('seriell'):           # alle Meldungen des Kernels auch auf die serielle Schnittstelle, in die Datei. Hauptkonsole bleibt
+                    argv[-1] = argv[-1].replace(' quiet', '') + ' console=ttyS0 console=tty0'   # der Bildschirm: sonst haengt das Hochfahren
                 k = d.get('konto') if isinstance(d.get('konto'), dict) and not weg else None
                 if k and re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', str(k.get('name', ''))) and len(str(k.get('passwort', ''))) <= 256:
                     text = '\n'.join((k['name'], 'sudo' if k.get('sudo') else '-', 'anmelden' if k.get('anmelden') else '-', str(k.get('passwort', '')).replace('\n', ''))) + '\n'
@@ -711,14 +761,19 @@ class Turbo:
                     argv += ['-chardev', f'socket,id=post,host=127.0.0.1,port={4200 + n},server=on,wait=off', '-device', 'virtserialport,chardev=post,name=glappa.post']
                 iso = None
             else:                           # ein leeres Laufwerk: darin kommen Dateien vom PC als CD
-                argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if alt else 'ide.5')]
-            if iso:                         # erst die Platte, ist dort noch nichts drauf, die CD (Esc im BIOS: Auswahl)
-                argv += ['-drive', f'file={w.q("iso", iso)},media=cdrom,readonly=on', '-boot', 'order=cd,menu=on']
+                argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if chip == 'pc' else 'ide.5')]
+            if iso:                         # die CD: ist auf der Platte schon ein System, startet das, sonst die CD (Esc im BIOS: Auswahl)
+                argv += ['-drive', f'if=none,id=cd,media=cdrom,readonly=on,file={w.q("iso", iso)}',
+                         '-device', 'ide-cd,drive=cd,bus=' + ('ide.1,unit=0' if chip == 'pc' else 'ide.4') + f',bootindex={"1" if zuerst_cd else "2"}']
+            if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
+                argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
             p = subprocess.Popen(w.cmd(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': not weg, 'gpu': bool(gpu)}
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch}
+            if hw.get('pin'):              # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
+                threading.Thread(target=self.pinnen, args=(self.vms[i], str(hw['pin']), cpus), daemon=True).start()
             if weg:
                 self.vms[i]['privat'] = True
                 self.zuschauen(self.vms[i], sanft=daten)
@@ -733,9 +788,9 @@ class Turbo:
                     return self.anlaufen({**d, 'gpu': False}, i)
                 return {'fehler': 'QEMU: ' + grund}
             if not frei(5900 + n):
-                return {'ok': 'gestartet', 'ton': not weg}
+                return {'ok': 'gestartet', 'ton': ton}
             time.sleep(0.25)
-        return {'ok': 'gestartet', 'ton': not weg}
+        return {'ok': 'gestartet', 'ton': ton}
 
     def zuschauen(self, vm, i=None, sanft=False):
         """Eine fluechtige oder anonyme VM soll nicht unbemerkt weiterlaufen, wenn der Tab zu ist. Sieht ihr keiner mehr
@@ -790,6 +845,348 @@ class Turbo:
         else:
             bild('-a', 'vor-umzug')
         bild('-d', 'vor-umzug')
+
+    # ── Was die Einstellungen brauchen ──
+    def uefi(self, i=None):
+        """UEFI-Firmware (EDK2/OVMF), wie QEMU sie sieht: (Code, Variablen dieser VM) oder None, wenn es keine gibt.
+        Ohne i nur, ob es eine gibt. Die Variablen (Bootreihenfolge usw.) bekommt jede VM beim ersten UEFI-Start als eigene Kopie."""
+        w = self.wirt
+        if '_uefi' not in self.__dict__:
+            eigen = self.eigenes()
+            paare = [(eigen.rsplit('/', 1)[0] + '/bios/edk2-x86_64-code.fd', eigen.rsplit('/', 1)[0] + '/bios/edk2-i386-vars.fd')] if eigen else []
+            paare += [('/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/OVMF/OVMF_VARS_4M.fd'), ('/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/OVMF/OVMF_VARS.fd'),
+                      ('/usr/share/edk2/x64/OVMF_CODE.4m.fd', '/usr/share/edk2/x64/OVMF_VARS.4m.fd')]
+            if WIN and not w.wsl and w.qemu:
+                d = os.path.join(os.path.dirname(w.qemu), 'share')
+                paare = [(os.path.join(d, 'edk2-x86_64-code.fd'), os.path.join(d, 'edk2-i386-vars.fd'))]
+            pruef = (lambda f: lauf(w.cmd(['test', '-r', f]), timeout=10).returncode == 0) if w.wsl else os.path.exists
+            self.__dict__['_uefi'] = next(((c, v) for c, v in paare if pruef(c) and pruef(v)), None)
+        paar = self.__dict__['_uefi']
+        if not paar or i is None:
+            return paar
+        if not os.path.exists(w.p(f'{i}.efivars')):
+            lauf(w.cmd(['cp', paar[1], w.q(f'{i}.efivars')]), timeout=20) if w.wsl else shutil.copyfile(paar[1], w.p(f'{i}.efivars'))
+        return (paar[0], w.q(f'{i}.efivars'))
+
+    def smb(self):
+        """Kann QEMU einen gemeinsamen Ordner per SMB anbieten? Dafuer braucht es smbd (Samba) neben QEMU"""
+        w = self.wirt
+        if '_smbd' not in self.__dict__:
+            self.__dict__['_smbd'] = (w.wsl or not WIN) and lauf(w.cmd(['sh', '-c', 'command -v smbd || test -x /usr/sbin/smbd']), timeout=10).returncode == 0
+        return self.__dict__['_smbd']
+
+    def smb_freigabe(self, i):
+        """Der gemeinsame Ordner: ein Samba nur fuer diese VM, das QEMU fuer jede Verbindung der VM zu 10.0.2.4:445 startet
+        (guestfwd). So macht es QEMU mit smb= selbst, nur kann das nicht jedes QEMU (unseres ist ohne gebaut). Liefert den Zusatz
+        fuer -nic oder ''."""
+        w = self.wirt
+        if not self.smb():
+            return ''
+        hier = w.q('geteilt', f'.{i}.smb')
+        os.makedirs(w.p('geteilt', i), exist_ok=True)
+        os.makedirs(w.p('geteilt', f'.{i}.smb', 'ncalrpc'), exist_ok=True)
+        user = getattr(w, 'user', '') or os.environ.get('USER', '')
+        conf = '\n'.join(['[global]', f'private dir={hier}', 'interfaces=127.0.0.1', 'bind interfaces only=yes', f'pid directory={hier}',
+                          f'lock directory={hier}', f'state directory={hier}', f'cache directory={hier}', f'ncalrpc dir={hier}/ncalrpc',
+                          f'log file={hier}/log.smbd', f'smb passwd file={hier}/smbpasswd', 'security = user', 'map to guest = Bad User',
+                          'load printers = no', 'printing = bsd', 'disable spoolss = yes', 'usershare max shares = 0', 'server min protocol = SMB2',
+                          '[qemu]', f'path={w.q("geteilt", i)}', 'read only=no', 'guest ok=yes', *([f'force user={user}'] if re.fullmatch(r'[\w.-]+', user) else [])]) + '\n'
+        with open(w.p('geteilt', f'.{i}.smb', 'smb.conf'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(conf)
+        smbd = '/usr/sbin/smbd' if lauf(w.cmd(['test', '-x', '/usr/sbin/smbd']), timeout=10).returncode == 0 else 'smbd'
+        return f',guestfwd=tcp:10.0.2.4:445-cmd:{smbd} -l {hier} -s {hier}/smb.conf'
+
+    def durchreichbar(self):
+        """Grafikkarten (und ihr Ton), die man ganz an eine VM geben kann: an vfio-pci gebunden, und ihre IOMMU-Gruppe darf
+        dieser Benutzer oeffnen. Das richtet man einmal als root ein. Unter WSL gibt es keine IOMMU-Gruppen, also nie."""
+        w = self.wirt
+        if not w or not w.qemu or WIN and not w.wsl:
+            return []
+        if time.time() - self.__dict__.get('_durch', (0, []))[0] < 60:     # aendert sich nur, wenn root etwas umbindet
+            return self.__dict__['_durch'][1]
+        r = lauf(w.cmd(['sh', '-c', 'for d in /sys/bus/pci/drivers/vfio-pci/0000:*; do [ -e "$d" ] || continue; a=${d##*/}; '
+                        'g=$(basename "$(readlink "$d/iommu_group")"); [ -r /dev/vfio/$g ] && [ -w /dev/vfio/$g ] || continue; '
+                        'echo "$a $(cat $d/class) $(lspci -s $a 2>/dev/null | cut -d" " -f2-)"; done']), timeout=10)
+        out = []
+        for z in (r.stdout or '').splitlines():
+            a, k, *name = z.split(' ')
+            if re.fullmatch(r'0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', a) and k[:4] in ('0x03', '0x04'):   # 03: Grafik, 04: ihr Ton
+                out.append({'adresse': a, 'art': 'Grafik' if k.startswith('0x03') else 'Ton', 'name': ' '.join(name) or a})
+        self.__dict__['_durch'] = (time.time(), out)
+        return out
+
+    def pinnen(self, vm, pin, cpus):
+        """CPU-Pinning: jeden Kern der VM (ein Thread von QEMU) fest an einen Kern des PCs. pin: 'auto' (die letzten Kerne)
+        oder eine Liste wie '2-5,8'. Unter WSL sind es die Kerne der WSL-VM, die Windows selbst weiterverteilt."""
+        w = self.wirt
+        if pin == 'auto':
+            kerne = list(range(max(0, w.kerne - cpus), w.kerne))
+        else:
+            kerne = []
+            for t in pin.split(','):
+                m = re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+))?\s*', t)
+                if m:
+                    kerne += [k for k in range(int(m[1]), int(m[2] or m[1]) + 1) if k < w.kerne]
+        if not kerne:
+            return
+        for _ in range(40):
+            r = self.qmp(vm, 'query-cpus-fast')
+            if r:
+                break
+            time.sleep(0.5)
+        fest = []
+        for k, c in enumerate(r or []):
+            ziel = kerne[k % len(kerne)]
+            if lauf(w.cmd(['taskset', '-pc', str(ziel), str(c['thread-id'])]), timeout=10).returncode == 0:
+                fest.append([c['cpu-index'], ziel])
+        vm['pins'] = fest
+
+    # ── Werkzeuge: Einfrieren, Schnappschuesse, Klonen ... (Menue der VM auf der Seite) ──
+    def bilder(self, i):
+        """Die Schnappschuesse in ihrer Platte, gelesen aus dem qcow2 selbst: geht auch, waehrend sie laeuft, und ohne ihr Passwort
+        (verschluesselt sind nur die Daten). [{name, zeit (s seit 1970), ram (Bytes Arbeitsspeicher, 0: nur die Platte), uhr (s gelaufen)}]"""
+        out = []
+        try:
+            with open(self.wirt.p(f'{i}.qcow2'), 'rb') as f:
+                kopf = f.read(72)
+                if kopf[:4] != b'QFI\xfb':
+                    return out
+                n, wo = struct.unpack('>IQ', kopf[60:72])
+                f.seek(wo)
+                for _ in range(min(n, 500)):
+                    _, _, lid, lname, sek, _, uhr, ram, lextra = struct.unpack('>QIHHIIQII', f.read(40))
+                    extra = f.read(lextra)
+                    if lextra >= 8:
+                        ram = struct.unpack('>Q', extra[:8])[0] or ram
+                    f.read(lid)
+                    name = f.read(lname).decode('utf-8', 'replace')
+                    f.read(-(40 + lextra + lid + lname) % 8)
+                    if name != 'vor-umzug':
+                        out.append({'name': name, 'zeit': sek, 'ram': ram, 'uhr': uhr // 10 ** 9})
+        except (OSError, struct.error):
+            pass
+        return out
+
+    def verschluesselt(self, i):
+        try:
+            with open(self.wirt.p(f'{i}.qcow2'), 'rb') as f:
+                return struct.unpack('>I', f.read(36)[32:36])[0] != 0
+        except (OSError, struct.error):
+            return False
+
+    def img(self, i, d, *args):
+        """qemu-img auf ihrer Platte (sie ist aus). Verschluesselt braucht es ihr Passwort (d['geheim']).
+        Liefert None (ging) oder eine Antwort fuer die Seite"""
+        w, pw = self.wirt, d.get('geheim') if isinstance(d.get('geheim'), str) and 0 < len(d['geheim']) <= 512 else None
+        if self.verschluesselt(i) and not pw:
+            return {'fehler': 'Dafür braucht es das Passwort der Platte.', 'passwort': True}
+        try:
+            offen = ['--object', 'secret,id=geheim,file=' + self.datei(i, 'geheim', pw), '--image-opts',
+                     f'driver=qcow2,file.filename={w.q(f"{i}.qcow2")},encrypt.key-secret=geheim'] if pw and self.verschluesselt(i) else [w.q(f'{i}.qcow2')]
+            r = lauf(w.cmd([w.img, *args[:-1], *offen, *args[-1:]] if args and args[0] == 'resize' else [w.img, *args, *offen]), timeout=600)
+        finally:
+            try:
+                os.remove(w.p(f'.{i}.geheim'))
+            except OSError:
+                pass
+        if r.returncode == 0:
+            return None
+        grund = (r.stderr or r.stdout or '').strip()[-300:]
+        if re.search(r'keyslot|password|key-secret', grund, re.I):
+            return {'fehler': 'Das Passwort der Platte stimmt nicht.', 'passwort': True}
+        if re.search(r'lock', grund, re.I):
+            return {'fehler': 'Die Platte ist noch in Benutzung. Läuft die VM noch?'}
+        return {'fehler': grund or 'qemu-img ging nicht'}
+
+    def platte_von(self, vm, i):
+        """Wie QEMU ihre Platte nennt (fuer Befehle, die nur eine Platte betreffen)"""
+        for b in self.qmp(vm, 'query-block') or []:
+            if (b.get('inserted') or {}).get('file', '').endswith(f'/{i}.qcow2') and not b['inserted'].get('ro'):
+                return b.get('device') or b['inserted'].get('node-name')
+        return None
+
+    def werkzeug(self, d):
+        i, was = str(d.get('id', '')), d.get('was')
+        if not re.fullmatch(r'[a-z0-9]{1,16}', i):
+            return {'fehler': 'Falsche Kennung'}
+        self.w()
+        vm = self.vms.get(i)
+        an = bool(vm) and self.lebt(vm)
+        if was == 'bilder':
+            return {'bilder': sorted(self.bilder(i), key=lambda b: b['zeit']), 'an': an, 'verschluesselt': self.verschluesselt(i)}
+        if was in ('aufnehmen', 'zurueck', 'loeschen'):
+            return self.schnappschuss(i, vm if an else None, was, d)
+        if was == 'klonen':
+            return self.klonen(i, an, d)
+        if was == 'groesse':
+            return self.groesse(i, an, d)
+        if was == 'ordner':                  # den gemeinsamen Ordner auf dem PC zeigen
+            os.makedirs(self.wirt.p('geteilt', i), exist_ok=True)
+            pfad = self.wirt.p('geteilt', i)
+            if WIN:
+                os.startfile(pfad)
+            else:
+                subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', pfad], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {'ok': pfad}
+        if not an:
+            return {'fehler': 'Die VM ist aus.'}
+        if vm.get('privat') and was not in ('frieren', 'tauen'):
+            return {'fehler': 'Das geht bei der anonymen VM nicht.'}
+        if was in ('frieren', 'tauen'):      # anhalten: sie rechnet nichts mehr, alles bleibt genau so im Arbeitsspeicher
+            if self.qmp(vm, 'stop' if was == 'frieren' else 'cont') is None:
+                return {'fehler': 'QEMU antwortet nicht.'}
+            vm['status'] = 'paused' if was == 'frieren' else 'running'
+            return {'ok': was}
+        if was == 'reset':                   # wie der Reset-Knopf am PC: sofort neu, ohne Herunterfahren
+            if self.qmp(vm, 'system_reset', 'cont') is None:
+                return {'fehler': 'QEMU antwortet nicht.'}
+            vm['status'] = 'running'
+            return {'ok': 'reset'}
+        if was == 'cad':
+            k = [{'type': 'qcode', 'data': x} for x in ('ctrl', 'alt', 'delete')]
+            return {'ok': 'cad'} if self.qmp(vm, ('send-key', {'keys': k})) is not None else {'fehler': 'QEMU antwortet nicht.'}
+        return {'fehler': 'Das kennt dieses Hilfsprogramm nicht, starte es neu.'}
+
+    def schnappschuss(self, i, vm, was, d):
+        """Aufnehmen, zurueckspringen, loeschen. Laeuft sie, kommt ihr Arbeitsspeicher mit (savevm): danach laeuft alles einfach
+        weiter. Mit 3D-Grafik (virgl) geht das in QEMU nicht, dann nur die Platte, so als waere der Strom ausgefallen."""
+        w, name = self.wirt, str(d.get('name', '')).strip()
+        if not re.fullmatch(r'[\w .,:+()-]{1,40}', name) or name == 'vor-umzug':
+            return {'fehler': 'Der Name geht so nicht: bis 40 Zeichen, Buchstaben, Ziffern, Leerzeichen und . , : + ( ) -'}
+        if not os.path.exists(w.p(f'{i}.qcow2')) or os.path.exists(w.p(f'{i}.fluechtig')):
+            return {'fehler': 'Diese VM hat keine Platte, die bleibt.'}
+        if vm and vm.get('privat'):
+            return {'fehler': 'Das geht bei der anonymen VM nicht.'}
+        da = {b['name']: b for b in self.bilder(i)}
+        if was == 'aufnehmen' and name in da:
+            return {'fehler': 'Diesen Namen gibt es schon.'}
+        if was != 'aufnehmen' and name not in da:
+            return {'fehler': 'Diesen Schnappschuss gibt es nicht mehr.'}
+        hmp = lambda befehl: self.qmp(vm, ('human-monitor-command', {'command-line': f'{befehl} "{name}"'}), zeit=900)
+        if was == 'zurueck' and os.path.exists(w.p(f'{i}.stand')) and da[name]['zeit'] < os.path.getmtime(w.p(f'{i}.stand')):
+            os.remove(w.p(f'{i}.stand'))    # vor dem letzten Aktualisieren aufgenommen: beim naechsten Start wird sie wieder aktualisiert
+        if not vm:                           # aus: qemu-img
+            if was == 'zurueck' and da[name]['ram']:
+                return {'ok': 'starten', 'laden': name}   # die Seite startet sie damit (-loadvm), sie macht genau dort weiter
+            r = self.img(i, d, 'snapshot', {'aufnehmen': '-c', 'zurueck': '-a', 'loeschen': '-d'}[was], name)
+            return r or {'ok': was, 'ram': False}
+        vm['arbeit'] = True
+        try:
+            if was == 'aufnehmen':
+                r = hmp('savevm')
+                if r == '':
+                    return {'ok': was, 'ram': True}
+                gerät = self.platte_von(vm, i)
+                if gerät and self.qmp(vm, ('blockdev-snapshot-internal-sync', {'device': gerät, 'name': name})) is not None:
+                    return {'ok': was, 'ram': False, 'grund': (r or '').replace('Error: ', '').strip()}
+                return {'fehler': (r or 'QEMU antwortet nicht.').replace('Error: ', '').strip()}
+            if was == 'loeschen':
+                r = hmp('delvm')
+                return {'ok': was} if r == '' else {'fehler': (r or 'QEMU antwortet nicht.').replace('Error: ', '').strip()}
+            if da[name]['ram']:              # zurueck, mit Arbeitsspeicher: im Laufen
+                r = hmp('loadvm')
+                self.qmp(vm, 'cont')
+                vm['status'] = 'running'
+                return {'ok': was} if r == '' else {'fehler': 'Der Schnappschuss passt nicht zu ihren jetzigen Einstellungen: ' + (r or '').replace('Error: ', '').strip()}
+        finally:
+            vm['arbeit'] = False
+        # zurueck, nur die Platte: dafuer muss sie aus sein. Erst pruefen, ob es geht, dann ausschalten
+        if self.verschluesselt(i) and not d.get('geheim'):
+            return {'fehler': 'Dafür braucht es das Passwort der Platte.', 'passwort': True}
+        vm['geht'] = True
+        self.qmp(vm, 'quit')
+        for _ in range(120):
+            if not self.lebt(vm):
+                break
+            time.sleep(0.25)
+        self.vms.pop(i, None)
+        r = self.img(i, d, 'snapshot', '-a', name)
+        return r or {'ok': was, 'neustart': True}
+
+    def klonen(self, i, an, d):
+        """Eine unabhaengige Kopie, mit allem darin. Nur wenn sie aus ist, sonst waere die Kopie mittendrin"""
+        w = self.wirt
+        if an:
+            return {'fehler': 'Schalte sie zum Klonen erst aus.'}
+        if not os.path.exists(w.p(f'{i}.qcow2')) or os.path.exists(w.p(f'{i}.fluechtig')):
+            return {'fehler': 'Davon gibt es nichts zu klonen.'}
+        n, neu = int(time.time() * 1000), ''
+        while n:
+            n, r = divmod(n, 36)
+            neu = '0123456789abcdefghijklmnopqrstuvwxyz'[r] + neu
+        if w.wsl or not WIN:
+            r = lauf(w.cmd(['cp', '--sparse=always', w.q(f'{i}.qcow2'), w.q(f'{neu}.teil')]), timeout=3600)
+            if r.returncode:
+                lauf(w.cmd(['rm', '-f', w.q(f'{neu}.teil')]), timeout=30)
+                return {'fehler': 'Kopieren ging nicht: ' + (r.stderr or '')[-200:]}
+        else:
+            shutil.copyfile(w.p(f'{i}.qcow2'), w.p(f'{neu}.teil'))
+        for f in ('basis', 'stand', 'efivars'):
+            if os.path.exists(w.p(f'{i}.{f}')):
+                shutil.copyfile(w.p(f'{i}.{f}'), w.p(f'{neu}.{f}'))
+        try:
+            with open(w.p(f'{i}.karte'), encoding='utf-8') as f:
+                karte = json.load(f)
+        except (OSError, ValueError):
+            karte = {'os': 'glappa64'} if os.path.exists(w.p(f'{i}.basis')) else {}
+        karte['name'] = (str(d.get('name') or '').strip() or (str(karte.get('name') or 'VM') + ' (Kopie)'))[:30]
+        if isinstance(karte.get('hw'), dict):
+            karte['hw'].pop('mac', None)     # die Kopie bekommt eine eigene Netzwerkadresse
+        with open(w.p(f'{neu}.karte'), 'w', encoding='utf-8') as f:
+            json.dump(karte, f, ensure_ascii=False)
+        os.replace(w.p(f'{neu}.teil'), w.p(f'{neu}.qcow2'))      # zuletzt: erst dann sieht die Seite sie
+        return {'ok': neu}
+
+    def groesse(self, i, an, d):
+        """Die Platte vergroessern (verkleinern geht nicht, das wuerde Daten abschneiden). Die Partition darin waechst nicht
+        von selbst mit: Linux macht das mit growpart oder GParted, Windows in der Datentraegerverwaltung."""
+        if an:
+            return {'fehler': 'Schalte sie dafür erst aus.'}
+        try:
+            gb = int(d.get('gb'))
+        except (TypeError, ValueError):
+            return {'fehler': 'Wie groß?'}
+        if not 8 <= gb <= 2048:
+            return {'fehler': 'Zwischen 8 und 2048 GB.'}
+        r = self.img(i, d, 'resize', f'{gb}G')
+        if r:
+            return r
+        try:
+            with open(self.wirt.p(f'{i}.karte'), encoding='utf-8') as f:
+                karte = json.load(f)
+            karte['disk'] = gb * 1024
+            with open(self.wirt.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
+                json.dump(karte, f, ensure_ascii=False)
+        except (OSError, ValueError):
+            pass
+        return {'ok': gb}
+
+    def foto(self, i):
+        """Bildschirmfoto als PNG (QEMU schreibt es, notfalls als PPM, das wird hier zu PNG). None: geht nicht"""
+        w, vm = self.wirt, self.vms.get(i)
+        if not vm or not self.lebt(vm):
+            return None
+        for f in (f'.{i}.foto',):
+            try:
+                os.remove(w.p(f))
+            except OSError:
+                pass
+        if self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto'), 'format': 'png'}), zeit=20) is None and \
+           self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto')}), zeit=20) is None:
+            return None
+        try:
+            with open(w.p(f'.{i}.foto'), 'rb') as f:
+                b = f.read()
+            os.remove(w.p(f'.{i}.foto'))
+        except OSError:
+            return None
+        m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', b)
+        if m:                                # PPM -> PNG
+            bw, bh, px = int(m[1]), int(m[2]), b[m.end():]
+            zeilen = b''.join(b'\0' + px[y * bw * 3:(y + 1) * bw * 3] for y in range(bh))
+            teil = lambda t, x: struct.pack('>I', len(x)) + t + x + struct.pack('>I', zlib.crc32(t + x))
+            b = b'\x89PNG\r\n\x1a\n' + teil(b'IHDR', struct.pack('>IIBBBBB', bw, bh, 8, 2, 0, 0, 0)) + teil(b'IDAT', zlib.compress(zeilen, 6)) + teil(b'IEND', b'')
+        return b if b[:8] == b'\x89PNG\r\n\x1a\n' else None
 
     def stopp(self, d):
         vm = self.vms.get(str(d.get('id', '')))
@@ -1041,7 +1438,14 @@ def handle(h, origin, websocket):
         out = TURBO.info(frage.get('neu') == '1')
     elif was == 'iso' and h.command == 'POST':
         out = TURBO.hochladen(h, frage.get('name', 'eigen.iso'))
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz'):
+    elif was == 'foto' and h.command == 'GET':
+        b = TURBO.foto(frage.get('id', ''))
+        if b is None:
+            return kopf(404, 0)
+        kopf(200, len(b), 'image/png')
+        h.wfile.write(b)
+        return
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz', 'werkzeug'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

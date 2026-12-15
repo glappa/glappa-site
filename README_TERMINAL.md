@@ -187,6 +187,31 @@ Das macht `tools/vmturbo.py`, ein Teil von `tools/vmnetz.py` (lokal steckt beide
 - VNC und QMP lauschen nur auf 127.0.0.1, ans Bild kommt man nur ueber den WebSocket des
   Hilfsprogramms. Ausschalten ist der Ein-Aus-Knopf (ACPI), nach 90 Sekunden der Stecker.
 
+**Bearbeiten** (⋮ → „Bearbeiten …“) sieht aus wie die Einstellungen von VirtualBox: links die Bereiche, rechts was darin
+steckt (`editfast()` in `vm.js`). Die Hardware steht in `c.hw`, nur was vom Profil abweicht, und geht bei jedem Start an
+`vmturbo.py anlaufen` (dort steht dieselbe Vorgabe noch einmal): Arbeitsspeicher und Kerne per Schieber, CPU-Pinning (aus,
+automatisch auf die letzten Kerne, eigene Liste; per `taskset` auf die Threads aus `query-cpus-fast`, in WSL sind es die
+Kerne der WSL-VM), Chipsatz Q35/i440FX, Firmware BIOS/UEFI (EDK2 aus unserem QEMU oder OVMF, Variablen je VM in
+`ID.efivars`), Startreihenfolge (`bootindex`), Hardware-Uhr, Zeigergeraet, Grafikkarte (virtio, VGA, Cirrus, VMware),
+3D, Bildwiederholrate, GPU-Durchreichen (VFIO, nur Karten an vfio-pci, deren `/dev/vfio/<Gruppe>` der Benutzer oeffnen
+darf; unter WSL gibt es keine IOMMU, dann erklaert das Blatt warum), Plattencontroller (virtio, SATA, IDE), Cache,
+Platte vergroessern (`qemu-img resize`), CD, Soundkarte (HDA, AC'97, SB16), Netzwerkkarte (virtio, e1000, e1000e,
+RTL8139, vmxnet3, keine), MAC-Adresse, Kabel (sofort, `set_link`), USB-Controller, gemeinsamer Ordner und COM1 in eine
+Datei. Der **gemeinsame Ordner** liegt in `~/glappa-vms/geteilt/ID`: QEMU startet fuer jede Verbindung der VM zu
+10.0.2.4:445 ein eigenes Samba (`guestfwd`, `smb_freigabe()`); `smb=` ginge nicht, unser QEMU ist ohne gebaut. In der
+VM: `smb://10.0.2.4/qemu` (Linux) oder `\\10.0.2.4\qemu` (Windows).
+
+**Werkzeuge** im Menue ⋮ einer laufenden schnellen VM (`werkzeug()` in `vmturbo.py`): Einfrieren/Auftauen (QMP
+`stop`/`cont`, die Karte zeigt „eingefroren“), Text eintippen (Taste fuer Taste als Scancodes, deutsche oder US-Belegung,
+nach jedem Zeichen 15 ms: die PS/2-Tastatur von QEMU puffert nur 16 Bytes), Bildschirmfoto (`screendump`; mit 3D kann
+QEMU das nicht, dann fotografiert die Seite ihr eigenes Bild), Strg+Alt+Entf, Reset, Sofort aus. **Schnappschuesse**
+(⋮ oder Bereich im Bearbeiten-Blatt) liegen im qcow2 selbst, die Liste liest `bilder()` direkt aus der Datei (geht im
+Laufen und ohne Passwort). Laeuft die VM, kommt der Arbeitsspeicher mit (`savevm`/`loadvm`), mit 3D (virgl) geht das in
+QEMU nicht, dann nur die Platte (`blockdev-snapshot-internal-sync`); zurueck auf so einen Stand heisst aus, `qemu-img
+snapshot -a`, neu starten. Ein Stand mit Arbeitsspeicher bei ausgeschalteter VM startet sie mit `-loadvm`. **Klonen**
+kopiert die ausgeschaltete VM samt Grundplatte, Schnappschuessen und Einstellungen, mit neuer MAC-Adresse.
+Verschluesselte Platten fragen dafuer nach ihrem Passwort.
+
 **Dateien** zieht man einfach in das Fenster einer schnellen VM (oder ⋮, „Dateien hineingeben …“). Glappa-Linux (64-Bit)
 nimmt sie ueber einen eigenen Anschluss (virtio `glappa.post`, `/etc/glappa/post`, laeuft als der Benutzer) und legt sie
 nach `~/Downloads`, gemessen 300 MB in gut 2 s. `runterladen DATEI` gibt sie als Download an den Browser zurueck. Jedes

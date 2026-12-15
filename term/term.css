@@ -407,6 +407,31 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 @container (max-width: 560px) { .vmdaten dl { grid-template-columns: 1fr; gap: 2px; } .vmdaten dt { margin-top: 8px; } }
 .card button.leise { color: var(--neon-green); background: none; font-weight: normal; }
 .card button.leise:hover, .card button.leise:focus-visible { color: #000; background: var(--neon-green); }
+/* Bearbeiten einer schnellen VM: wie die Einstellungen von VirtualBox, links die Bereiche (vm.js editfast) */
+.card .vmdaten.vbox { flex: 1 0 100%; max-width: 118ch; margin: 0 auto 6px; display: grid; grid-template-columns: max-content 1fr; gap: 0 20px; align-items: start; }
+.vbox .bereiche { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 16px; }
+.card .vbox .bereiche button { padding: 5px 14px; text-align: left; font-weight: normal; color: var(--neon-green); background: none; border: 1px solid transparent; }
+.card .vbox .bereiche button:hover, .card .vbox .bereiche button:focus-visible { border-color: var(--neon-green); outline: 0; }
+.card .vbox .bereiche button.an { color: #000; background: var(--neon-green); font-weight: bold; }
+.vbox .seiten { min-width: 0; }
+.vmdaten output { color: var(--neon-yellow); }
+.card .vmdaten input[type=checkbox] { width: auto; margin: 0 4px 0 0; padding: 0; vertical-align: middle; accent-color: var(--neon-green); }
+.card .vmdaten input[type=range] { width: min(260px, 60%); padding: 0; border: 0; vertical-align: middle; accent-color: var(--neon-green); }
+.card .vmdaten input.kurz { width: min(200px, 100%); }
+.card .vmdaten select { max-width: 100%; }
+.vmdaten label.haken { cursor: pointer; }
+.card textarea.notiz { box-sizing: border-box; width: 100%; padding: 4px 8px; font: inherit; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-green); border-radius: 3px; resize: vertical; }
+.card .vmdaten button.leise { padding: 2px 10px; }
+.vmdaten .bilder .erklaer { margin: 0 0 10px; max-width: none; text-align: left; text-wrap: pretty; }
+.vmdaten .neubild { margin-bottom: 12px; }
+.vmdaten .bild { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--g3); }
+.vmdaten .bild .knoepfe { margin-left: auto; display: flex; gap: 6px; }
+.card .vmdaten .bild button { padding: 2px 10px; }
+.card .pwfrage { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px; border: 1px solid var(--neon-yellow); }
+@container (max-width: 700px) { .card .vmdaten.vbox { grid-template-columns: 1fr; } .vbox .bereiche { position: static; flex-direction: row; flex-wrap: wrap; } }
+/* Eingefroren: das Bild bleibt stehen, darueber ein Hinweis */
+.eis::after { content: "❄ eingefroren"; position: absolute; top: 8px; right: 8px; z-index: 5; padding: 2px 10px; color: #000; background: var(--neon-cyan); border-radius: 3px; font-weight: bold; pointer-events: none; }
+
 /* Auf gruenem Grund (aktiver Reiter, Tag) braucht das Logo einen dunklen Rahmen */
 .reiter .tab.on .logo, #bar .tag.on .logo { background-color: #000; box-shadow: 0 0 0 1px #000; }
 /* Leerer Desktop ohne etwas zu sagen: nur der Hintergrund */

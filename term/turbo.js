@@ -87,6 +87,72 @@ export function gib(id, file, nr, von, sag) {
 }
 /* Ihr Netzwerkkabel ziehen und wieder stecken */
 export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }
+/* Werkzeuge (vmturbo.py werkzeug): frieren, tauen, reset, cad, bilder, aufnehmen, zurueck, loeschen (name), klonen,
+ * groesse (gb), ordner. Verschluesselt und aus braucht manches geheim, das Passwort der Platte. */
+export const werkzeug = (id, was, mehr = {}) => schick("werkzeug", { id, was, ...mehr });
+/* Bildschirmfoto als PNG. QEMU macht es selbst, mit 3D-Beschleunigung (virgl) kann es das aber nicht, da liegt das Bild nur auf
+ * der Grafikkarte: dann das, was hier zu sehen ist, das Bild von noVNC und darueber das Video (videoweg). r: ihr noVNC */
+export async function foto(id, r) {
+	const b = await fetch(base + "foto?" + new URLSearchParams({ id }), { cache: "no-store" }).then(x => x.ok ? x.blob() : null).catch(() => null);
+	if (b) return b;
+	const unten = r?._canvas, oben = unten?.nextElementSibling;
+	if (!unten?.width) throw new Error("Die VM gibt gerade kein Bild her.");
+	const c = Object.assign(document.createElement("canvas"), { width: unten.width, height: unten.height }), x = c.getContext("2d");
+	x.drawImage(unten, 0, 0);
+	if (oben?.classList.contains("video") && !oben.hidden) x.drawImage(oben, 0, 0);
+	return new Promise((ok, bad) => c.toBlob(p => p ? ok(p) : bad(new Error("Das Bild ließ sich nicht speichern.")), "image/png"));
+}
+/* Text in die VM tippen, Taste fuer Taste, wie mit einer echten Tastatur: geht ueberall, auch ohne gemeinsame Zwischenablage
+ * (Installer, Konsole, BIOS, Windows). QEMU bekommt die Tasten als Scancodes (code), also muss klar sein, welche Tastatur
+ * das System in der VM hat (kb): Deutsch oder US. Je Zeichen [Taste, Umschalt, AltGr, tot (danach Leertaste)]. Tot sind bei
+ * Deutsch nur ^ ´ ` (AltGr++ gibt die Tilde gleich, unter Windows wie unter Linux). */
+const US = { "`": ["Backquote"], "~": ["Backquote", 1], "!": ["Digit1", 1], "@": ["Digit2", 1], "#": ["Digit3", 1], "$": ["Digit4", 1], "%": ["Digit5", 1], "^": ["Digit6", 1],
+	"&": ["Digit7", 1], "*": ["Digit8", 1], "(": ["Digit9", 1], ")": ["Digit0", 1], "-": ["Minus"], "_": ["Minus", 1], "=": ["Equal"], "+": ["Equal", 1], "[": ["BracketLeft"],
+	"{": ["BracketLeft", 1], "]": ["BracketRight"], "}": ["BracketRight", 1], "\\": ["Backslash"], "|": ["Backslash", 1], ";": ["Semicolon"], ":": ["Semicolon", 1], "'": ["Quote"],
+	'"': ["Quote", 1], ",": ["Comma"], "<": ["Comma", 1], ".": ["Period"], ">": ["Period", 1], "/": ["Slash"], "?": ["Slash", 1] };
+const DE = { "^": ["Backquote", 0, 0, 1], "°": ["Backquote", 1], "!": ["Digit1", 1], '"': ["Digit2", 1], "²": ["Digit2", 0, 1], "§": ["Digit3", 1], "³": ["Digit3", 0, 1],
+	"$": ["Digit4", 1], "%": ["Digit5", 1], "&": ["Digit6", 1], "/": ["Digit7", 1], "{": ["Digit7", 0, 1], "(": ["Digit8", 1], "[": ["Digit8", 0, 1], ")": ["Digit9", 1],
+	"]": ["Digit9", 0, 1], "=": ["Digit0", 1], "}": ["Digit0", 0, 1], "ß": ["Minus"], "?": ["Minus", 1], "\\": ["Minus", 0, 1], "´": ["Equal", 0, 0, 1], "`": ["Equal", 1, 0, 1],
+	"@": ["KeyQ", 0, 1], "€": ["KeyE", 0, 1], "µ": ["KeyM", 0, 1], "ü": ["BracketLeft"], "Ü": ["BracketLeft", 1], "+": ["BracketRight"], "*": ["BracketRight", 1], "~": ["BracketRight", 0, 1],
+	"ö": ["Semicolon"], "Ö": ["Semicolon", 1], "ä": ["Quote"], "Ä": ["Quote", 1], "#": ["Backslash"], "'": ["Backslash", 1], ",": ["Comma"], ";": ["Comma", 1], ".": ["Period"],
+	":": ["Period", 1], "-": ["Slash"], "_": ["Slash", 1], "<": ["IntlBackslash"], ">": ["IntlBackslash", 1], "|": ["IntlBackslash", 0, 1] };
+const keysym = z => ({ "\n": 0xFF0D, "\t": 0xFF09, "€": 0x20AC })[z] ?? (z.codePointAt(0) < 0x100 ? z.codePointAt(0) : 0x1000000 + z.codePointAt(0));
+/* Welche Taste fuer welches Zeichen, null: gibt es auf dieser Tastatur nicht */
+export function taste(z, kb) {
+	const de = kb === "de", k = (de ? DE : US)[z];
+	if (k) return k;
+	const l = z.toLowerCase();
+	if (/^[a-z]$/.test(l)) return ["Key" + (de && l === "y" ? "Z" : de && l === "z" ? "Y" : l.toUpperCase()), +(z !== l)];
+	if (/^[0-9]$/.test(z)) return ["Digit" + z];
+	return { " ": ["Space"], "\n": ["Enter"], "\t": ["Tab"] }[z] || null;
+}
+export async function tippe(r, text, kb = "us", sag = () => {}) {
+	const druck = (sym, code) => { r.sendKey(sym, code, true); r.sendKey(sym, code, false); };
+	const zeichen = [...text.replace(/\r\n?/g, "\n")];
+	let fehlt = 0;
+	/* Klemmt in der VM noch eine Taste (Strg, Alt, AltGr, Umschalt), erst loslassen. Einzeln, mit Pause: alle auf einmal
+	 * passten nicht in den Puffer der Tastatur, und gerade das Loslassen von AltGr ginge verloren */
+	for (const [sym, code] of [[0xFFE3, "ControlLeft"], [0xFFE4, "ControlRight"], [0xFFE9, "AltLeft"], [0xFE03, "AltRight"], [0xFFE1, "ShiftLeft"], [0xFFE2, "ShiftRight"], [0xFFEB, "MetaLeft"]]) {
+		r.sendKey(sym, code, false);
+		await warte(15);
+	}
+	for (let n = 0; n < zeichen.length; n++) {
+		const z = zeichen[n], k = taste(z, kb);
+		if (!k) { fehlt++; continue; }
+		const [code, umschalt, altgr, tot] = k;
+		if (umschalt) r.sendKey(0xFFE1, "ShiftLeft", true);
+		if (altgr) r.sendKey(0xFE03, "AltRight", true);
+		druck(keysym(z), code);
+		if (altgr) r.sendKey(0xFE03, "AltRight", false);
+		if (umschalt) r.sendKey(0xFFE1, "ShiftLeft", false);
+		if (tot) druck(0x20, "Space");        /* tote Taste (^ ` ´ ~): erst mit der Leertaste kommt das Zeichen selbst */
+		/* Nach jedem Zeichen eine Pause: die PS/2-Tastatur von QEMU puffert nur 16 Bytes, ein Zeichen mit AltGr sind schon 8.
+		 * Kommen mehrere auf einmal an, verwirft sie den Rest (gemessen: bei 3 Zeichen am Stueck fehlten welche) */
+		await warte(z === "\n" ? 40 : 15);
+		if (n % 20 === 19) sag(Math.round(n / zeichen.length * 100));
+	}
+	return fehlt;
+}
 /* Was die VM mit "runterladen" herausgibt */
 export const nimm = (id, nr) => fetch(base + "datei?" + new URLSearchParams({ id, nr }), { cache: "no-store" }).then(r => r.ok ? r.blob() : Promise.reject(new Error("weg")));
 /* Womit der PC am Netz haengt (vmnetz.py anschluss), null ohne Hilfsprogramm. Fragt der Browser den Besucher erst noch

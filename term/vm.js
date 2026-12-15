@@ -94,6 +94,7 @@ const on = new Map();                         /* id -> laufende Maschine m */
 const keys = new Map();                       /* id -> Schluessel der Platte, nur solange sie laeuft */
 const geheimnisse = new Map();                /* id -> Passwort der Platte einer schnellen VM, nur im Speicher dieser Seite */
 const erstkonto = new Map();                  /* id -> Benutzer fuer Glappa-Linux (64-Bit), bis zu ihrem ersten Start */
+const laden = new Map();                      /* id -> Schnappschuss mit Arbeitsspeicher, mit dem sie beim naechsten Start weitermacht */
 /* Seit Dezember 2026 steht im Namen, wie viele Bit: so weiss man gleich, was die 64 heisst */
 const NEUNAME = { glappa: [/^Glappa-Linux( \d+)?$/, "Glappa-Linux (32-Bit)"], glappa64: [/^Glappa-Linux 64( \d+)?$/, "Glappa-Linux (64-Bit)"], linux64: [/^Linux 64 Bit( \d+)?$/, "Alpine Linux (64-Bit)"] };
 const umbenannt = c => { const [alt, neu] = NEUNAME[c.os] || []; return alt?.test(c.name) ? { ...c, name: c.name.replace(alt, neu + "$1") } : c; };
@@ -129,7 +130,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz"];
 async function pcfrag() {
 	const i = await turbo.frag();
 	let neu = false;
@@ -171,7 +172,7 @@ const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist 
 const profil = c => c.bit === 32 ? "alt" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
 const state = c => {
 	const m = on.get(c.id), x = m?.mess;
-	if (m) return "an" + (m.home == null ? " · nur Shell" : " · Desktop " + (m.home + 1)) + (m.zu ? " · Shell zu" : "") + (x ? " · " + dauer(x.seit) : "");
+	if (m) return (m.eis ? "eingefroren" : "an") + (m.home == null ? " · nur Shell" : " · Desktop " + (m.home + 1)) + (m.zu ? " · Shell zu" : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
 	if (fern(c)) return "aus" + (server.jetzt?.an ? " (läuft noch)" : "") + " · auf dem Server · 🔒";
 	return "aus" + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? " (läuft noch)" : turbine(c) ? " · auf deinem PC" : " · im Browser") + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
@@ -312,7 +313,7 @@ function plus() {
 	return make("div", "rechner neu", b);
 }
 function menu(c) {
-	const m = on.get(c.id), cd = c.os === "eigenes";
+	const m = on.get(c.id), cd = c.os === "eigenes", t = turbine(c) && !fern(c), bleibt = t && !privat(c) && !c.fluechtig;
 	return [
 		[m ? "Öffnen" : "Einschalten", () => open(c)],
 		...(systems[c.os].engine === "qemu" ? [] : [[m ? "Als PC benutzen (Vollbild)" : "Als PC starten (Vollbild)", () => pcmodus(c)]]),
@@ -321,12 +322,20 @@ function menu(c) {
 		...(m ? [["Ausschalten", () => stop(m)]] : []),
 		...(m && nimmt(m) ? [["Dateien hineingeben …", () => waehle1(m)]] : []),
 		...(m?.ton ? [[m.ton.stumm ? "Ton an" : "Ton aus", () => m.ton.stumm = !m.ton.stumm]] : []),
+		...(bleibt ? [["Schnappschüsse …", () => editfast(c, "Schnappschüsse")]] : []),
+		...(bleibt && !m ? [["Klonen", () => klonen(c)]] : []),
 		["Umbenennen …", () => rename(c)],
 		...(c.fluechtig ? [] : fern(c) ? [["Hier abmelden", () => abmelden(c)]] : systems[c.os].engine === "turbo" ? [["Löschen …", () => remove(c)]] : [
 			...(crypto.subtle ? [[c.key ? "Passwort ändern …" : "Mit Passwort verschlüsseln …", () => passwd(c)]] : []),
 			["Sichern …", () => backup(c)],
 			...(cd ? [["CD oder Diskette einlegen …", () => insert("", c)], ["CD auswerfen", () => eject(c)]] : []),
 			["Löschen …", () => remove(c)]]),
+		...(m && t && m.rfb ? [["Werkzeuge"],
+			[m.eis ? "Auftauen" : "Einfrieren", () => frieren(m)],
+			["Text eintippen …", () => tippen(m)],
+			...(privat(c) ? [] : [["Bildschirmfoto", () => fotografieren(m)], ["Strg+Alt+Entf senden", () => werkzeug(m, "cad", "Strg+Alt+Entf ist angekommen.")],
+				["Neu starten (Reset)", () => confirm(`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", "Neu gestartet.")]]),
+			["Sofort ausschalten", () => confirm(`„${c.name}“ sofort ausschalten, wie Stecker ziehen? Was nicht gespeichert ist, ist weg.`) && (m.hart = true, halt(m))]] : []),
 	];
 }
 function rename(c) {
@@ -374,6 +383,13 @@ cmd("vm-umbenennen", c => rename(c));
 cmd("vm-bearbeiten", c => edit(c));
 cmd("vm-cd", c => insert("", c.os === "eigenes" ? c : null));
 cmd("vm-cd-raus", c => c.os === "eigenes" && eject(c));
+/* Werkzeuge der schnellen VMs */
+const schnelle = (fn, aus) => c => { const m = on.get(c.id); return turbine(c) && !fern(c) && (aus || m?.rfb) ? fn(c, m) : note(turbine(c) ? "Dafür muss sie laufen." : "Das geht nur bei VMs auf deinem PC."); };
+cmd("vm-einfrieren", schnelle((c, m) => frieren(m)));
+cmd("vm-tippen", schnelle((c, m) => tippen(m)));
+cmd("vm-foto", schnelle((c, m) => fotografieren(m)));
+cmd("vm-schnappschüsse", schnelle(c => editfast(c, "Schnappschüsse"), true));
+cmd("vm-klonen", schnelle(c => klonen(c), true));
 
 /* ── Leistung je VM (Bearbeiten …) ──
  * mem: MB Arbeitsspeicher. cpus: Kerne, nur QEMU (jeder rechnet in einem eigenen Thread, MTTCG).
@@ -473,77 +489,298 @@ async function abmelden(c) {
 	note("Abgemeldet. Über die Secret Page kommst du wieder hinein.");
 }
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
-async function editfast(c) {
+/* ── Bearbeiten einer schnellen VM: wie die Einstellungen von VirtualBox, links die Bereiche, rechts was darin steckt.
+ * Die Hardware steht in c.hw (vmturbo.py anlaufen liest sie), nur was vom Profil abweicht. Gilt ab dem naechsten Einschalten,
+ * Ports und Netzwerkkabel sofort. auf: welcher Bereich offen ist. ── */
+const BEREICHE = ["Allgemein", "System", "Anzeige", "Massenspeicher", "Audio", "Netzwerk", "USB und Ordner", "Schnittstellen", "Schnappschüsse", "Speicherort"];
+const zufallsmac = () => "52:54:00:" + [...crypto.getRandomValues(new Uint8Array(3))].map(b => b.toString(16).padStart(2, "0")).join(":");
+async function editfast(c, auf = "Allgemein") {
 	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag();
 	if (!i || i.fehlt) return sheet("BEARBEITEN", "Das Hilfsprogramm auf deinem PC antwortet nicht. Ohne es lässt sich diese VM weder starten noch einstellen.", button("So geht's", anleitung), button("Zurück", () => show(null), "leise"));
-	const wahl = (werte, jetzt, text, label) => {
+	if (!i.werkzeuge) note("Dein Hilfsprogramm ist älter als diese Seite: starte es neu, damit alle Einstellungen wirken.");
+	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
+	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
+	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
+		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat ? "ort" : "utc", boot: "platte", firmware: "bios", cache: "writeback", hz: 0, pin: "", durch: "" };
+	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", ...(c.hw || {}) };
+	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
+	const nachher = m ? klein(" gilt ab dem nächsten Einschalten") : "";
+	const fest = (text, warum) => [text, klein(" " + warum)];
+	/* Auswahl, an hw[k] gebunden. werte: [[Wert, Text, aus?], ...] */
+	const auswahl = (k, werte, label, nach) => {
 		const s = Object.assign(document.createElement("select"), { ariaLabel: label });
-		if (!werte.includes(jetzt)) werte = [...werte, jetzt].sort((a, b) => a - b);
-		for (const v of werte) s.append(Object.assign(document.createElement("option"), { value: v, textContent: text(v), selected: v === jetzt }));
+		s.dataset.k = k;
+		for (const [v, t, aus] of werte) s.append(Object.assign(document.createElement("option"), { value: v, textContent: t, disabled: !!aus, selected: String(hw[k]) === String(v) }));
+		s.onchange = () => { hw[k] = s.value; nach?.(); };
 		return s;
 	};
-	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
+	const haken = (k, text, nach) => {
+		const b = Object.assign(make("input", ""), { type: "checkbox", checked: !!hw[k] });
+		b.dataset.k = k;
+		b.onchange = () => { hw[k] = b.checked; nach?.(); };
+		return make("label", "haken", b, " " + text);
+	};
+	const regler = (wert, min, max, schritt, text, label) => {
+		const r = Object.assign(make("input", ""), { type: "range", min, max, step: schritt, value: Math.min(max, Math.max(min, wert)), ariaLabel: label });
+		const o = make("output", "", text(+r.value));
+		r.oninput = () => o.textContent = text(+r.value);
+		return [r, o];
+	};
+	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.filter(Boolean).flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
+
+	/* Allgemein */
 	const name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: "Name der VM" });
-	const mem = wahl(turbo.RAM(i), c.mem || turbo.speicher(i), mb, "Arbeitsspeicher");
-	const cpus = wahl(Array.from({ length: i.kerne }, (_, k) => k + 1), Math.min(c.cpus || turbo.kerne(i), i.kerne), n => n + (n > 1 ? " Kerne" : " Kern"), "Prozessorkerne");
+	const notiz = Object.assign(make("textarea", "notiz"), { value: c.notiz || "", maxLength: 500, rows: 3, placeholder: "wofür sie da ist, Passwörter nicht", ariaLabel: "Beschreibung" });
 	const [bildwahl, bildchen] = logowahl(c);
-	const nachher = m ? klein(" gilt ab dem nächsten Einschalten") : "";
+	/* System */
+	const maxram = Math.max(1024, i.ram - 1024);
+	const [mem, memtext] = regler(c.mem || turbo.speicher(i), 512, maxram, 256, mb, "Arbeitsspeicher");
+	const [cpus, cpustext] = regler(Math.min(c.cpus || turbo.kerne(i), i.kerne), 1, i.kerne, 1, n => n + (n > 1 ? " Kerne" : " Kern"), "Prozessorkerne");
+	const pinart = auswahl("pinart", [["", "aus, das System verteilt sie"], ["auto", "automatisch: je Kern der VM ein fester des PCs"], ["liste", "auf diese Kerne:"]], "CPU-Pinning", () => pinliste.hidden = hw.pinart !== "liste");
+	hw.pinart = !hw.pin ? "" : hw.pin === "auto" ? "auto" : "liste";
+	pinart.value = hw.pinart;
+	const pinliste = Object.assign(make("input", "kurz"), { value: hw.pin && hw.pin !== "auto" ? hw.pin : "", placeholder: `z. B. 2-${Math.min(i.kerne - 1, 5)}`, maxLength: 40, hidden: hw.pinart !== "liste", ariaLabel: "Kerne für das Pinning" });
+	const pins = i.laufen[c.id]?.pins || [];
+	/* Anzeige */
+	const gpukann = !anon && (i.schnell || i.ladbar?.qemu);
+	const gpu = Object.assign(make("input", ""), { type: "checkbox", checked: c.gpu !== false, disabled: !gpukann });
+	const gpuzeile = make("label", "haken", gpu, " Die Grafikkarte dieses PCs zeichnet mit (OpenGL)");
+	const vgawahl = auswahl("vga", [["virtio", "virtio-vga: schnell, passt sich dem Fenster an"], ["std", "VGA (Standard): für Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"]], "Grafikkarte",
+		() => { gpu.disabled = !gpukann || hw.vga !== "virtio"; });
+	gpu.disabled = !gpukann || hw.vga !== "virtio";
+	const durch = i.durchreichen || [];
+	const durchwahl = auswahl("durch", [["", "keine, die VM zeichnet über virtio"], ...durch.map(d => [d.adresse, `${d.art}: ${d.name} (${d.adresse})`])], "Grafikkarte durchreichen");
+	durchwahl.disabled = !durch.length;
+	/* Massenspeicher */
+	const belegt = i.platten[c.id] || 0, gross = c.disk || 65536;
+	const groessen = [16, 32, 64, 128, 256, 512, 1024, 2048].map(g => g * 1024).filter(g => g > gross);
+	const neugross = Object.assign(document.createElement("select"), { ariaLabel: "Neue Größe der Platte" });
+	for (const g of groessen) neugross.append(Object.assign(document.createElement("option"), { value: g, textContent: mb(g) }));
+	const vergroessern = button("Vergrößern", async () => {
+		if (!confirm(`Die Platte von „${c.name}“ auf ${mb(+neugross.value)} vergrößern? Verkleinern geht danach nicht mehr.`)) return;
+		const r = await mitpasswort(c, geheim => turbo.werkzeug(c.id, "groesse", { gb: +neugross.value >> 10, geheim }));
+		if (r.fehler) return note(r.fehler);
+		c.disk = r.ok * 1024; keep(c); note(`Die Platte hat jetzt ${mb(c.disk)}. Die Partition darin vergrößert das System selbst (Linux: GParted, Windows: Datenträgerverwaltung).`);
+		editfast(c, "Massenspeicher");
+	}, "leise");
+	vergroessern.disabled = !!m || !groessen.length || !bleibt;
+	const cdwahl = Object.assign(document.createElement("select"), { ariaLabel: "CD im Laufwerk" });
+	for (const [v, t] of [["", "keine CD"], ...i.isos.map(x => [x, x])]) cdwahl.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (c.iso || "") }));
+	/* Netzwerk */
+	const nicwahl = auswahl("nic", [["virtio", "virtio-net: am schnellsten (Linux)"], ["e1000", "Intel PRO/1000 (e1000): Windows, ältere Linux"], ["e1000e", "Intel 82574L (e1000e): Windows ab 8"], ["rtl8139", "Realtek RTL8139: sehr alte Systeme"], ["vmxnet3", "VMware vmxnet3"], ["aus", "keine: die VM hat kein Netz"]], "Netzwerkkarte");
+	const mac = Object.assign(make("input", "kurz"), { value: hw.mac, placeholder: "52:54:00:12:34:56 (Vorgabe von QEMU)", maxLength: 17, ariaLabel: "MAC-Adresse" });
+	const kabel = Object.assign(make("input", ""), { type: "checkbox", checked: !m?.netzaus, disabled: !m });
+	kabel.onchange = async () => { try { await turbo.netz(c.id, kabel.checked); m.netzaus = !kabel.checked; note(kabel.checked ? "Kabel steckt wieder." : "Kabel gezogen: die VM ist ohne Netz."); } catch (e) { note(e.message); kabel.checked = !kabel.checked; } };
 	const ports = Object.assign(make("input", ""), { value: (c.ports || []).join(", "), placeholder: "keine, z. B. 22, 8000", maxLength: 60, ariaLabel: "Im lokalen Netz offene Ports" });
 	const [lanip, ...offen] = (m?.lanline || "").split(" ");
-	const art = profil(c), kompatibel = art !== "linux", gpukann = !kompatibel && !privat(c) && (i.schnell || i.ladbar?.qemu);
-	const gpu = Object.assign(make("input", ""), { type: "checkbox", checked: c.gpu !== false });
-	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.filter(Boolean).flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
-	const box = make("div", "vmdaten",
-		...teil("Allgemein",
+	/* USB und Ordner */
+	const ordnerpfad = i.ordner + sep + "geteilt" + sep + c.id;
+
+	const bereiche = {
+		Allgemein: teil("Allgemein",
 			["Name", name],
 			["Logo", bildwahl, " ", bildchen],
+			["Beschreibung", notiz],
 			["System", c.iso ? `${sys.name} (${c.iso})` : sys.name],
 			["Emulator", `QEMU auf deinem PC${i.wsl ? " (in WSL)" : ""}, beschleunigt mit ${turbo.BESCHLEUNIGT[i.accel]}`],
-			["Zustand", m ? `an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : i.laufen[c.id] ? "läuft auf deinem PC, ohne Bildschirm hier" : "aus"],
+			["Zustand", m ? (m.eis ? "eingefroren" : `an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}`) : i.laufen[c.id] ? "läuft auf deinem PC, ohne Bildschirm hier" : "aus"],
 			["Kennung", c.id]),
-		...teil("Hardware",
-			["Arbeitsspeicher", mem, klein(` von ${mb(i.ram)} deines PCs`), nachher],
-			["Prozessoren", cpus, klein(` von ${i.kerne} Threads deines PCs, jeder ein echter Kern`), nachher],
-			c.fluechtig ? ["Festplatte", privat(c) ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(c.disk || 65536)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
-				: ["Festplatte", `${mb(c.disk || 65536)}, belegt ${mb(i.platten[c.id] || 0)}`, klein({ alt: " (qcow2, IDE)", kompatibel: " (qcow2, SATA)", linux: privat(c) ? " (nur deine Dateien, das System ist jedes Mal frisch)" : " (qcow2, virtio, wächst mit dem Inhalt)" }[art])],
+		System: teil("Hauptplatine und Prozessor",
+			["Arbeitsspeicher", mem, " ", memtext, klein(` von ${mb(i.ram)} deines PCs`), nachher],
+			["Prozessoren", cpus, " ", cpustext, klein(` von ${i.kerne} Threads deines PCs, jeder ein echter Kern`), nachher],
+			anon ? null : ["CPU-Pinning", pinart, " ", pinliste, make("br"), klein(i.wsl ? "Feste Kerne für Spiele und Messungen. In WSL sind es die Kerne der WSL-VM, die Windows selbst weiterverteilt." : "Feste Kerne für Spiele und Messungen, die anderen Programme kommen ihnen dann weniger in die Quere."),
+				pins.length ? klein(" Jetzt: " + pins.map(([v, k]) => `Kern ${v} → ${k}`).join(", ")) : "", nachher],
+			["Chipsatz", ...(basis || anon ? fest("Q35", "fest, ihr System ist darauf gebaut") : [auswahl("chip", [["q35", "Q35: modern, PCI Express"], ["pc", "i440FX: alt, PCI, für Systeme vor 2010"]], "Chipsatz"), nachher])],
+			["Firmware", ...(basis || anon ? fest("direkter Kernel-Start", "Glappa-Linux braucht kein BIOS") : [auswahl("firmware", [["bios", "BIOS (SeaBIOS)"], ["uefi", "UEFI (EDK2)" + (i.uefi ? "" : ", fehlt auf deinem PC"), !i.uefi]], "Firmware"),
+				klein(" Ein installiertes System startet nur mit der Firmware, mit der es installiert wurde."), nachher])],
+			basis || anon ? null : ["Startreihenfolge", auswahl("boot", [["platte", "erst die Platte, ist sie leer, die CD"], ["cd", "erst die CD"]], "Startreihenfolge"), klein(" Esc beim Start: Auswahl"), nachher],
+			["Hardware-Uhr", ...(anon ? fest("UTC", "verrät keine Zeitzone") : [auswahl("uhr", [["utc", "UTC (Linux, macOS)"], ["ort", "Ortszeit (Windows)"]], "Hardware-Uhr"), nachher])],
+			["Zeigergerät", auswahl("maus", [["tablet", "USB-Tablet: die Maus folgt ohne Einfangen"], ["ps2", "PS/2-Maus: für sehr alte Systeme"]], "Zeigergerät"), nachher]),
+		Anzeige: teil("Anzeige",
+			["Grafikkarte", ...(basis || anon ? fest("virtio-vga", "fest, folgt der Größe des Fensters") : [vgawahl, nachher])],
+			["3D-Beschleunigung", gpuzeile, klein(gpukann ? " für Desktops mit Effekten, Spiele, Videos. Nur mit virtio-vga. Macht ein System damit Ärger, abschalten." : " geht nur mit der schnellen Grafik von Glappa"), nachher],
+			i.schnell ? ["Bildwiederholrate", auswahl("hz", [[0, "wie dein Monitor"], ...[30, 60, 75, 120, 144, 165, 240].map(h => [h, h + " Hz"])], "Bildwiederholrate"), klein(" so oft schickt die VM ein neues Bild"), nachher] : null,
+			anon ? null : ["Grafikkarte durchreichen", durchwahl, make("br"), klein(durch.length ? "Die Karte gehört dann ganz der VM, zum Beispiel für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss, nicht hier in den Reiter." :
+				i.wsl ? "Geht auf diesem PC nicht: QEMU läuft in WSL, und WSL reicht keine Grafikkarte an eine VM durch (keine IOMMU). Dafür muss Linux direkt auf dem PC laufen, mit IOMMU im BIOS und intel_iommu=on oder amd_iommu=on, und die Karte an vfio-pci gebunden. Was hier geht: 3D-Beschleunigung, die Karte zeichnet mit."
+				: "Keine Karte bereit: IOMMU im BIOS und im Kernel einschalten, die Karte an vfio-pci binden und /dev/vfio/<Gruppe> für deinen Benutzer freigeben."), nachher]),
+		Massenspeicher: teil("Massenspeicher",
+			c.fluechtig ? ["Festplatte", anon ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(gross)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
+				: ["Festplatte", `${mb(gross)}, belegt ${mb(belegt)}`, klein(anon ? " (nur deine Dateien, das System ist jedes Mal frisch)" : " (qcow2, wächst mit dem Inhalt)"),
+					...(bleibt && groessen.length ? [make("br"), "vergrößern auf ", neugross, " ", vergroessern, m ? klein(" geht nur, wenn sie aus ist") : ""] : [])],
+			["Controller", ...(basis || anon ? fest("virtio-blk", "fest, ihr Kernel startet davon") : [auswahl("bus", [["virtio", "virtio-blk: am schnellsten (Linux)"], ["sata", "SATA (AHCI): Windows ab Vista"], ["ide", "IDE: sehr alte Systeme"]], "Plattencontroller"), nachher])],
+			bleibt ? ["Cache", auswahl("cache", [["writeback", "Cache des PCs: schnell"], ["none", "ohne Cache: langsamer, übersteht Abstürze des PCs besser"]], "Cache der Platte"), nachher] : null,
 			!c.fluechtig && ["Verschlüsselung", c.verschluesselt ? "LUKS (AES-256) in der Platte, beim Einschalten fragt sie nach dem Passwort" : "keine"],
-			["Dateien vom PC", privat(c) ? "nimmt sie nicht an, damit nichts darin auf dich zeigt" : "ins Fenster ziehen",
-				privat(c) ? "" : klein(sys.basis ? " (landen in ~/Downloads, heraus mit: runterladen DATEI)" : " (liegen dann auf einer CD im Laufwerk der VM)")],
-			sys.basis ? ["Grundplatte", `${sys.basis}, Fassung ${i.fassungen?.[c.id] || i.basen?.[sys.basis] || "?"}`, klein((privat(c) ? " nur lesbar, bei jedem Start frisch." : " geteilt, die eigene Platte liegt darüber und hält nur, was sich ändert.") +
-				(i.fassungen?.[c.id] && i.basen?.[sys.basis] && i.fassungen[c.id] !== i.basen[sys.basis] ? " Es gibt eine neuere, beim nächsten Einschalten wird die VM aktualisiert." : ""))]
-				: ["CD", c.iso || "keine", klein(" bleibt drin: Ist auf der Platte ein System, startet das, sonst die CD. Esc beim Start: Auswahl.")],
-			...(gpukann ? [["Grafikkarte", make("label", "", gpu, " Die Karte dieses PCs zeichnet mit"), klein(" (OpenGL, für Desktops mit Effekten, Spiele, Videos). Macht ein System damit Ärger, abschalten."), nachher]] : []),
-			["Grafik", kompatibel ? "VGA (Standard)" : i.laufen[c.id]?.gpu ? "virtio-vga mit 3D" : "virtio-vga", klein(kompatibel ? " Bild per VNC in diesem Reiter" : sys.basis ? " folgt der Größe des Fensters, Bild per VNC in diesem Reiter" : " so groß wie das Fenster beim Einschalten, Bild per VNC in diesem Reiter")],
-			["Eingabe", "USB-Tablet (Maus ohne Einfangen), Tastatur"],
-			["Zwischenablage", ...(kompatibel || !i.ablage ? ["getrennt", klein(kompatibel ? " (dafür fehlt dem System ein Treiber)" : " (dieses QEMU kann es nicht, ab 6.1 geht es)")]
-				: sys.basis ? ["gemeinsam mit dem PC", klein(" Strg+C und Strg+V, im Terminal mit Umschalt. Die VM bekommt deinen Text nur, wenn du einfügst.")]
-				: ["gemeinsam, sobald in der VM spice-vdagent installiert ist", klein(" Mint, Ubuntu, Debian: sudo apt install spice-vdagent, dann neu anmelden")])],
-			i.hinweis && ["Hinweis", make("span", "msg", i.hinweis)]),
-		...teil("Netzwerk",
-			["Karte", { alt: "Realtek RTL8139", kompatibel: "Intel e1000", linux: "virtio-net" }[art]],
-			["Anschluss", privat(c) ? "nur über Tor, eine Firewall sperrt alles andere" : "über deinen PC (NAT), volles Internet"],
+			basis ? null : ["CD", cdwahl, klein(" ISO dazu: über Neue VM, Eigenes System"), nachher],
+			["Dateien vom PC", anon ? "nimmt sie nicht an, damit nichts darin auf dich zeigt" : "ins Fenster ziehen", anon ? "" : klein(basis ? " (landen in ~/Downloads, heraus mit: runterladen DATEI)" : " (liegen dann auf einer CD im Laufwerk der VM)")]),
+		Audio: teil("Audio",
+			["Ton", ...(anon ? fest("keiner", "je weniger Hardware, desto weniger verrät sie") : [haken("ton", "Soundkarte einbauen"), nachher])],
+			anon ? null : ["Soundkarte", auswahl("soundkarte", [["hda", "Intel HD Audio: modern"], ["ac97", "AC'97: Windows XP und älter"], ["sb16", "Sound Blaster 16: DOS, nur mit i440FX"]], "Soundkarte"), nachher],
+			anon ? null : ["Ausgabe", "über diese Seite", klein(" (der Ton kommt mit dem Bild, am PC selbst bleibt QEMU still)")]),
+		Netzwerk: teil("Netzwerk",
+			["Netzwerkkarte", ...(anon ? fest("virtio-net", "nur über Tor") : [nicwahl, nachher])],
+			anon ? null : ["MAC-Adresse", mac, " ", button("Neu", () => { mac.value = zufallsmac(); }, "leise"), nachher],
+			["Kabel eingesteckt", make("label", "haken", kabel, m ? " gilt sofort" : " (geht, wenn sie läuft)")],
+			["Anschluss", anon ? "nur über Tor, eine Firewall sperrt alles andere" : "über deinen PC (NAT), volles Internet"],
 			["IP-Adresse", "10.0.2.15/24", klein(" (per DHCP)")],
-			privat(c) ? ["DNS", "macht Tor, die VM selbst fragt niemanden"] : sys.basis ? ["DNS", "in der VM, verschlüsselt", klein(" (unbound, per TLS an Quad9 und Mullvad)")]
+			anon ? ["DNS", "macht Tor, die VM selbst fragt niemanden"] : basis ? ["DNS", "in der VM, verschlüsselt", klein(" (unbound, per TLS an Quad9 und Mullvad)")]
 				: ["Router und DNS", "10.0.2.2 und 10.0.2.3", klein(" (QEMU spielt sie)")],
-			!privat(c) && ["Offene Ports", ports, klein(" von allen Geräten im lokalen Netz zu erreichen, gilt sofort"),
+			!anon && ["Offene Ports", ports, klein(" von allen Geräten im lokalen Netz zu erreichen, gilt sofort"),
 				...offen.flatMap(p => [make("br"), make("code", "", `${lanip}:${p.split(":")[1]}`), klein(` → Port ${p.split(":")[0]} der VM`)])]),
-		...teil("Speicherort",
+		"USB und Ordner": teil("USB und gemeinsamer Ordner",
+			["USB-Controller", auswahl("usb", [["xhci", "USB 3.0 (xHCI)"], ["ehci", "USB 2.0 (EHCI)"], ["uhci", "USB 1.1 (UHCI)"], ["aus", "keiner (dann eine PS/2-Maus)"]], "USB-Controller"), nachher],
+			["USB-Geräte des PCs", "werden nicht durchgereicht", klein(i.wsl ? " (WSL sieht die USB-Geräte von Windows nicht)" : "")],
+			bleibt ? ["Gemeinsamer Ordner", haken("ordner", "ein Ordner auf dem PC, den auch die VM sieht"), ...(i.smb ? [] : [klein(" (dafür fehlt Samba neben QEMU: sudo apt install samba)")]),
+				make("br"), make("code", "", ordnerpfad), " ", button("Öffnen", async () => { const r = await turbo.werkzeug(c.id, "ordner"); if (r.fehler) note(r.fehler); }, "leise"),
+				make("br"), klein("In der VM: Linux im Dateimanager smb://10.0.2.4/qemu, Windows \\\\10.0.2.4\\qemu. Braucht die Netzwerkkarte."), nachher] : null),
+		Schnittstellen: teil("Serielle Schnittstelle",
+			bleibt ? ["COM1", haken("seriell", "in eine Datei schreiben"), make("br"), make("code", "", i.ordner + sep + c.id + ".seriell.log"),
+				make("br"), klein(basis ? "Glappa-Linux schreibt dann seine Konsole hinein, gut zur Fehlersuche." : "Was das System auf COM1 (ttyS0) ausgibt, etwa mit console=ttyS0."), nachher] : ["COM1", "keine"]),
+		Schnappschüsse: bleibt ? [make("h4", "", "Schnappschüsse"), make("div", "bilder", klein("Frage das Hilfsprogramm …"))] : teil("Schnappschüsse", ["", "Diese VM behält nichts, also gibt es auch keine Schnappschüsse."]),
+		Speicherort: teil("Speicherort",
 			["Wo", "auf deinem PC, auf keinem Server"],
 			!c.fluechtig && ["Platte", make("code", "", i.ordner + sep + c.id + ".qcow2")],
 			c.iso && ["CD", make("code", "", i.ordner + sep + "iso" + sep + c.iso)],
-			!c.fluechtig && ["Protokoll", make("code", "", i.ordner + sep + c.id + ".log")]));
+			hw.firmware === "uefi" && ["UEFI-Variablen", make("code", "", i.ordner + sep + c.id + ".efivars")],
+			!c.fluechtig && ["Protokoll", make("code", "", i.ordner + sep + c.id + ".log")]),
+	};
+	const seiten = Object.fromEntries(BEREICHE.map(b => [b, make("div", "bereich", ...bereiche[b])]));
+	const leiste = make("nav", "bereiche", ...BEREICHE.map(b => Object.assign(button(b, () => zeige(b)), { ariaLabel: b })));
+	function zeige(b) {
+		for (const [k, el] of Object.entries(seiten)) el.hidden = k !== b;
+		for (const x of leiste.children) x.classList.toggle("an", x.textContent === b);
+		if (b === "Schnappschüsse" && bleibt) bilderliste(c, seiten[b].querySelector(".bilder"));
+	}
+	const box = make("div", "vmdaten vbox", leiste, make("div", "seiten", ...Object.values(seiten)));
 	const speichern = () => {
-		if (!setname(c, name.value)) return name.focus();
-		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked });
-		if (!privat(c)) { c.ports = ports.value.split(/[^0-9]+/).map(Number); oeffne(m, c); }
+		if (!setname(c, name.value)) { zeige("Allgemein"); return name.focus(); }
+		const macneu = mac.value.trim().toLowerCase();
+		if (macneu && !/^52:54:00(:[0-9a-f]{2}){3}$/.test(macneu)) { zeige("Netzwerk"); note("Die MAC-Adresse fängt mit 52:54:00 an, dann drei Paare wie ab, z. B. 52:54:00:1a:2b:3c."); return mac.focus(); }
+		const liste = pinliste.value.replace(/\s+/g, "");
+		if (hw.pinart === "liste" && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(liste)) { zeige("System"); note("Kerne wie 2-5 oder 2,4,6."); return pinliste.focus(); }
+		hw.pin = hw.pinart === "auto" ? "auto" : hw.pinart === "liste" ? liste : "";
+		hw.mac = macneu;
+		hw.hz = +hw.hz;
+		const neu = {};
+		for (const [k, v] of Object.entries(hw)) if (k !== "pinart" && v !== (k in STD ? STD[k] : { ton: true, ordner: false, seriell: false, mac: "" }[k])) neu[k] = v;
+		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked, hw: neu, notiz: notiz.value.trim() });
+		if (!basis) c.iso = cdwahl.value || undefined;
+		if (!anon) { c.ports = ports.value.split(/[^0-9]+/).filter(Boolean).map(Number); oeffne(m, c); }
 		keep(c);
 		draw();
-		if (m) note(`Arbeitsspeicher und Kerne gelten ab dem nächsten Einschalten von „${c.name}“.`);
+		if (m) note(`Gespeichert. Hardware gilt ab dem nächsten Einschalten von „${c.name}“, Ports und Kabel gleich.`);
 		show(m ? c.id : null);
 	};
 	name.onkeydown = e => { if (e.key === "Enter") speichern(); };
-	sheet("BEARBEITEN", `„${c.name}“: was in ihr steckt und wo sie liegt.`, box,
+	sheet("BEARBEITEN", `„${c.name}“: was in ihr steckt, wie bei einem echten PC.`, box,
 		button("Speichern", speichern), button("Zurück", () => show(m ? c.id : null), "leise"));
+	zeige(BEREICHE.includes(auf) ? auf : "Allgemein");
+}
+/* Fragt nach dem Passwort der Platte, wenn das Hilfsprogramm es braucht (verschluesselt und aus), und versucht es nochmal */
+async function mitpasswort(c, fn) {
+	let r = await fn(geheimnisse.get(c.id));
+	for (let n = 0; r.passwort && n < 3; n++) {
+		const p = await new Promise(ok => {
+			const f = Object.assign(make("input", ""), { type: "password", placeholder: "Passwort der Platte", ariaLabel: "Passwort der Platte" });
+			const box = make("div", "pwfrage", make("p", "", (n ? "Das stimmt nicht. " : "") + `Dafür braucht es das Passwort von „${c.name}“.`), f, button("Weiter", () => { box.remove(); ok(f.value); }), button("Abbrechen", () => { box.remove(); ok(null); }, "leise"));
+			f.onkeydown = e => { if (e.key === "Enter") { box.remove(); ok(f.value); } };
+			win.sheet.prepend(box);
+			f.focus();
+		});
+		if (p === null) return { fehler: "Abgebrochen." };
+		r = await fn(p);
+		if (!r.passwort) geheimnisse.set(c.id, p);
+	}
+	return r;
+}
+/* Schnappschuesse: die Liste im Blatt Bearbeiten, mit Aufnehmen, Zurueckspringen und Loeschen */
+async function bilderliste(c, box) {
+	const r = await turbo.werkzeug(c.id, "bilder");
+	if (!box.isConnected) return;
+	if (r.fehler) return box.replaceChildren(make("p", "msg", r.fehler));
+	const m = on.get(c.id), gpuan = !!turbo.jetzt?.laufen?.[c.id]?.gpu;
+	const name = Object.assign(make("input", ""), { value: "Stand vom " + new Date().toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }).replace(/[^\w .,:+()-]/g, ""), maxLength: 40, ariaLabel: "Name des Schnappschusses" });
+	const zeit = s => new Date(s * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+	box.replaceChildren(
+		make("p", "erklaer", "Ein Schnappschuss hält den Stand der VM fest, später springst du mit einem Klick dorthin zurück. " +
+			(m ? (gpuan ? "Mit 3D-Beschleunigung nimmt QEMU nur die Platte auf, so als wäre der Strom weg gewesen. Ohne 3D kommt auch der Arbeitsspeicher mit." : "Weil sie läuft, kommt auch ihr Arbeitsspeicher mit: offene Programme laufen danach einfach weiter.") : "Sie ist aus, also nur die Platte.")),
+		make("div", "neubild", name, " ", button("Jetzt aufnehmen", () => schnapp(c, "aufnehmen", name.value.trim(), box))),
+		...(r.bilder.length ? r.bilder.slice().reverse().map(b => make("div", "bild",
+			make("b", "", b.name), make("small", "", ` ${zeit(b.zeit)} · ${b.ram ? "mit Arbeitsspeicher (" + mb(Math.round(b.ram / 1048576)) + ")" : "nur Platte"}`),
+			make("span", "knoepfe", button("Zurückspringen", () => schnapp(c, "zurueck", b.name, box)), button("Löschen", () => schnapp(c, "loeschen", b.name, box), "leise"))))
+			: [make("p", "", make("small", "", "Noch keine."))]));
+	name.onkeydown = e => { if (e.key === "Enter") schnapp(c, "aufnehmen", name.value.trim(), box); };
+}
+async function schnapp(c, was, name, box) {
+	const m = on.get(c.id);
+	if (was === "zurueck" && !confirm(`Zu „${name}“ zurückspringen? Was seitdem in „${c.name}“ passiert ist, ist dann weg.`)) return;
+	if (was === "loeschen" && !confirm(`Schnappschuss „${name}“ löschen?`)) return;
+	if (was === "aufnehmen" && m?.ready && m.draht) await ctl(m, "sync", "synced");   /* Glappa-Linux: erst alles auf die Platte */
+	box?.querySelectorAll("button").forEach(b => b.disabled = true);
+	note({ aufnehmen: "Nehme auf …", zurueck: "Springe zurück …", loeschen: "Lösche …" }[was]);
+	const r = await mitpasswort(c, geheim => turbo.werkzeug(c.id, was, { name, geheim }));
+	if (r.fehler) { note(r.fehler); if (box) bilderliste(c, box); return; }
+	if (was === "aufnehmen") note(r.ram ? `„${name}“ ist aufgenommen, mit Arbeitsspeicher.` : `„${name}“ ist aufgenommen, nur die Platte${r.grund ? " (mit 3D-Beschleunigung geht es nicht anders)" : ""}.`);
+	if (was === "loeschen") note(`„${name}“ ist gelöscht.`);
+	if (was === "zurueck") {
+		if (r.neustart && m) { note(`Zurück auf „${name}“, sie startet neu …`); await halt(m); await ending.get(c.id); open(c); return; }
+		if (r.ok === "starten") { laden.set(c.id, r.laden); note(`Zurück auf „${name}“, sie macht genau dort weiter …`); open(c); return; }
+		note(`Zurück auf „${name}“.`);
+	}
+	if (box?.isConnected) bilderliste(c, box);
+}
+/* Klonen: eine unabhaengige Kopie mit allem darin, sie steht danach gleich in der Uebersicht */
+async function klonen(c) {
+	if (on.has(c.id)) return note("Schalte sie zum Klonen erst aus.");
+	note(`Klone „${c.name}“, bei einer großen Platte dauert das etwas …`);
+	const r = await turbo.werkzeug(c.id, "klonen", { name: newname((c.name + " (Kopie)").slice(0, 30)) });
+	if (r.fehler) return note("Klonen ging nicht: " + r.fehler);
+	await pcfrag();
+	const k = all.find(x => x.id === r.ok);
+	if (k) { for (const n of ["mem", "cpus", "gpu", "logo", "iso", "bit", "verschluesselt", "notiz"]) if (c[n] !== undefined) k[n] = c[n]; k.hw = { ...(c.hw || {}) }; delete k.hw.mac; keep(k); draw(); }
+	note(`„${k?.name || "Die Kopie"}“ ist fertig.`);
+}
+/* ── Werkzeuge einer laufenden schnellen VM (Menue ⋮, Werkzeuge) ── */
+async function werkzeug(m, was, gut) {
+	const r = await turbo.werkzeug(m.c.id, was);
+	note(r.fehler || gut);
+	return r;
+}
+async function frieren(m) {
+	const r = await turbo.werkzeug(m.c.id, m.eis ? "tauen" : "frieren");
+	if (r.fehler) return note(r.fehler);
+	m.eis = r.ok === "frieren";
+	m.desk?.el.classList.toggle("eis", m.eis);
+	zahlen(m.c);
+	note(m.eis ? `„${m.c.name}“ ist eingefroren: sie rechnet nichts mehr, alles bleibt so, wie es ist. Auftauen im Menü ⋮.` : `„${m.c.name}“ läuft weiter.`);
+}
+async function fotografieren(m) {
+	try {
+		const b = await turbo.foto(m.c.id, m.rfb);
+		save(b, `${m.c.name.replace(/[\\/:*?"<>|]/g, "_")} ${new Date().toLocaleString("sv").replace(/:/g, "-")}.png`);
+		note("Bildschirmfoto gespeichert.");
+	} catch (e) { note("Bildschirmfoto ging nicht: " + e.message); }
+}
+/* Text eintippen: fuer alles, wo die gemeinsame Zwischenablage nicht hinkommt (Installer, Konsole, Windows ohne Treiber) */
+function tippen(m) {
+	const c = m.c, feld = Object.assign(make("textarea", "notiz"), { rows: 6, maxLength: 20000, placeholder: "Text hier hineinschreiben oder einfügen (Strg+V)", ariaLabel: "Text zum Eintippen" });
+	const kb = Object.assign(document.createElement("select"), { ariaLabel: "Tastatur in der VM" });
+	for (const [v, t] of [["de", "Deutsch (QWERTZ)"], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
+	const enter = Object.assign(make("input", ""), { type: "checkbox" });
+	const los = async () => {
+		const text = feld.value + (enter.checked ? "\n" : "");
+		if (!text || !m.rfb) return;
+		show(c.id);
+		if (m.home != null) view(1 << m.home);
+		focus(m.desk || win);
+		await new Promise(r => setTimeout(r, 300));
+		const fehlt = await turbo.tippe(m.rfb, text, kb.value, p => status("note", `Tippe in „${c.name}“ … ${p} %`));
+		note(fehlt ? `Getippt. ${fehlt} Zeichen gibt es auf dieser Tastatur nicht, die fehlen.` : `Getippt: ${[...text].length} Zeichen.`);
+	};
+	sheet("TEXT EINTIPPEN", `Tippt den Text in „${c.name}“, Taste für Taste, als hättest du ihn selbst getippt. Das geht überall, auch im Installer, auf der Konsole und im BIOS. Er landet dort, wo in der VM gerade der Cursor steht.`,
+		make("div", "vmdaten", make("dl", "", make("dt", "", "Text"), make("dd", "", feld), make("dt", "", "Tastatur der VM"), make("dd", "", kb),
+			make("dt", "", "Danach"), make("dd", "", make("label", "haken", enter, " Enter drücken")))),
+		button("Eintippen", los), button("Zurück", () => show(m ? c.id : null), "leise"));
+	feld.focus();
 }
 /* Logo der VM: von selbst das ihres Systems (bilder.js), hier laesst es sich aendern */
 const NAMEN = { glappa: "Glappa", ubuntu: "Ubuntu", debian: "Debian", arch: "Arch", alpine: "Alpine", tux: "Linux (Tux)", windows: "Windows", dos: "DOS",
@@ -964,6 +1201,7 @@ async function startturbo(m) {
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, "Startet …"); }
 		r = await turbo.schick("start", { id: c.id, mem: c.mem || turbo.speicher(info), cpus: c.cpus || turbo.kerne(info),
 			platte: (c.disk || 65536) >> 10, iso, profil: profil(c), bild, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
+			hw: c.hw || {}, loadvm: laden.get(c.id),
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
@@ -975,6 +1213,7 @@ async function startturbo(m) {
 		keep(c);
 	}
 	m.falsch = false;
+	laden.delete(c.id);
 	if (r.fehler) throw new Error(r.fehler);
 	erstkonto.delete(c.id);                   /* der Benutzer ist in der VM, hier wird er nicht mehr gebraucht */
 	m.turbo = r;
@@ -982,11 +1221,13 @@ async function startturbo(m) {
 	/* Kann die Leiste hier das dwm in der VM steuern? Das haengt an dem Stand, den sie (jetzt) hat. */
 	if (sys.basis) { const i = await turbo.frag() || info; if (gone()) return; m.kann = !!i.draht?.includes(i.fassungen?.[c.id] || i.basen[sys.basis]); m.alt = !c.fluechtig && !!i.fassungen?.[c.id] && i.fassungen[c.id] !== i.basen[sys.basis]; }
 	m.netzaus = turbo.jetzt?.laufen?.[c.id]?.netz === false;
+	m.eis = !!turbo.jetzt?.laufen?.[c.id]?.eis;   /* lief schon, eingefroren */
 	if (info.accel === "tcg" && info.hinweis) note(info.hinweis);
 	await verbinde(m, r.ok === "gestartet");
 	if (gone()) return;
 	if (m.kann) verdrahte(m); else if (c.ports?.length) oeffne(m);
 	if (m.alt) veraltet(m);
+	m.desk?.el.classList.toggle("eis", m.eis);
 	m.ready = m.shell = true;
 	m.isup();
 	leer.fill();
@@ -1983,7 +2224,7 @@ async function halt(m) {
 		}
 		else if (m.rfb !== undefined) {          /* schnelle VM: wie der Ein-Aus-Knopf am PC */
 			m.rfb?.disconnect();
-			await turbo.schick("stopp", { id: c.id, ...(kiosk(c) && { hart: true }) });   /* in der fluechtigen anonymen gibt es nichts zu sichern */
+			await turbo.schick("stopp", { id: c.id, ...((kiosk(c) || m.hart) && { hart: true }) });   /* in der fluechtigen anonymen gibt es nichts zu sichern, "Sofort aus" zieht den Stecker */
 			m.el.remove();
 			if (privat(c)) geheimnisse.delete(c.id);   /* die anonyme fragt jedes Mal */
 			setTimeout(() => turbo.frag().then(() => all.forEach(zahlen)), 5000);   /* bis dahin ist sie heruntergefahren */
