@@ -517,7 +517,9 @@ def einrichten(an=True):
             with open(o['dienst'], 'w') as f:
                 f.write(f'[Unit]\nDescription=Glappa Hilfsprogramm (schnelle VMs fuer terminal.html)\n\n[Service]\nExecStart={befehl(py)}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n')
             lauf('systemctl', '--user', 'daemon-reload')
-            r = lauf('systemctl', '--user', 'enable', '--now', LINK + '.service')
+            r = lauf('systemctl', '--user', 'enable', LINK + '.service')
+            if r.returncode == 0:                # restart: laeuft schon eine aeltere Fassung als Dienst, kommt jetzt diese
+                r = lauf('systemctl', '--user', 'restart', LINK + '.service')
             dienst = r.returncode == 0
             if dienst:
                 getan.append('Dienst ' + LINK + '.service laeuft und startet mit der Anmeldung')
@@ -552,6 +554,43 @@ def laeuft_schon():
         return False
 
 
+def abloesen():
+    """Vor --einrichten: laeuft schon ein Hilfsprogramm (oft eine aeltere Fassung, von Hand oder als Dienst gestartet), beenden.
+    Die VMs laufen weiter, das neue nimmt sie auf (vmturbo finden()). Der Dienst wird angehalten, nicht beendet: sonst kaeme er
+    gleich wieder (oder gar nicht, wenn er sauber endete)."""
+    if not laeuft_schon():
+        return
+    if not WIN and shutil.which('systemctl'):
+        subprocess.run(['systemctl', '--user', 'stop', LINK + '.service'], capture_output=True)
+    if laeuft_schon():
+        try:
+            import http.client
+            c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
+            c.request('POST', '/netz/turbo/beenden', body=b'{}', headers={'Origin': sorted(ERLAUBT)[0], 'Content-Type': 'text/plain'})
+            c.getresponse().read()
+        except OSError:
+            pass
+    for _ in range(40):
+        if not laeuft_schon():
+            return
+        time.sleep(0.25)
+
+
+def loslaufen():
+    """Nach --einrichten gleich starten, ohne Fenster und unabhaengig von diesem Aufruf (der Dienst unter Linux startet sich selbst)"""
+    if laeuft_schon():
+        return
+    if WIN:
+        subprocess.Popen(selbst(), creationflags=0x00000008 | 0x00000200 | 0x08000000, close_fds=True,   # DETACHED, NEW_GROUP, NO_WINDOW
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        subprocess.Popen(selbst(), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(40):
+        if laeuft_schon():
+            return
+        time.sleep(0.25)
+
+
 if __name__ == '__main__':
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -572,9 +611,14 @@ if __name__ == '__main__':
             print(f'den Nutzungsbedingungen: {BEDINGUNGEN}')
             if input('Einverstanden? (ja/nein) ').strip().lower() not in ('ja', 'j', 'yes', 'y'):
                 sys.exit('Nichts geaendert.')
+        if an:
+            abloesen()
         for z in einrichten(an):
             print('  ' + z)
-        print('Fertig.' + (' Die Seite startet es jetzt selbst, wenn sie es braucht.' if an else ''))
+        if an:
+            loslaufen()
+        print('Fertig.' + ((' Es laeuft jetzt' if laeuft_schon() else ' Es laeuft noch nicht (python3 vmnetz.py startet es von Hand)') +
+                           ', und die Seite startet es selbst, wenn sie es braucht.' if an else ''))
         sys.exit(0)
     if laeuft_schon():                       # schon da (der Link oder der Autostart kam doppelt): nichts zu tun
         print(f'Laeuft schon auf Port {PORT}.', flush=True)

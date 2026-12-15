@@ -117,11 +117,20 @@ if [ -n "$benutzer" ]; then
 	mach chown "$benutzer" "$D/vfio/$gruppe"
 	if [ $trocken = 1 ]; then echo "  wuerde $grenze schreiben: $benutzer soft/hard memlock unlimited"
 	else printf '%s soft memlock unlimited\n%s hard memlock unlimited\n' "$benutzer" "$benutzer" > "$grenze"; fi
+	# Laeuft das Hilfsprogramm als systemd-Benutzerdienst (vmnetz.py --einrichten), gilt limits.d dort nicht: der Dienstverwalter
+	# des Benutzers bekommt seine Grenzen von systemd (oft 8 GB oder weniger). Darum auch dort unbegrenzt, ab seinem naechsten Start.
+	uid=$(id -u "$benutzer" 2>/dev/null)
+	if [ -n "$uid" ]; then
+		zusatz=$E/systemd/system/user@$uid.service.d/90-glappa-memlock.conf
+		mach mkdir -p "$(dirname "$zusatz")"
+		if [ $trocken = 1 ]; then echo "  wuerde $zusatz schreiben: LimitMEMLOCK=infinity"; else printf '[Service]\nLimitMEMLOCK=infinity\n' > "$zusatz"; fi
+		[ -z "${GLAPPA_SYS:-}" ] && command -v systemctl >/dev/null 2>&1 && mach systemctl daemon-reload
+	fi
 else
 	echo "Hinweis: kein Benutzer bekannt (BENUTZER=name sudo -E bash $0 ...), /dev/vfio/$gruppe gehoert weiter root" >&2
 fi
 mach udevadm control --reload-rules
 echo
 echo "Fertig: $adresse ist fuer VMs freigegeben (vfio-pci, Gruppe $gruppe)."
-echo "Einmal ab- und wieder anmelden (oder das Hilfsprogramm neu starten), damit memlock gilt. Dann im Terminal unter"
+echo "Einmal den Rechner neu starten, damit memlock ueberall gilt (auch fuer das Hilfsprogramm als Dienst). Dann im Terminal unter"
 echo "Bearbeiten, Anzeige, die Karte waehlen. Zurueckgeben: sudo bash $0 --zurueck $adresse"

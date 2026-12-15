@@ -266,7 +266,20 @@ Bearbeiten unter Allgemein, Rechner, `http://localhost:8097` eintragen (`glappaH
 (Windows: HKCU\Software\Classes, Linux: .desktop + xdg-mime) und einen Autostart (Windows: Run, Linux: systemd-Benutzerdienst
 mit linger, sonst XDG-Autostart). Laeuft es nicht, oeffnet die Seite beim naechsten Klick auf eine schnelle VM den Link
 (`turbo.wecken()`), der Browser fragt beim ersten Mal. `--entfernen` nimmt alles heraus. Laeuft schon eins, beendet sich ein
-zweites gleich; `POST /netz/turbo/beenden` beendet es (fuer „veraltet“, die VMs laufen weiter).
+zweites gleich; `POST /netz/turbo/beenden` beendet es (fuer „veraltet“, die VMs laufen weiter). `--einrichten` loest ein laufendes
+(aelteres) Hilfsprogramm ab (`abloesen()`: Dienst anhalten oder `beenden`) und startet sich gleich selbst (`loslaufen()`).
+
+**Einrichten mit einem Befehl** (`einbefehl()` in `vm.js`, steht bei H0, H3 und in der Anleitung): laedt `vmnetz.py` und
+`vmturbo.py` von der Seite selbst (`/tools/`, sonst von GitHub) nach `~/.local/share/glappa-hilfe` (Windows:
+`%LOCALAPPDATA%\GlappaHilfe`) und ruft `--einrichten` auf. Derselbe Befehl holt spaeter eine neue Fassung. Mehr geht nicht: eine
+Webseite darf nichts auf dem PC installieren, und die Erlaubnis des Browsers fuer das lokale Netz gibt nur der Mensch.
+Die Diagnose zeigt H2 („Browser wartet“) nur, wenn hier schon einmal ein Hilfsprogramm lief: „prompt“ meldet der Browser auch,
+wenn es gar keins gibt, dann ist es H0.
+
+**memlock fuer den Dienst:** `limits.d` gilt nur fuer Anmeldungen mit PAM. Der systemd-Benutzerdienst bekommt seine Grenzen vom
+Dienstverwalter des Benutzers (Linux Mint: 8 GB), darum schreibt `vfio-einrichten.sh` dazu
+`/etc/systemd/system/user@UID.service.d/90-glappa-memlock.conf` (`LimitMEMLOCK=infinity`). Wirkt ab dem naechsten Start des
+Rechners (mit linger laeuft der Dienstverwalter ueber das Abmelden hinaus).
 
 **Fehler** haben eine Kennung, eine Ursache und Schritte mit Knopf oder Befehl (`diagnose()`/`hilfebox()` in `vm.js`, sie sehen
 alle paar Sekunden nach und machen von selbst weiter): H0 nicht eingerichtet, H1 laeuft nicht, H2 Browser verbietet/fragt,

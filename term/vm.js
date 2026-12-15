@@ -513,17 +513,22 @@ async function diagnose(i) {
 		ursache: "Die Frage nach dem Zugriff auf Geräte im lokalen Netzwerk wurde einmal abgelehnt. Seitdem lässt der Browser die Seite nicht mehr hin.",
 		schritte: [["Links neben der Adresse auf das Symbol klicken (Schloss oder Regler)."], ["Bei „Lokales Netzwerk“ (Chrome, Edge) bzw. „Geräte im lokalen Netzwerk“ (Firefox) auf „Zulassen“ stellen."],
 			["Die Seite neu laden:", button("Neu laden", () => location.reload())]] };
-	if (!i && recht === "prompt") return { k: "H2", titel: "Dein Browser wartet auf deine Erlaubnis",
+	/* "prompt" heisst nur: gefragt hat der Browser noch nie. Das ist auch so, wenn es hier gar kein Hilfsprogramm gibt. War hier
+	 * noch nie eins (war), ist das die Ursache (H0), die Frage des Browsers kommt erst, wenn es laeuft. */
+	if (!i && recht === "prompt" && (war || turbo.eingerichtet())) return { k: "H2", titel: "Dein Browser wartet auf deine Erlaubnis",
 		ursache: "Das Hilfsprogramm läuft wohl, aber der Browser fragt erst, ob diese Seite es benutzen darf.",
-		schritte: [["Links neben der Adresse ist eine Frage aufgegangen: auf „Zulassen“ klicken."], ["Keine Frage zu sehen? Auf das Symbol links neben der Adresse klicken, dort „Lokales Netzwerk“ zulassen."]] };
+		schritte: [["Links neben der Adresse ist eine Frage aufgegangen: auf „Zulassen“ klicken."], ["Keine Frage zu sehen? Auf das Symbol links neben der Adresse klicken, dort „Lokales Netzwerk“ (Chrome, Edge) bzw. „Geräte im lokalen Netzwerk“ (Firefox) zulassen."],
+			["Kommt gar keine Frage, läuft das Hilfsprogramm vielleicht nicht:", button("Hilfsprogramm starten", () => turbo.wecken(true), "leise"), klein(" oder im Terminal: "), ...befehl(einbefehl(win, mac).start)]] };
 	if (!i && turbo.fern()) return { k: "H4", titel: "Das Hilfsprogramm auf dem anderen Rechner antwortet nicht",
 		ursache: `Die Seite fragt ${turbo.helfer()}. Das ist ein SSH-Tunnel zum anderen Rechner: entweder steht er gerade nicht, oder dort läuft das Hilfsprogramm nicht.`,
 		schritte: [["Den Tunnel auf diesem PC neu aufbauen (Benutzer und Rechner ersetzen):", ...befehl(`ssh -N -L ${turbo.helfer().split(":").pop()}:localhost:8087 benutzer@rechner`)],
 			["Auf dem anderen Rechner das Hilfsprogramm starten:", ...befehl("python3 vmnetz.py")],
 			["Oder wieder das Hilfsprogramm auf diesem PC benutzen:", button("Dieser PC", () => turbo.setzehelfer(""), "leise")]] };
 	if (!i && !war) return { k: "H0", titel: "Das Hilfsprogramm ist auf diesem PC noch nicht eingerichtet",
-		ursache: "Schnelle VMs rechnen in QEMU auf deinem PC. Das startet ein kleines Programm, das hier noch fehlt.",
-		schritte: [["Einmal einrichten, das dauert ein paar Minuten:", button("So geht's", anleitung)]] };
+		ursache: "Schnelle VMs rechnen in QEMU auf deinem PC. Das startet ein kleines Programm, das hier noch fehlt. Eine Webseite darf es nicht selbst installieren, das geht nur einmal von Hand.",
+		schritte: [[(win ? "In PowerShell (Windows-Taste, „PowerShell“ tippen, Enter)" : mac ? "Im Terminal" : "Im Terminal") + " einmal eingeben, das lädt es und richtet es ein:", ...befehl(einbefehl(win, mac).alles)],
+			[`Dann fragt dein Browser einmal, ob diese Seite auf ${/Firefox/.test(navigator.userAgent) ? "Geräte im lokalen Netzwerk" : "Programme auf deinem Gerät"} zugreifen darf: „Zulassen“.`],
+			["Danach startet es von selbst. Fehlt noch QEMU, steht hier, wie:", button("Schritt für Schritt", anleitung, "leise")]] };
 	const neu = war?.befehl ? war.befehl.replace(/\s+--\S+/g, "") : (win ? "python" : "python3") + " vmnetz.py";
 	if (!i) return { k: "H1", titel: "Das Hilfsprogramm läuft nicht",
 		ursache: turbo.eingerichtet() ? "Es ist eingerichtet, startet aber gerade nicht von selbst, oder es wurde beendet." : "Es ist gerade aus, meist weil der PC neu gestartet wurde. Von selbst startet es noch nicht.",
@@ -544,7 +549,7 @@ async function diagnose(i) {
 	if ((i.werkzeuge || 0) < WERKZEUGE) return { k: "H3", titel: "Das Hilfsprogramm ist veraltet",
 		ursache: "Es läuft noch in einer älteren Fassung. Neue Einstellungen und Werkzeuge kennt es nicht.",
 		schritte: i.beenden ? [["Neu starten, deine VMs laufen dabei weiter:", button("Neu starten", async () => { await turbo.beenden(); setTimeout(() => turbo.wecken(true), 1500); })]]
-			: [["Das Fenster des Hilfsprogramms schließen (oder Strg+C darin), dann neu starten:", ...befehl(neu)], ["Hast du es aus GitHub geladen: erst die neue Fassung holen (git pull)."]] };
+			: [["Das Fenster des Hilfsprogramms schließen (oder Strg+C darin), dann neu starten:", ...befehl(neu)], ["Oder die neue Fassung holen und einrichten, das ersetzt die alte:", ...befehl(einbefehl(win, mac).alles)]] };
 	return null;
 }
 /* Die Diagnose als Kasten. Sieht alle 2 Sekunden nach und ruft weiter(), sobald es geht */
@@ -738,7 +743,7 @@ async function editfast(c, auf = "Allgemein") {
 				...(i.wsl || i.system === "windows" ? [klein("Geht auf diesem PC nicht: QEMU läuft " + (i.wsl ? "in WSL, und WSL" : "unter Windows, und Windows") + " reicht keine Grafikkarte an eine VM durch (keine IOMMU). Was hier geht: 3D-Beschleunigung, die Karte zeichnet mit. Hast du einen Linux-Rechner mit KVM, starte dort das Hilfsprogramm und stelle ihn unter Allgemein, Rechner, ein.")]
 					: !g.iommu ? [klein("IOMMU ist aus. Im BIOS/UEFI VT-d (Intel) oder AMD-Vi einschalten, bei Intel dazu den Kernel-Parameter intel_iommu=on, dann neu starten.")]
 					: [klein("Die Karte gehört dann ganz der VM, etwa für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss (Bildschirm dort anschließen oder per Streaming wie Sunshine/Moonlight), hier bleibt ein Bild daneben. Brauchst du das nicht, oben bei Grafikkarte „keine“: dann gibt es nur noch den Bildschirm an der Karte, Tastatur und Maus kommen weiter von hier. Am besten mit UEFI und Q35 (System)."),
-						...(knapp && karten.some(k => k.status === "bereit") ? [make("br"), make("span", "msg", `Fehler G3: QEMU darf nur ${Math.max(0, g.memlock >> 10)} MB festhalten, die VM braucht so viel wie ihr Arbeitsspeicher. Das Freigabe-Skript stellt memlock ein, danach einmal ab- und wieder anmelden.`)] : [])]),
+						...(knapp && karten.some(k => k.status === "bereit") ? [make("br"), make("span", "msg", `Fehler G3: QEMU darf nur ${Math.max(0, g.memlock >> 10)} MB festhalten, die VM braucht so viel wie ihr Arbeitsspeicher. Das Freigabe-Skript (neueste Fassung) stellt memlock ein, danach den PC einmal neu starten.`)] : [])]),
 				kartenliste]),
 		Massenspeicher: teil("Massenspeicher",
 			c.fluechtig ? ["Festplatte", anon ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(gross)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
@@ -1138,6 +1143,16 @@ function fehltbox(i, war) {
 	if (war) return make("div", "fehlt", make("p", "", make("b", "", "QEMU ist auf deinem PC installiert, nur das Hilfsprogramm läuft gerade nicht. "),
 		"Nach einem Neustart des PCs muss man es einmal starten, dann geht es hier von selbst weiter."), ...befehl(war.befehl));
 	return make("div", "fehlt", make("p", "", "Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit, mit Firefox und allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm."), button("So geht's", anleitung));
+}
+/* Das Hilfsprogramm mit einem Befehl holen und einrichten: vmnetz.py und vmturbo.py von dieser Seite (sonst von GitHub) in einen
+ * festen Ordner, dann --einrichten (startet es auch gleich und ersetzt eine aeltere Fassung, die noch laeuft). Genauso kommt spaeter
+ * eine neue Fassung. Eine Webseite darf nichts selbst installieren: dieser eine Befehl ist das Mindeste. { alles, start } */
+function einbefehl(win, mac) {
+	const von = /^(https:\/\/home\.glappa\.de|http:\/\/(localhost|127\.0\.0\.1):\d+)$/.test(location.origin) ? location.origin + "/tools/" : "https://raw.githubusercontent.com/glappa/glappa-site/main/tools/";
+	if (win) return { alles: `$d="$env:LOCALAPPDATA\\GlappaHilfe"; md -Force $d >$null; "vmnetz.py","vmturbo.py" | % { iwr "${von}$_" -OutFile "$d\\$_" }; python "$d\\vmnetz.py" --einrichten`,
+		start: `python "$env:LOCALAPPDATA\\GlappaHilfe\\vmnetz.py"` };
+	const d = mac ? "~/glappa-hilfe" : "~/.local/share/glappa-hilfe";
+	return { alles: `mkdir -p ${d} && cd ${d} && curl -fsS -O ${von}vmnetz.py -O ${von}vmturbo.py && python3 vmnetz.py${mac ? "" : " --einrichten"}`, start: `python3 ${d}/vmnetz.py` };
 }
 /* Ein Befehl zum Kopieren */
 function befehl(text) {
@@ -1920,7 +1935,7 @@ function einrichten(os, eigen) {
 	const kartenhinweis = make("small", "", !i ? "" : i.wsl || i.system === "windows" ? "Eine eigene Grafikkarte geht nur, wo Linux selbst auf dem Rechner läuft (unter Windows und in WSL gibt es keine IOMMU). Feste Kerne gehen auch hier."
 		: !g.iommu ? "Für eine eigene Grafikkarte muss die IOMMU an sein (VT-d oder AMD-Vi im BIOS, bei Intel dazu intel_iommu=on)."
 		: bereit ? "Die Karte gehört dann ganz der VM. Ihr Bild kommt an ihrem eigenen Anschluss, hier bleibt eins daneben, bis du es unter Bearbeiten, Anzeige abschaltest."
-		: karten.some(k => k.status === "frei") ? "Eine Karte muss einmal freigegeben werden, als root auf diesem Rechner (danach einmal ab- und wieder anmelden):" : "Keine Karte frei: die, die das Bild dieses PCs macht, kann keine VM bekommen.");
+		: karten.some(k => k.status === "frei") ? "Eine Karte muss einmal freigegeben werden, als root auf diesem Rechner (danach den PC einmal neu starten):" : "Keine Karte frei: die, die das Bild dieses PCs macht, kann keine VM bekommen.");
 	const freigeben = i && g.iommu && !i.wsl && i.system !== "windows" && !bereit ? karten.filter(k => k.status === "frei")
 		.flatMap(k => befehl(`sudo bash ${(i.skripte || "~/glappa-site/tools").replace(/\\/g, "/")}/vfio-einrichten.sh ${k.adresse}`)) : [];
 	/* Eigenes System: wie viel Bit, und wo */
@@ -2052,9 +2067,11 @@ function anleitung() {
 	const z = (titel, ...k) => make("li", "", make("b", "", titel + " "), ...k);
 	const qemu = z("QEMU installieren.", ...(win ? ["In WSL (dort gibt es KVM, das ist am schnellsten): ", code("sudo apt install qemu-system-x86 qemu-utils ovmf swtpm"), " (ovmf und swtpm: Secure Boot und TPM für Windows 11) Oder QEMU für Windows von qemu.org, dann das Windows-Feature „Windows-Hypervisorplattform“ einschalten."]
 		: mac ? [code("brew install qemu")] : [code("sudo apt install qemu-system-x86 qemu-utils ovmf swtpm"), " (ovmf und swtpm: Secure Boot und TPM für Windows 11). Damit es schnell ist, musst du in der Gruppe kvm sein: ", code("sudo usermod -aG kvm $USER")]));
-	const py = win ? "python" : "python3", start = war?.befehl ? war.befehl.replace(/\s+--\S+/g, "") : py + " vmnetz.py";
-	const hilfe = z("Das Hilfsprogramm starten.", ...(war?.befehl ? ["Auf diesem PC:", ...befehl(start)] : ["vmnetz.py und vmturbo.py aus github.com/glappa/glappa-site (Ordner tools) in einen Ordner legen, dann ", code(start), " Es nimmt nur Befehle von dieser Seite an."]));
-	const selbst = z("Damit es künftig von selbst startet (empfohlen):", ...befehl(start + " --einrichten"), make("small", "", " Fragt einmal nach deinem Einverständnis. Danach startet die Seite es, wenn sie es braucht, und es läuft ab der Anmeldung. Rückgängig: --entfernen"));
+	const ein = einbefehl(win, mac);
+	const hilfe = z("Das Hilfsprogramm holen und einrichten, ein Befehl" + (win ? " in PowerShell:" : " im Terminal:"), ...befehl(ein.alles),
+		make("small", "", mac ? " Es nimmt nur Befehle von dieser Seite an. Auf dem Mac startet es noch nicht von selbst, dann wieder: " + ein.start
+			: " Fragt einmal nach deinem Einverständnis, startet es gleich und ab jetzt mit dem PC. Es nimmt nur Befehle von dieser Seite an. Neue Fassung: derselbe Befehl. Rückgängig: --entfernen"));
+	const selbst = z("Im Browser einmal erlauben.", `Sobald es läuft, fragt dein Browser links neben der Adresse, ob diese Seite auf ${/Firefox/.test(ua) ? "Geräte im lokalen Netzwerk" : "Programme auf deinem Gerät"} zugreifen darf: „Zulassen“.`);
 	const stand = make("p", "msg", "Sehe nach …"), liste = make("ol", "schritte", qemu, hilfe, selbst);
 	stand.setAttribute("role", "status");
 	localStorage.setItem("glappaNetz", "1");

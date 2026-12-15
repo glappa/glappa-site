@@ -1240,7 +1240,7 @@ class Turbo:
                 lim = self.grafikkarten()['memlock']
                 if lim != -1 and lim < (mem + 256) * 1024:
                     return {'fehler': f'Für die Grafikkarte muss QEMU {mem} MB Arbeitsspeicher festhalten dürfen, erlaubt sind {lim // 1024} MB (memlock). '
-                                      'Das Freigabe-Skript stellt das ein, danach einmal ab- und wieder anmelden.', 'kennung': 'G3'}
+                                      'Das Freigabe-Skript (neueste Fassung) stellt das ein, danach den Rechner einmal neu starten.', 'kennung': 'G3'}
             plan, threads = (self.kernplan(cpus) if hw.get('pin') == 'auto' else (self.kernliste(hw['pin'], w.kerne), 1)) if hw.get('pin') else ([], 1)
             # Windows zeichnet nicht ueber virgl (dafuer gibt es keinen Treiber), und es nimmt das QEMU, das TPM kann (win_faehig())
             gpu = self.karte() if eigen and d.get('gpu') and not weg and not win and vga == 'virtio' and not lade and not durch else {}
