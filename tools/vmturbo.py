@@ -192,6 +192,42 @@ for d in $S/bus/pci/devices/*; do
   n=$(lspci -s ${a#0000:} 2>/dev/null | cut -d: -f3- | sed 's/^ //')
   echo "K $a|$(cat $d/vendor 2>/dev/null)|$t|$g|$m|$(cat $d/boot_vga 2>/dev/null || echo 0)|$an|$z|$n"
 done'''
+# Der Zaehler fuer den Datenverkehr einer VM (zaehlen()): liest die beiden Spiegel von QEMU, zaehlt die Bytes der Pakete und
+# schreibt jede Sekunde "ab auf" in die Datei. Gibt es die Anschluesse eine Minute lang nicht mehr, ist die VM aus und er endet.
+ZAEHLER = r'''import os, socket, sys, threading, time
+summe = [0, 0]
+def lies(port, k):
+    fehlt = 0
+    while fehlt < 60:
+        try:
+            s = socket.create_connection(('127.0.0.1', port), 3)
+        except OSError:
+            fehlt += 1; time.sleep(1); continue
+        s.settimeout(None)                     # ohne Verkehr kommt lange nichts: warten, nicht abbrechen
+        fehlt, rest = 0, b''
+        with s:
+            while True:
+                b = s.recv(1 << 18)
+                if not b:
+                    break
+                rest += b
+                i, n, dazu = 0, len(rest), 0
+                while n - i >= 4:
+                    l = int.from_bytes(rest[i:i + 4], 'big')
+                    if n - i - 4 < l:
+                        break
+                    dazu += l; i += 4 + l
+                summe[k] += dazu; rest = rest[i:]
+        time.sleep(0.5)
+leser = [threading.Thread(target=lies, args=(int(p), k), daemon=True) for k, p in enumerate(sys.argv[2:4])]
+for t in leser:
+    t.start()
+while any(t.is_alive() for t in leser):
+    with open(sys.argv[4] + '.teil', 'w') as f:
+        f.write('%d %d\n' % tuple(summe))
+    os.replace(sys.argv[4] + '.teil', sys.argv[4])
+    time.sleep(1)
+'''
 # Je CPU: Nummer, ihre Geschwister (Hyperthreading), hoechster Takt
 TOPO_SKRIPT = r'''for c in $S/devices/system/cpu/cpu[0-9]*; do [ -e $c/topology/thread_siblings_list ] || continue; echo "${c##*cpu} $(cat $c/topology/thread_siblings_list) $(cat $c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)"; done'''
 
@@ -400,6 +436,8 @@ class Turbo:
             m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z}
+                if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
+                    self.zaehlen(vm, m[1])
                 if any(f'/basis/{b}-' in z for b in FLUECHTIG):
                     vm['privat'] = True
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
@@ -424,6 +462,48 @@ class Turbo:
                 return out.get('return')
         except (OSError, ValueError):
             return None
+
+    def zaehlen(self, vm, i):
+        """Datenverkehr einer VM: QEMU spiegelt jedes Paket (filter-mirror) an zwei Anschluesse, ab (zur VM, Download) und auf
+        (von ihr, Upload), jedes als 4 Bytes Laenge und das Paket. Gezaehlt werden nur die Bytes, gelesen oder aufgehoben wird
+        nichts. Das macht ein kleiner Zaehler neben QEMU (ZAEHLER, in WSL oder unter Linux): so muss nichts davon ueber die
+        Grenze zu Windows, und er schreibt nur die Summen in .ID.netz. Er laeuft weiter, wenn dieses Programm neu startet."""
+        w, ports = self.wirt, (str(4100 + vm['n']), str(4000 + vm['n']))
+        if w.wsl or not WIN:
+            if lauf(w.cmd(['pgrep', '-f', f'[g]lappa-zaehler {ports[0]} ']), timeout=10).returncode != 0:   # [g]: findet sich nicht selbst
+                # in einer Unter-Shell und mit kurzer Pause: endet der Aufruf sofort, nimmt WSL den Prozess sonst gleich mit
+                lauf(w.cmd(['sh', '-c', '(setsid python3 -c "$0" glappa-zaehler "$1" "$2" "$3" >/dev/null 2>&1 </dev/null &); sleep 0.3',
+                            ZAEHLER, *ports, w.q(f'.{i}.netz')]), timeout=15)
+            vm['netzdatei'] = w.p(f'.{i}.netz')
+            return
+        vm.setdefault('ab', 0)                       # QEMU unter Windows selbst: hier zaehlen
+        vm.setdefault('auf', 0)
+
+        def lies(port, feld):
+            fehlt = 0
+            while not vm.get('ende') and fehlt < 60:
+                try:
+                    s = socket.create_connection(('127.0.0.1', port), 3)
+                except OSError:
+                    fehlt += 1
+                    time.sleep(1)
+                    continue
+                fehlt, rest = 0, b''
+                with s:
+                    while b := s.recv(1 << 18):
+                        rest += b
+                        k, ende, summe = 0, len(rest), 0
+                        while ende - k >= 4:
+                            n = int.from_bytes(rest[k:k + 4], 'big')
+                            if ende - k - 4 < n:
+                                break
+                            summe += n
+                            k += 4 + n
+                        vm[feld] += summe
+                        rest = rest[k:]
+                time.sleep(0.5)
+        for port, feld in zip(map(int, ports), ('ab', 'auf')):
+            threading.Thread(target=lies, args=(port, feld), daemon=True).start()
 
     def lebt(self, vm):
         if vm.get('proc') and vm['proc'].poll() is not None:
@@ -453,6 +533,20 @@ class Turbo:
                 cpu = None if not t0 else max(0, min(100, round((ticks - ticks0) / (t - t0) / int(m[7]))))
                 vm['last'] = (t, ticks, cpu)
             out[m[6]] = {'cpu': cpu, 'ram': int(m[5]) >> 8, 'kerne': int(m[7]), 'mem': int(m[8]), 'seit': int(m[1]) - int(m[4]) // 100}
+            if vm.get('netzdatei'):
+                try:
+                    with open(vm['netzdatei']) as f:
+                        vm['ab'], vm['auf'] = map(int, f.read().split()[:2])
+                except (OSError, ValueError):
+                    pass
+            if 'ab' in vm:                            # Datenverkehr: Summe seit dem Start (Bytes) und gerade (Bytes je Sekunde)
+                t0, ab0, auf0 = vm.get('netzlast', (0, 0, 0))
+                if t - t0 > 0.8:
+                    if t0:
+                        vm['netzrate'] = ((vm['ab'] - ab0) / (t - t0), (vm['auf'] - auf0) / (t - t0))
+                    vm['netzlast'] = (t, vm['ab'], vm['auf'])
+                ab_s, auf_s = vm.get('netzrate', (0, 0))
+                out[m[6]]['netz'] = {'ab': vm['ab'], 'auf': vm['auf'], 'ab_s': round(ab_s), 'auf_s': round(auf_s)}
         return out
 
     def info(self, neu):
@@ -698,7 +792,7 @@ class Turbo:
                 with open(w.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
                     json.dump(d['karte'], f, ensure_ascii=False)
             belegt = {vm['n'] for vm in self.vms.values()}
-            n = next(n for n in range(40, 99) if n not in belegt and frei(5900 + n) and frei(4400 + n) and frei(4300 + n) and frei(4200 + n))
+            n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 4400, 4300, 4200, 4100, 4000)))
             iso = d.get('iso') and os.path.basename(str(d['iso']))
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
             hw_beschl = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
@@ -759,6 +853,9 @@ class Turbo:
             smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
             model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
             geraete += ['-nic', 'none'] if nic == 'aus' else ['-nic', f'user,id=netz,model={model}' + (f',mac={mac}' if mac else '') + smb]
+            if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
+                geraete += ['-chardev', f'socket,id=zab,host=127.0.0.1,port={4100 + n},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
+                            '-chardev', f'socket,id=zauf,host=127.0.0.1,port={4000 + n},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
             if w.ablage and vga == 'virtio':    # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
                 geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
                             '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
@@ -823,6 +920,8 @@ class Turbo:
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch}
+            if nic != 'aus':
+                self.zaehlen(self.vms[i], i)
             if plan:                       # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
                 threading.Thread(target=self.pinnen, args=(self.vms[i], i, plan), daemon=True).start()
             if weg:
@@ -1033,7 +1132,7 @@ class Turbo:
                 break
             time.sleep(0.5)
         rest = [k for k in range(w.kerne) if k not in kerne]
-        pid = lauf(w.cmd(['pgrep', '-f', f'name glappa-{i} ']), timeout=10).stdout.split()   # das Muster ohne - vorn, sonst haelt pgrep es fuer eine Option
+        pid = lauf(w.cmd(['pgrep', '-f', f'[n]ame glappa-{i} ']), timeout=10).stdout.split()   # ohne - vorn (sonst eine Option), [n]: findet sich nicht selbst
         if rest and pid:
             lauf(w.cmd(['taskset', '-a', '-pc', ','.join(map(str, rest)), pid[0]]), timeout=10)
         fest = []
@@ -1335,7 +1434,7 @@ class Turbo:
 
     def loeschen(self, i):
         self.aufraeumen(i)
-        for f in (f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
+        for f in (f'.{i}.netz', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
             except OSError:

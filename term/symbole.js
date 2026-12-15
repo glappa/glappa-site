@@ -72,9 +72,12 @@ const vomPC = () => NETZ[art()][0] + (pc?.vpn ? " mit VPN" : "") + (pc?.tempo > 
 const hier = () => laufende()[0];
 symbol("netz", {
 	bild() { const v = hier(), b = NETZ[art()][1]; return v && !v.netz ? b.replace(/<path/g, `<path ${matt}`) + p("M2.5 2.5l11 11", 'class="rot"') : b + (pc?.vpn || v?.tor ? '<circle class="punkt" cx="13.2" cy="13.2" r="2.1"/>' : ""); },
+	/* Alle laufenden VMs, die mit dem meisten Verkehr zuerst: so sieht man, welche gerade viel zieht. Je VM das Tempo
+	 * gerade und darunter, wie viel seit ihrem Start durchging */
 	tipp() {
-		const v = hier();
-		return [["Dieser PC", vomPC()], ...(v ? [[v.name, !v.netz ? "Internet aus" : [v.werte.netz, v.werte.summe, v.tor && "über Tor"].filter(Boolean).join(" · ") || v.weg]] : [])];
+		const l = laufende().sort((a, b) => b.verkehr - a.verkehr);
+		return [["Dieser PC", vomPC()], ...l.flatMap(v => !v.netz ? [[v.name, "Internet aus"]]
+			: [[v.name, [v.werte.netz, v.tor && "über Tor"].filter(Boolean).join(" · ") || v.weg], ...(v.werte.summe ? [["", v.werte.summe]] : [])])];
 	},
 	tafel() {
 		const box = el("div", "inhalt");

@@ -301,7 +301,7 @@ export function symbol(name, s = symbole.get(name).s) {
 	}
 	const bild = s.bild();
 	if (k.bild !== bild) { k.bild = bild; k.b.firstChild.innerHTML = bild; k.b.hidden = !bild; }
-	const text = s.tipp().map(([a, w]) => w ? a + ": " + w : a).join(", ");
+	const text = s.tipp().map(([a, w]) => w ? (a ? a + ": " : "") + w : a).join(", ");
 	if (k.text !== text) { k.b.ariaLabel = k.text = text; if (tipp.k === k) tippe(k); }
 	if (popup?.von === k.b) popup.neu?.();
 }
@@ -606,6 +606,9 @@ function context(on, e) {
 			...(c.selbst ? [] : [["Größer", act(() => zoomwin(c, 2))], ["Kleiner", act(() => zoomwin(c, -2))], ["Normale Größe", act(() => zoomwin(c, 0))]]),
 			...(typeof on === "number" && all.length > 1 && all.every(x => x.c.zu) ? [["Alle hier schließen", () => all.forEach((x, k) => setTimeout(() => x.c.zu(x.id), k * 200))]] : []),
 			["Auf leeren Desktop legen", () => { const to = freetag(); send(w, to); view(to); }],
+			/* auf einen der Desktops, die oben in der Leiste stehen (wie das Ziehen des Schildes auf eine Zahl) */
+			...tags.map((_, k) => k).filter(k => !(here & 1 << k) && (k < always || windows(k).length || names[k]))
+				.map(k => [`Auf Desktop ${k + 1}${names[k] ? " (" + names[k].name + ")" : ""}`, () => send(w, 1 << k)]),
 		] : []),
 		["Neue Shell", () => { if (here !== tagset[seltags]) view(here); term(); }],
 		...(c && c.kill && !c.options ? [["Beenden", () => c.kill()]] : []),
@@ -670,7 +673,9 @@ function dragstart(e) {
 	const win = e.target.closest(".win"), tag = +(e.target.closest("#bar .tag")?.dataset.i ?? -1);
 	/* Am Namen der VM (oder der Zahl) gezogen: alles, was auf diesem Desktop liegt, zieht um */
 	if (tag >= 0 && (windows(tag).length || names[tag])) return held = { w: { tag }, chip: true, x: e.clientX, y: e.clientY, von: 1 << tag };
-	held = chip || win ? { w: { ...(chip || { c: win.client }) }, chip, x: e.clientX, y: e.clientY, von: tagset[seltags] } : null;
+	/* Die Titelleiste eines schwebenden Fensters (rahmen.js) liegt neben ihm, nicht in ihm: auch an ihr kann man es auf einen Desktop ziehen */
+	const titel = !win && e.target.closest?.(".fr-titel"), an = titel && clients.find(c => c.fr?.el.contains(titel));
+	held = chip || win || an ? { w: { ...(chip || { c: win ? win.client : an }) }, chip, x: e.clientX, y: e.clientY, von: tagset[seltags] } : null;
 }
 addEventListener("pointermove", e => {
 	if (!held) return;

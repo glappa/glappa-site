@@ -181,9 +181,11 @@ export function laufende() {
 	const da = m => (sel === m.desk ? 4 : 0) + (m.desk?.tags & seen() ? 2 : 0) + (m.c.id === curid ? 1 : 0);
 	return [...on.values()].filter(m => m.ready).sort((a, b) => da(b) - da(a)).map(m => {
 		const { c } = m, t = Object.fromEntries((m.werte || "").split("|").map(z => z.trim()).filter(Boolean).map(z => [z.split(" ")[0], z])), x = m.mess, nur = k => t[k]?.slice(k.length + 1), pcnetz = turbine(c);
-		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || fern(c) || !!t.Tor,
+		const nz = x?.netz;                   /* Datenverkehr, gezaehlt vom Hilfsprogramm (vmturbo.py zaehlen) */
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || fern(c) || !!t.Tor, verkehr: nz ? nz.ab_s + nz.auf_s : 0,
 			weg: privat(c) || fern(c) ? "nur über Tor" : pcnetz || m.lan ? "über deinen PC" + (m.netz ? ", " + m.netz.replace("Netz: ", "") : "") : "über den Browser, nur Webseiten",
-			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`, netz: t["↓"], summe: t["Σ"], platte: nur("Platte") },
+			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`,
+				netz: nz ? `↓ ${tempo(nz.ab_s)} · ↑ ${tempo(nz.auf_s)}` : t["↓"], summe: nz ? `seit dem Start ↓ ${menge(nz.ab)} · ↑ ${menge(nz.auf)}` : t["Σ"], platte: nur("Platte") },
 			bearbeiten: hier(() => edit(c)), ports: pcnetz && !privat(c) ? hier(() => edit(c)) : undefined,
 			async schalte(an) {
 				try { if (pcnetz || fern(c)) await wirt(c).netz(c.id, an); } catch (e) { return e.message; }
@@ -191,6 +193,10 @@ export function laufende() {
 			} };
 	});
 }
+/* Datenverkehr lesbar: Tempo in Bit je Sekunde (wie bei Internetanschluessen) mit Bytes je Sekunde dahinter, Mengen in Bytes */
+const tempo = b => { const bit = b * 8, [n, e] = bit >= 1e9 ? [bit / 1e9, "Gbit/s"] : bit >= 1e6 ? [bit / 1e6, "Mbit/s"] : bit >= 1e3 ? [bit / 1e3, "kbit/s"] : [bit, "bit/s"];
+	return zahl(n, n >= 100 || e === "bit/s" ? 0 : 1) + " " + e + (b >= 1000 ? ` (${menge(b)}/s)` : ""); };
+const menge = b => { const [n, e] = b >= 1e9 ? [b / 1e9, "GB"] : b >= 1e6 ? [b / 1e6, "MB"] : b >= 1e3 ? [b / 1e3, "kB"] : [b, "Bytes"]; return zahl(n, n >= 100 || e === "Bytes" ? 0 : 1) + " " + e; };
 /* VM im Browser: ihr Netzwerkkabel. Ist es gezogen (Symbol "Internet"), kommt nichts mehr aus ihr heraus. */
 function kabel(m, net) { const raus = net.send; net.send = function (d) { if (!m.netzaus) return raus.call(this, d); }; }
 /* Was in ihr steckt, auf einen Blick: Kerne, Arbeitsspeicher, Platte. Ist sie an, steht davor, was sie gerade davon
@@ -333,6 +339,7 @@ function menu(c) {
 		...(m && t && m.rfb ? [["Werkzeuge"],
 			[m.eis ? "Auftauen" : "Einfrieren", () => frieren(m)],
 			["Text eintippen …", () => tippen(m)],
+			...(!systems[c.os].basis && !privat(c) ? [["Bildschirm mitwachsen lassen …", () => mitwachsen(m)]] : []),
 			...(privat(c) ? [] : [["Bildschirmfoto", () => fotografieren(m)], ["Strg+Alt+Entf senden", () => werkzeug(m, "cad", "Strg+Alt+Entf ist angekommen.")],
 				["Neu starten (Reset)", () => confirm(`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", "Neu gestartet.")]]),
 			["Sofort ausschalten", () => confirm(`„${c.name}“ sofort ausschalten, wie Stecker ziehen? Was nicht gespeichert ist, ist weg.`) && (m.hart = true, halt(m))]] : []),
@@ -872,6 +879,53 @@ async function fotografieren(m) {
 		save(b, `${m.c.name.replace(/[\\/:*?"<>|]/g, "_")} ${new Date().toLocaleString("sv").replace(/:/g, "-")}.png`);
 		note("Bildschirmfoto gespeichert.");
 	} catch (e) { note("Bildschirmfoto ging nicht: " + e.message); }
+}
+/* Bildschirm mitwachsen lassen: Mint, Ubuntu, Debian bekommen jede neue Fenstergroesse von QEMU als bevorzugte Aufloesung
+ * gemeldet (turbo.js melden, virtio-gpu), Xfce und andere nehmen sie aber nicht von selbst. Ein kleiner Waechter in der VM ruft
+ * dann xrandr --auto. Eingerichtet wird er mit einem Befehl, den die Seite ins Terminal der VM tippt (gepackt, base64), ohne
+ * Passwort, nur fuer den Benutzer, er startet danach mit der Anmeldung. Abschalten in der VM:
+ *   rm ~/.config/autostart/glappa-bildschirm.desktop ~/.local/bin/glappa-bildschirm; pkill -f bin/glappa-bildschirm */
+const WAECHTER = `mkdir -p ~/.local/bin ~/.config/autostart
+cat > ~/.local/bin/glappa-bildschirm <<'X'
+#!/bin/sh
+passe() { a=$(xrandr 2>/dev/null | awk '/ connected/ { print $1; exit }'); [ -n "$a" ] && xrandr --output "$a" --auto; }
+passe
+udevadm monitor --kernel --subsystem-match=drm 2>/dev/null | while read -r z; do case $z in *change*) sleep 0.3; passe ;; esac; done
+X
+chmod +x ~/.local/bin/glappa-bildschirm
+printf '[Desktop Entry]\nType=Application\nName=Glappa Bildschirm\nExec=%s\nNoDisplay=true\n' "$HOME/.local/bin/glappa-bildschirm" > ~/.config/autostart/glappa-bildschirm.desktop
+pkill -f bin/glappa-bildschirm
+(setsid ~/.local/bin/glappa-bildschirm >/dev/null 2>&1 </dev/null &)
+echo "Fertig: der Bildschirm folgt jetzt dem Fenster."
+`;
+async function waechterbefehl() {
+	const z = new Uint8Array(await new Response(new Blob([WAECHTER]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+	let b = "";
+	for (const x of z) b += String.fromCharCode(x);
+	return ` echo ${btoa(b)} | base64 -d | gunzip | sh\n`;   /* mit Leerzeichen vorn: bleibt nicht in der Befehlsliste der Shell */
+}
+function mitwachsen(m) {
+	const c = m.c, kb = Object.assign(document.createElement("select"), { ariaLabel: "Tastatur in der VM" });
+	for (const [v, t] of [["de", "Deutsch (QWERTZ)"], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
+	const zeige = () => { show(c.id); if (m.home != null) view(1 << m.home); focus(m.desk || win); };
+	const terminal = () => { const r = m.rfb; if (!r) return; zeige(); turbo.loslassen(r);
+		r.sendKey(0xFFE3, "ControlLeft", true); r.sendKey(0xFFE9, "AltLeft", true); r.sendKey(0x74, "KeyT"); r.sendKey(0xFFE9, "AltLeft", false); r.sendKey(0xFFE3, "ControlLeft", false); };
+	const los = async () => {
+		if (!m.rfb) return;
+		const befehl = await waechterbefehl();
+		zeige();
+		await new Promise(r => setTimeout(r, 400));
+		const fehlt = await turbo.tippe(m.rfb, befehl, kb.value, p => status("note", `Richte in „${c.name}“ ein … ${p} %`));
+		note(fehlt ? "Einige Zeichen gibt es auf dieser Tastatur nicht. Stimmt die Tastatur der VM?" : `Eingerichtet: der Bildschirm von „${c.name}“ folgt jetzt ihrem Fenster, auch nach dem nächsten Start.`);
+		setTimeout(() => m.rfb?.passend?.(), 1500);   /* die jetzige Groesse noch einmal melden */
+	};
+	sheet("BILDSCHIRM MITWACHSEN LASSEN", `„${c.name}“ bekommt jede neue Größe ihres Fensters gemeldet, übernimmt sie aber nicht von selbst. Ein kleiner Wächter in der VM erledigt das. Einmal einrichten genügt, ohne Passwort; danach startet er mit der Anmeldung.`,
+		make("div", "vmdaten", make("dl", "",
+			make("dt", "", "1."), make("dd", "", "In der VM anmelden und ein Terminal öffnen: ", button("Terminal öffnen", terminal, "leise"), make("small", "", " (Strg+Alt+T)")),
+			make("dt", "", "2."), make("dd", "", "Tastatur der VM: ", kb),
+			make("dt", "", "3."), make("dd", "", button("Einrichten", los), make("small", "", " tippt einen Befehl ins Terminal und drückt Enter"))),
+			make("p", "", make("small", "", "Abschalten in der VM: rm ~/.config/autostart/glappa-bildschirm.desktop"))),
+		button("Zurück", () => show(m ? c.id : null), "leise"));
 }
 /* Text eintippen: fuer alles, wo die gemeinsame Zwischenablage nicht hinkommt (Installer, Konsole, Windows ohne Treiber) */
 function tippen(m) {
@@ -1502,8 +1556,8 @@ async function oeffne(m, c = m.c) {
 /* Was die schnellen VMs gerade verbrauchen, von aussen gemessen (turbo.last), alle 3 s und nur, wenn man es sieht: in der
  * Uebersicht bei jeder, in der Leiste oben fuer die auf diesem Desktop, falls ihr System es nicht selbst sagt. */
 async function messen() {
-	const da = [...on.values()].filter(m => m.rfb && turbine(m.c)), liste = win && !win.el.hidden && page === null;
-	if (document.hidden || !da.some(m => liste || !m.kann && m.desk.tags & seen())) return;
+	const da = [...on.values()].filter(m => m.rfb && turbine(m.c));
+	if (document.hidden || !da.length) return;   /* auch fuer das Internet-Symbol: was jede VM gerade an Daten bewegt */
 	const l = await turbo.last(), gb = n => (n / 1024).toFixed(1);
 	for (const m of da) {
 		const x = l[m.c.id];
