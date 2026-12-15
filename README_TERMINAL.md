@@ -69,8 +69,11 @@ dessen Platz und Groesse ein, nichts verrutscht (`d.erst` in `ausschnitt()`/`hin
 und Edge geben darin alle Tasten der Seite (`navigator.keyboard.lock`): Strg+W, Strg+T, Alt+Tab und die Windows-Taste gehen
 an die VM. In einem gewoehnlichen Tab bekommt die Seite Strg+W nie zu sehen; tippt man gerade in einer VM, fragt der Browser
 darum nach, und wer bleibt, dessen Strg+W geht an die VM (`beforeunload` in `wm.js`, getestet: Firefox in der VM schliesst
-den Tab). Ohne Nachfrage geht es im Vollbild oder als App: `terminal.webmanifest`, Chrome bietet „Installieren“ an
-(`Alt+P`, `als-app`).
+den Tab). Ohne Nachfrage geht es in Chrome und Edge im Vollbild oder als App: `terminal.webmanifest`, Chrome bietet
+„Installieren“ an (`Alt+P`, `als-app`). Firefox gibt Strg+W keiner Seite, auch nicht im Vollbild (`reserved="true"`),
+schliesst aber angeheftete Tabs damit nicht. Dort sieht die Seite nur das Loslassen von W bei gedrueckter Strg-Taste ohne
+das Druecken davor, und genau dann geht Strg+W an die VM: ohne Nachfrage, wenn der Tab angeheftet ist (am besten allein im
+Fenster, sonst springt Firefox zum ersten Tab, der nicht angeheftet ist). Getestet in Firefox 162.
 
 Angepasst wird im Quelltext, oben in `term/wm.js` stehen Tags, Regeln, Layouts und Tasten
 als Tabellen.

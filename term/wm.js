@@ -500,12 +500,24 @@ function fullscreen() {
 	arrange();
 }
 /* ── Strg+W ──
- * In einem gewoehnlichen Tab gehoert es dem Browser, die Seite bekommt es nie zu sehen. Damit es nicht aus Versehen alles
- * schliesst, waehrend man in einer VM tippt, fragt der Browser dann nach. Bleibt man, bekommt die VM ihr Strg+W
- * (c.strgw), und wir sagen, wie es ohne Nachfrage geht: im Vollbild oder als App. */
-let strg = false, app = null;
-for (const t of ["keydown", "keyup"]) addEventListener(t, e => strg = e.key === "Control" ? t === "keydown" : e.ctrlKey, true);
-addEventListener("blur", () => strg = false);
+ * In einem gewoehnlichen Tab gehoert es dem Browser, die Seite bekommt das Druecken nie zu sehen. Damit es nicht aus
+ * Versehen alles schliesst, waehrend man in einer VM tippt, fragt der Browser dann nach. Bleibt man, bekommt die VM ihr
+ * Strg+W (c.strgw), und wir sagen, wie es ohne Nachfrage geht: in Chrome und Edge im Vollbild oder als App. Firefox laesst
+ * Strg+W keiner Seite (reserved="true"), schliesst aber angeheftete Tabs damit nicht. Die Seite sieht dann nur, wie W bei
+ * gedrueckter Strg-Taste losgelassen wird, ohne dass es gedrueckt wurde: das ist das geschluckte Strg+W, die VM bekommt es
+ * gleich. Ist im Fenster noch ein Tab, der nicht angeheftet ist, springt Firefox stattdessen dorthin. */
+let strg = false, wunten = false, geschickt = 0, app = null;
+const firefox = /Firefox\//.test(navigator.userAgent);
+for (const t of ["keydown", "keyup"]) addEventListener(t, e => {
+	strg = e.key === "Control" ? t === "keydown" : e.ctrlKey;
+	if (e.key?.toLowerCase() !== "w") return;   /* der Buchstabe, nicht die Stelle: so sucht auch der Browser (AZERTY) */
+	if (t === "keydown") return void (wunten = true);
+	if (!wunten && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && sel?.strgw && sel.el.contains(document.activeElement)) strgw(sel);
+	wunten = false;
+}, true);
+addEventListener("blur", () => strg = wunten = false);
+/* hoechstens einmal je Druck: nach der Nachfrage kann auch noch das Loslassen kommen */
+function strgw(c) { if (performance.now() - geschickt > 1500) { geschickt = performance.now(); c.strgw(); } }
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); app = e; apps["als-app"] = installieren; });
 addEventListener("appinstalled", () => { app = null; delete apps["als-app"]; });
 async function installieren() { const a = app; app = null; delete apps["als-app"]; await a.prompt(); }
@@ -514,8 +526,10 @@ addEventListener("beforeunload", e => {
 	if (!strg || !c?.strgw || !c.el.contains(document.activeElement)) return;
 	e.preventDefault();
 	setTimeout(() => {                        /* laeuft nur, wenn man geblieben ist */
-		c.strgw();
-		hinweis("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.", ["Vollbild", () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [["Als App", installieren]] : []));
+		strgw(c);
+		if (firefox) hinweis("Strg+W gehört in Firefox dem Browser. Heftest du diesen Tab an (Rechtsklick auf den Tab, „Tab anheften“), geht es ohne Nachfrage an die VM. "
+			+ "Am besten in einem eigenen Fenster: sonst springt Firefox bei Strg+W zum ersten Tab, der nicht angeheftet ist.");
+		else hinweis("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.", ["Vollbild", () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [["Als App", installieren]] : []));
 	}, 400);
 });
 function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); } }
