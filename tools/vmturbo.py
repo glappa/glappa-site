@@ -12,7 +12,9 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
                                   (glappa64, privat64, von GitHub), geprueft mit SHA-256
   POST iso?name=...               eigenes ISO hochladen, der Rumpf ist die Datei
   POST start  {"id", "mem", "cpus", "platte", "iso", "profil", "bild", "basis", "cmdline", "fluechtig", "daten", "karte", "hw"}
-                                  profil: linux (virtio), kompatibel (Windows) oder alt (alles mit 32 Bit: PC mit IDE),
+                                  profil: linux (virtio), windows (Windows 10/11 wie im Virtual Machine Manager: TPM 2.0,
+                                  Secure Boot, Hyper-V-Optimierungen, virtio mit Treiber-CD), kompatibel (aeltere Windows-VMs:
+                                  SATA, e1000) oder alt (alles mit 32 Bit: PC mit IDE),
                                   fluechtig: ihre Platte ist nach dem Ausschalten geloescht, bild: [breite, hoehe]
                                   des Fensters, so gross wird der Bildschirm. basis: eine Grundplatte aus
                                   ~/glappa-vms/basis (Glappa-Linux (64-Bit)), die VM bekommt darueber ihre eigene
@@ -51,6 +53,55 @@ FERTIG = {'glappa64': ('338e6fc6722c', 'd3853efca54d684ad761e13f691d7c18d246d5af
           'privat64': ('1a076dbbf72d', 'db8482935389982babdabc405cabb061eef617415870c56ea97ef814686461c4', 444),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
+# Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
+# Pruefsumme, darum steht hier die einer festen Fassung: am 15.12.2026 ueber HTTPS von fedorapeople.org geladen und gemessen.
+# Neue Fassung: aus archive-virtio/ laden, sha256sum, Name, Summe, MB und Adresse hier eintragen.
+TREIBER = ('virtio-win-0.1.302.iso', '303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d', 837,
+           'https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso')
+# Windows-VMs mit KVM: Hyper-V-Optimierungen (wie <hyperv> im Virtual Machine Manager), dazu sieht Windows kein KVM (kvm=off, eigener
+# Hersteller): manche Treiber (aeltere von NVIDIA) und Anti-Cheat-Programme verweigern sich sonst in einer VM.
+HYPERV = ('hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-synic,hv-stimer,hv-frequencies,hv-time,hv-reset,hv-tlbflush,hv-ipi,'
+          'hv-vendor-id=GlappaKVM,kvm=off')
+# Die Antwortdatei fuer das Windows-Setup (Antwort-CD, antwort_cd()). Sie beantwortet nichts, was man sehen will (Sprache, Edition,
+# Platte, Konto bleiben Fragen), sondern sagt dem Setup nur, wo die virtio-Treiber liegen: auf der Treiber-CD, deren Laufwerksbuchstabe
+# vorher keiner kennt, darum jeder in Frage kommende. Ohne die Treiber saehe das Setup die Platte nicht. Der leere Produktschluessel
+# mit WillShowUI=Always muss sein: Gibt es eine Antwortdatei ohne ihn, bricht das Setup mit "<ProductKey> kann nicht gelesen werden"
+# ab, so zeigt es die Seite fuer den Schluessel wie sonst auch. PRUEFUNG: ohne TPM 2.0 oder Secure Boot (Windows als Wirt, kein
+# swtpm) ueberspringt Windows 11 diese Pruefung, wie mit Rufus.
+ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <DriverPaths>{pfade}
+      </DriverPaths>
+    </component>
+    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <UserData>
+        <ProductKey>
+          <Key>00000-00000-00000-00000-00000</Key>
+          <WillShowUI>Always</WillShowUI>
+        </ProductKey>
+      </UserData>{pruefung}
+    </component>
+  </settings>
+  <settings pass="offlineServicing">
+    <component name="Microsoft-Windows-PnpCustomizationsNonWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <DriverPaths>{pfade}
+      </DriverPaths>
+    </component>
+  </settings>
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>cmd /c for %d in (C D E F G H I J K) do @for %n in (NetKVM Balloon vioserial viorng vioinput pvpanic qemufwcfg) do @for %v in (w10 w11) do @if exist %d:\\%n\\%v\\amd64 pnputil /add-driver %d:\\%n\\%v\\amd64\\*.inf /install</Path></RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+</unattend>
+'''
+PRUEFUNG = '''
+      <RunSynchronous>{befehle}
+      </RunSynchronous>'''
 ORDNER = os.environ.get('GLAPPA_VM_ORDNER', 'glappa-vms')
 SYS, DEV = os.environ.get('GLAPPA_SYS', '/sys'), os.environ.get('GLAPPA_DEV', '/dev')   # zum Testen ein nachgebautes sysfs   # ein anderer Ordner: ein zweites Hilfsprogramm zum Testen, das die echten VMs nicht sieht
 TLS = ssl.create_default_context()
@@ -95,6 +146,75 @@ def ram_hier():
     if sys.platform == 'darwin':
         return int(lauf(['sysctl', '-n', 'hw.memsize']).stdout or 0) >> 20
     return int(re.search(r'MemTotal:\s+(\d+)', open('/proc/meminfo').read())[1]) >> 10
+
+
+def win_kerne():
+    """Windows: die Kerne dieses PCs als [(logische CPUs des Kerns, Leistungsklasse)], nur Prozessorgruppe 0 (bis 64 Threads).
+    Die Leistungsklasse (EfficiencyClass) ist bei P-Kernen hoeher als bei E-Kernen (Intel ab der 12. Generation), sonst ueberall 0."""
+    import ctypes
+    k32, n = ctypes.windll.kernel32, ctypes.c_ulong(0)
+    k32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(n))          # 0: RelationProcessorCore. Erst fragen, wie viel Platz es braucht
+    puffer = ctypes.create_string_buffer(n.value or 1)
+    if not n.value or not k32.GetLogicalProcessorInformationEx(0, puffer, ctypes.byref(n)):
+        return []
+    b, o, out = puffer.raw, 0, []
+    while o + 8 <= n.value:
+        art, groesse = struct.unpack_from('<II', b, o)
+        if groesse < 8:
+            break
+        # SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX: Relationship, Size, dann PROCESSOR_RELATIONSHIP: Flags, EfficiencyClass,
+        # Reserved[20], GroupCount, GROUP_AFFINITY[] (Mask 64 Bit, Group, Reserved)
+        if art == 0 and groesse >= 48 and struct.unpack_from('<H', b, o + 30)[0]:
+            maske, gruppe = struct.unpack_from('<QH', b, o + 32)
+            if gruppe == 0:
+                out.append(([c for c in range(64) if maske >> c & 1], b[o + 9]))
+        o += groesse
+    return out
+
+
+def win_pinnen(pid, vcpus, kerne, rest):
+    """CPU-Pinning fuer QEMU unter Windows (WHPX): vcpus [(Kern der VM, Thread-ID)], der k-te auf kerne[k], alle anderen Threads von
+    QEMU auf rest. Threads, die QEMU spaeter anlegt, duerfen wieder ueberall hin. Liefert [[Kern der VM, Kern des PCs]], die geklappt haben."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.windll.kernel32
+
+    class T(ctypes.Structure):
+        _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ThreadID', wintypes.DWORD), ('th32OwnerProcessID', wintypes.DWORD),
+                    ('tpBasePri', wintypes.LONG), ('tpDeltaPri', wintypes.LONG), ('dwFlags', wintypes.DWORD)]
+    k32.OpenThread.restype, k32.OpenThread.argtypes = wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.SetThreadAffinityMask.restype, k32.SetThreadAffinityMask.argtypes = ctypes.c_size_t, (wintypes.HANDLE, ctypes.c_size_t)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k32.CreateToolhelp32Snapshot.restype, k32.CreateToolhelp32Snapshot.argtypes = wintypes.HANDLE, (wintypes.DWORD, wintypes.DWORD)
+    k32.Thread32First.argtypes = k32.Thread32Next.argtypes = (wintypes.HANDLE, ctypes.POINTER(T))
+    maske = lambda cs: sum(1 << c for c in cs if c < 64)
+
+    def setze(tid, m):
+        h = k32.OpenThread(0x0060, False, tid)        # THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION
+        if not h:
+            return False
+        try:
+            return bool(k32.SetThreadAffinityMask(h, m))
+        finally:
+            k32.CloseHandle(h)
+    eigen = {tid for _, tid in vcpus}
+    if rest and maske(rest):
+        snap = k32.CreateToolhelp32Snapshot(4, 0)      # TH32CS_SNAPTHREAD: alle Threads des Systems, darunter die von QEMU
+        if snap and snap != ctypes.c_void_p(-1).value:
+            t = T()
+            t.dwSize = ctypes.sizeof(T)
+            ok = k32.Thread32First(snap, ctypes.byref(t))
+            while ok:
+                if t.th32OwnerProcessID == pid and t.th32ThreadID not in eigen:
+                    setze(t.th32ThreadID, maske(rest))
+                ok = k32.Thread32Next(snap, ctypes.byref(t))
+            k32.CloseHandle(snap)
+    fest = []
+    for k, (index, tid) in enumerate(vcpus):
+        ziel = kerne[k % len(kerne)]
+        if ziel < 64 and setze(tid, maske([ziel])):
+            fest.append([index, ziel])
+    return fest
 
 
 class Wirt:
@@ -465,6 +585,8 @@ def quelle(art):
     if art in FERTIG:
         name = f'{art}-{FERTIG[art][0]}.tar'
         return [FERTIG_VON + name], FERTIG[art][1], name
+    if art == 'virtio':
+        return [TREIBER[3]], TREIBER[1], TREIBER[0]
     server, ordner, nur, summen, muster = QUELLEN[art]
     fehler = ValueError('nichts gefunden')
     for i, s in enumerate(server):
@@ -849,12 +971,14 @@ class Turbo:
                 'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
-                'werkzeuge': 3,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
-                **self.start_art(),
+                'werkzeuge': 4,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
+                **self.start_art(),                    # 4 Windows 10/11 (Profil windows: TPM, Secure Boot, Treiber-CD), Pinning unter Windows
+                'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
-                'ladbar': {n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))} if w.qemu else {},
+                'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
+                           **({} if self.treiber() else {'virtio': TREIBER[2]})} if w.qemu else {},
                 'schnell': bool(self.eigenes()), 'karte': self.karte().get('name', ''),
                 'fassungen': {f[:-6]: open(w.p(f[:-6] + '.stand') if os.path.exists(w.p(f[:-6] + '.stand')) else w.p(f)).read().strip()
                               for f in os.listdir(w.ordner) if f.endswith('.basis')} if w.qemu and os.path.isdir(w.ordner) else {},
@@ -907,7 +1031,7 @@ class Turbo:
 
     # ── Betriebssystem holen ──
     def holen_los(self, art):
-        if art not in ('mint', 'ubuntu', 'debian', *FERTIG) or self.laden.get(art, {}).get('teil') is not None:
+        if art not in ('mint', 'ubuntu', 'debian', 'virtio', *FERTIG) or self.laden.get(art, {}).get('teil') is not None:
             return
         self.laden[art] = {'teil': 0, 'ganz': 0}
         threading.Thread(target=self.holen, args=(art,), daemon=True).start()
@@ -925,7 +1049,7 @@ class Turbo:
                     raise
                 z.update(teil=None, fertig=da[-1])
                 return
-            ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'iso', name)
+            ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'treiber' if art == 'virtio' else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
             if os.path.exists(ziel) or (self.fassung(art) if art in BASEN else art in FERTIG and self.eigenes()):
                 z.update(teil=None, fertig=name)
@@ -1086,19 +1210,27 @@ class Turbo:
                          'tcg': ['-accel', 'tcg,thread=multi', '-cpu', 'max']}[w.accel]
             eigen = self.eigenes()
             # Die Hardware, wie man sie im Blatt "Bearbeiten" einstellt (d['hw']). Was fehlt, kommt vom Profil: neue Linux
-            # virtio (am schnellsten), Windows SATA, eine Intel-Netzkarte und VGA wie ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE.
-            hw, kompat = (d['hw'] if isinstance(d.get('hw'), dict) else {}), d.get('profil') == 'kompatibel'
+            # virtio (am schnellsten), Windows 10/11 virtio mit Treiber-CD, aeltere Windows-VMs SATA, eine Intel-Netzkarte und VGA wie
+            # ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE.
+            hw, kompat, win = (d['hw'] if isinstance(d.get('hw'), dict) else {}), d.get('profil') == 'kompatibel', d.get('profil') == 'windows' and not v and not weg
+            wf = self.win_faehig() if win else {}
             def wahl(name, erlaubt, vorgabe):
                 return hw.get(name) if hw.get(name) in erlaubt else vorgabe
-            chip = 'q35' if v or weg else wahl('chip', ('q35', 'pc'), 'pc' if alt else 'q35')
+            chip = 'q35' if v or weg or win else wahl('chip', ('q35', 'pc'), 'pc' if alt else 'q35')
             bus = 'virtio' if v or weg else wahl('bus', ('virtio', 'sata', 'ide'), 'ide' if alt else 'sata' if kompat else 'virtio')
-            vga = 'virtio' if v or weg else wahl('vga', ('virtio', 'std', 'cirrus', 'vmware'), 'std' if alt or kompat else 'virtio')
+            # ohne Bild ('aus') nur mit durchgereichter Karte: dann kommt es nur an ihrem Anschluss, wie <video none> bei libvirt
+            vga = 'virtio' if v or weg else wahl('vga', ('virtio', 'std', 'cirrus', 'vmware', *(['aus'] if hw.get('durch') else [])), 'std' if alt or kompat or win else 'virtio')
             nic = 'virtio' if weg else wahl('nic', ('virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3', 'aus'), 'rtl8139' if alt else 'e1000' if kompat else 'virtio')
             usb = wahl('usb', ('xhci', 'ehci', 'uhci', 'aus'), 'uhci' if alt else 'xhci')
             maus = 'ps2' if usb == 'aus' else wahl('maus', ('tablet', 'ps2'), 'tablet')
             ton = not weg and hw.get('ton') is not False
             karte_ton = wahl('soundkarte', ('hda', 'ac97', 'sb16') if chip == 'pc' else ('hda', 'ac97'), 'ac97' if alt else 'hda')
             uefi = None if v or weg or hw.get('firmware') != 'uefi' else self.uefi(i)
+            sicher = win and hw.get('firmware') != 'bios' and wf['sicher']        # Windows: UEFI mit Secure Boot, sonst ohne
+            if sicher:
+                uefi = (sicher[0], self.efivars(i, sicher[1]))
+            elif win and hw.get('firmware') != 'bios':
+                uefi = self.uefi(i)
             lade = d.get('loadvm') if isinstance(d.get('loadvm'), str) and any(x['name'] == d['loadvm'] and x['ram'] for x in self.bilder(i)) else None
             karte_durch = None if weg else next((k for k in self.durchreichbar() if k['adresse'] == hw.get('durch')), None)
             durch = karte_durch['adresse'] if karte_durch else ''
@@ -1110,12 +1242,23 @@ class Turbo:
                     return {'fehler': f'Für die Grafikkarte muss QEMU {mem} MB Arbeitsspeicher festhalten dürfen, erlaubt sind {lim // 1024} MB (memlock). '
                                       'Das Freigabe-Skript stellt das ein, danach einmal ab- und wieder anmelden.', 'kennung': 'G3'}
             plan, threads = (self.kernplan(cpus) if hw.get('pin') == 'auto' else (self.kernliste(hw['pin'], w.kerne), 1)) if hw.get('pin') else ([], 1)
-            gpu = self.karte() if eigen and d.get('gpu') and not weg and vga == 'virtio' and not lade and not durch else {}
+            # Windows zeichnet nicht ueber virgl (dafuer gibt es keinen Treiber), und es nimmt das QEMU, das TPM kann (win_faehig())
+            gpu = self.karte() if eigen and d.get('gpu') and not weg and not win and vga == 'virtio' and not lade and not durch else {}
+            exe = wf['qemu'] if win else eigen or w.qemu
+            if win and w.accel == 'kvm':           # wie <hyperv>, <kvm hidden>, <cache mode='passthrough'> im Virtual Machine Manager
+                hw_beschl = ['-accel', 'kvm', '-cpu', 'host,migratable=off,' + HYPERV + (',topoext=on' if self.amd() else '') + (',host-cache-info=on,l3-cache=off' if plan and threads > 1 else '')]
+            elif win and w.accel == 'whpx':        # Windows 11 (24H2) startet nicht ohne SSE4.2 und POPCNT, das Grundmodell hat beides nicht
+                hw_beschl = ['-accel', 'whpx', '-cpu', 'qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt']
+            frisch = not os.path.exists(w.p(f'{i}.qcow2')) or os.path.getsize(w.p(f'{i}.qcow2')) < 64 << 20   # noch nichts installiert
+            treiber = win and self.treiber()
+            if win and bus == 'virtio' and frisch and iso and not treiber:
+                return {'fehler': 'Die Treiber für Windows (virtio-win) liegen noch nicht auf diesem PC, ohne sie sieht das Setup die Platte nicht.', 'kennung': 'W1', 'laden': 'virtio'}
             if geheim:
                 platte += ',encrypt.key-secret=geheim'
             # die Platte und die CD, in der Reihenfolge, in der gestartet wird (bootindex: gilt fuer BIOS und UEFI)
             zuerst_cd = hw.get('boot') == 'cd' and bool(iso)
-            opt, idx = f'format=qcow2,discard=unmap,cache={wahl("cache", ("writeback", "none"), "writeback")}', ('2' if zuerst_cd else '1')
+            cache = wahl("cache", ("writeback", "none"), "writeback")
+            opt, idx = f'format=qcow2,discard=unmap,cache={cache}' + (',aio=native' if cache == 'none' and (w.wsl or sys.platform.startswith('linux')) else ''), ('2' if zuerst_cd else '1')
             if bus == 'virtio':
                 eigene = ['-drive', f'file={platte},if=virtio,{opt}'] if v or weg else \
                          ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'virtio-blk-pci,drive=platte,bootindex={idx}']
@@ -1135,7 +1278,7 @@ class Turbo:
                     karte = karte.replace('virtio-vga', 'virtio-vga-gl')
                 geraete += ['-device', karte]
             else:
-                geraete += ['-vga', vga]
+                geraete += ['-vga', 'none' if vga == 'aus' else vga]
             mac = hw.get('mac') if isinstance(hw.get('mac'), str) and re.fullmatch(r'52:54:00(:[0-9a-f]{2}){3}', hw['mac']) else ''
             smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
             model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
@@ -1159,6 +1302,12 @@ class Turbo:
                 geraete += ['-device', 'usb-tablet']
             if uefi:
                 geraete += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={uefi[0]}', '-drive', f'if=pflash,format=raw,unit=1,file={uefi[1]}']
+            if sicher:                          # Secure Boot: nur SMM darf die Variablen schreiben, sonst koennte das System sich selbst freischalten
+                geraete += ['-global', 'driver=cfi.pflash01,property=secure,value=on']
+            tpm = self.tpm(i) if win and wf['tpm'] and hw.get('tpm') is not False else []
+            geraete += tpm                      # TPM 2.0 (swtpm): Windows 11 will es, BitLocker und Windows Hello legen ihre Schluessel hinein
+            if win:                             # Energiesparen wie bei libvirt fuer Windows: S3/S4 machen mit durchgereichten Karten Aerger
+                geraete += ['-global', 'ICH9-LPC.disable_s3=1', '-global', 'ICH9-LPC.disable_s4=1', *(['-global', 'kvm-pit.lost_tick_policy=delay'] if w.accel == 'kvm' else [])]
             if hw.get('seriell') and not weg:
                 geraete += ['-serial', f'file:{w.q(f"{i}.seriell.log")}']
             if karte_durch:                     # eine Karte dieses PCs ganz an die VM (VFIO), mit allem in ihrer IOMMU-Gruppe (ihr Ton).
@@ -1171,10 +1320,13 @@ class Turbo:
                         geraete += [x for a in sorted(fn) for x in ('-device', f'vfio-pci,host={a},bus=karte{k},addr=00.{a[-1]}' + (',multifunction=on' if a.endswith('.0') and len(fn) > 1 else ''))]
                     else:
                         geraete += [x for a in sorted(fn) for x in ('-device', f'vfio-pci,host={a}')]
-            uhr = 'base=localtime' if kompat and hw.get('uhr') != 'utc' or hw.get('uhr') == 'ort' or d.get('uhr') == 'ort' else 'base=utc'
+            uhr = 'base=localtime' if (kompat or win) and hw.get('uhr') != 'utc' or hw.get('uhr') == 'ort' or d.get('uhr') == 'ort' else 'base=utc'
+            if win:                             # Windows holt verpasste Takte nach, statt dass die Uhr springt
+                uhr += ',driftfix=slew'
             hz = max(30, min(int(hw.get('hz') or d.get('hz') or 60), 500))
-            argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen else [w.qemu]),
-                    *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', chip, *hw_beschl,
+            maschine = chip + (',vmport=off' + (',smm=on' if sicher else '') + (',hpet=off' if wf['hpet'] else '') if win else '')
+            argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen and exe == eigen else [exe]),
+                    *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', maschine, *hw_beschl,
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     '-rtc', uhr, '-vnc', f'127.0.0.1:{n}' + (',audiodev=ton' if ton else ''), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off',
                     *([] if v or weg else ['-boot', 'menu=on'])]                 # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
@@ -1202,6 +1354,12 @@ class Turbo:
             if iso:                         # die CD: ist auf der Platte schon ein System, startet das, sonst die CD (Esc im BIOS: Auswahl)
                 argv += ['-drive', f'if=none,id=cd,media=cdrom,readonly=on,file={w.q("iso", iso)}',
                          '-device', 'ide-cd,drive=cd,bus=' + ('ide.1,unit=0' if chip == 'pc' else 'ide.4') + f',bootindex={"1" if zuerst_cd else "2"}']
+            if treiber:                     # Windows: die virtio-Treiber als CD, auch spaeter (virtio-win-guest-tools.exe darauf installiert den Rest)
+                argv += ['-drive', f'if=none,id=treiber,media=cdrom,readonly=on,file={treiber}', '-device', 'ide-cd,drive=treiber,bus=ide.2']
+            if win and iso and frisch:      # und beim Installieren die Antwort-CD: wo die Treiber liegen, ohne TPM/Secure Boot nicht pruefen
+                pruefen = [*([] if tpm else ['BypassTPMCheck']), *([] if sicher else ['BypassSecureBootCheck']), *(['BypassRAMCheck'] if mem < 4096 else []),
+                           *(['BypassCPUCheck'] if w.accel != 'kvm' else [])]
+                argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={self.antwort_cd(i, pruefen)}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
             if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
                 argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
@@ -1214,6 +1372,8 @@ class Turbo:
                 self.zaehlen(self.vms[i], i)
             if plan:                       # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
                 threading.Thread(target=self.pinnen, args=(self.vms[i], i, plan), daemon=True).start()
+            if win and iso and frisch and not lade:
+                self.anstossen(self.vms[i])
             if weg:
                 self.vms[i]['privat'] = True
                 self.zuschauen(self.vms[i], sanft=daten)
@@ -1304,9 +1464,109 @@ class Turbo:
         paar = self.__dict__['_uefi']
         if not paar or i is None:
             return paar
+        return (paar[0], self.efivars(i, paar[1]))
+
+    def efivars(self, i, vorlage):
+        """Die UEFI-Variablen dieser VM (Bootreihenfolge, bei Secure Boot die Schluessel): beim ersten Start eine Kopie der Vorlage"""
+        w = self.wirt
         if not os.path.exists(w.p(f'{i}.efivars')):
-            lauf(w.cmd(['cp', paar[1], w.q(f'{i}.efivars')]), timeout=20) if w.wsl else shutil.copyfile(paar[1], w.p(f'{i}.efivars'))
-        return (paar[0], w.q(f'{i}.efivars'))
+            lauf(w.cmd(['cp', vorlage, w.q(f'{i}.efivars')]), timeout=20) if w.wsl else shutil.copyfile(vorlage, w.p(f'{i}.efivars'))
+        return w.q(f'{i}.efivars')
+
+    # ── Windows 10 und 11 (Profil windows): so eingerichtet wie eine gute Windows-VM im Virtual Machine Manager ──
+    def treiber(self):
+        """Die virtio-Treiber-CD fuer Windows (TREIBER), wie QEMU sie sieht, oder None, solange sie nicht geladen ist"""
+        w = self.wirt
+        return w.q('treiber', TREIBER[0]) if w and w.qemu and os.path.exists(w.p('treiber', TREIBER[0])) else None
+
+    def amd(self):
+        if '_amd' not in self.__dict__:
+            self.__dict__['_amd'] = 'AuthenticAMD' in (lauf(self.wirt.cmd(['grep', '-m1', 'vendor_id', '/proc/cpuinfo']), timeout=10).stdout or '') \
+                if self.wirt.wsl or not WIN else 'AuthenticAMD' in os.environ.get('PROCESSOR_IDENTIFIER', '')
+        return self.__dict__['_amd']
+
+    def win_faehig(self):
+        """Was dieser PC fuer Windows-VMs hat, einmal ausprobiert und gemerkt: {qemu: das QEMU dafuer, tpm: TPM 2.0 geht (swtpm und
+        ein QEMU, das es anschliesst), sicher: (UEFI-Code, Vorlage der Variablen, mit Microsofts Schluesseln) fuer Secure Boot oder None,
+        hpet: kennt -machine hpet=off}. Unser QEMU zeigt das Bild schneller, kann aber (noch) kein TPM: dann nimmt Windows das des
+        Systems. Secure Boot braucht SMM, das gibt es nur mit KVM (Linux, WSL), nicht mit WHPX."""
+        w, eigen = self.wirt, self.eigenes()
+        merk = (w.qemu, eigen)
+        if self.__dict__.get('_win', (None,))[0] == merk:
+            return self._win[1]
+        kann_tpm = lambda exe: 'tpmdev' in (lauf(w.cmd([exe, '-device', 'tpm-crb,help']), timeout=20).stdout or '')
+        swtpm = (w.wsl or not WIN) and lauf(w.cmd(['sh', '-c', 'command -v swtpm']), timeout=10).returncode == 0
+        if swtpm and eigen and kann_tpm(eigen):
+            exe, tpm = eigen, True
+        elif swtpm and kann_tpm(w.qemu):
+            exe, tpm = w.qemu, True
+        else:
+            exe, tpm = eigen or w.qemu, False
+        hilfe = lauf(w.cmd([exe, '-machine', 'q35,help']), timeout=20).stdout or ''
+        sicher = None
+        if w.accel == 'kvm' and 'smm=' in hilfe:
+            paare = [('/usr/share/OVMF/OVMF_CODE_4M.ms.fd', '/usr/share/OVMF/OVMF_VARS_4M.ms.fd', True),            # Debian, Ubuntu, Mint
+                     ('/usr/share/OVMF/OVMF_CODE_4M.secboot.fd', '/usr/share/OVMF/OVMF_VARS_4M.ms.fd', True),
+                     ('/usr/share/OVMF/OVMF_CODE.ms.fd', '/usr/share/OVMF/OVMF_VARS.ms.fd', True),                  # aeltere
+                     ('/usr/share/OVMF/OVMF_CODE.secboot.fd', '/usr/share/OVMF/OVMF_VARS.ms.fd', True),
+                     ('/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd', '/usr/share/edk2/ovmf/OVMF_VARS.secboot.fd', True),   # Fedora
+                     ('/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd', '/usr/share/edk2/x64/OVMF_VARS.4m.fd', False)]       # Arch: ohne Schluessel
+            if eigen:                            # unser QEMU bringt EDK2 mit, ohne Microsofts Schluessel (Secure Boot ist dann nur moeglich)
+                b = eigen.rsplit('/', 1)[0] + '/bios/'
+                paare.append((b + 'edk2-x86_64-secure-code.fd', b + 'edk2-i386-vars.fd', False))
+            pruef = (lambda f: lauf(w.cmd(['test', '-r', f]), timeout=10).returncode == 0) if w.wsl else os.path.exists
+            sicher = next(((c, v, ms) for c, v, ms in paare if pruef(c) and pruef(v)), None)
+        out = {'qemu': exe, 'tpm': tpm, 'swtpm': bool(swtpm), 'sicher': sicher, 'hpet': 'hpet=' in hilfe}
+        self.__dict__['_win'] = (merk, out)
+        return out
+
+    def windows(self):
+        """Fuer die Seite: was eine Windows-VM hier bekommt, ohne Pfade"""
+        f = self.win_faehig()
+        return {'tpm': f['tpm'], 'swtpm': f['swtpm'], 'sicher': bool(f['sicher']), 'schluessel': bool(f['sicher'] and f['sicher'][2]),
+                'treiber': bool(self.treiber()), 'schnell': f['qemu'] == self.eigenes()}
+
+    def tpm(self, i):
+        """Der TPM-2.0-Chip der VM: ein swtpm nur fuer sie, sein Inhalt (Schluessel von BitLocker, Windows Hello ...) liegt in ID.tpm/.
+        Er endet mit QEMU (--terminate). Gestartet wie der Zaehler neben QEMU, in WSL waere er sonst gleich wieder weg.
+        Liefert QEMUs Argumente, [] wenn er nicht startet (dann ohne TPM)."""
+        w = self.wirt
+        ordner, sock = w.q(f'{i}.tpm'), w.q(f'.{i}.tpm.sock')
+        r = lauf(w.cmd(['sh', '-c', 'pkill -f "^swtpm socket --tpm2 --tpmstate dir=$1 "; rm -f "$2"; mkdir -p "$1" && chmod 700 "$1" && '
+                        '(setsid swtpm socket --tpm2 --tpmstate dir="$1" --ctrl type=unixio,path="$2" --terminate --log file="$1/log",level=1 '
+                        '>/dev/null 2>&1 </dev/null &); for n in $(seq 50); do [ -S "$2" ] && exit 0; sleep 0.1; done; exit 1', 'sh', ordner, sock]), timeout=20)
+        if r.returncode:
+            return []
+        return ['-chardev', f'socket,id=tpm,path={sock}', '-tpmdev', 'emulator,id=tpm0,chardev=tpm', '-device', 'tpm-crb,tpmdev=tpm0']
+
+    def antwort_cd(self, i, pruefen):
+        """Die Antwort-CD fuer das Windows-Setup (ANTWORT): wo die Treiber liegen, und welche Pruefungen von Windows 11 es auslassen
+        soll (pruefen: Namen unter HKLM\\SYSTEM\\Setup\\LabConfig). Die Treiber-CD bekommt im Setup irgendeinen Buchstaben, darum
+        stehen alle in Frage kommenden da, das Setup nimmt, was es findet. Liefert den Pfad fuer QEMU."""
+        w = self.wirt
+        pfade = [f'{lw}:\\{o}' for lw in 'CDEFGHIJK' for o in ('amd64\\w11', 'amd64\\w10', 'NetKVM\\w11\\amd64', 'NetKVM\\w10\\amd64')]
+        eintraege = ''.join(f'\n        <PathAndCredentials wcm:action="add" wcm:keyValue="{n}"><Path>{p}</Path></PathAndCredentials>' for n, p in enumerate(pfade, 1))
+        befehle = ''.join(f'\n        <RunSynchronousCommand wcm:action="add"><Order>{n}</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f</Path>'
+                          '</RunSynchronousCommand>' for n, k in enumerate(pruefen, 1))
+        xml, cd = w.p(f'.{i}.antwort.xml'), w.p(f'.{i}.antwort.iso')
+        with open(xml, 'w', encoding='utf-8') as f:
+            f.write(ANTWORT.format(pfade=eintraege, pruefung=PRUEFUNG.format(befehle=befehle) if pruefen else ''))
+        try:
+            cd_abbild(cd, [('autounattend.xml', xml)])
+        finally:
+            os.remove(xml)
+        return w.q(f'.{i}.antwort.iso')
+
+    def anstossen(self, vm):
+        """Die Windows-CD fragt beim Start "Press any key to boot from CD or DVD" und wartet nur ein paar Sekunden, das verpasst man
+        im Browser leicht, und dann steht da eine leere Firmware. Darum drueckt das Hilfsprogramm in den ersten Sekunden selbst eine
+        Taste, nur solange die Platte leer ist (danach soll sie ja vom installierten System starten). F12 tut sonst nirgends etwas."""
+        def los():
+            for _ in range(30):
+                time.sleep(0.5)
+                if vm.get('geht') or self.qmp(vm, ('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}]})) is None and time.time() - vm['seit'] > 10:
+                    return
+        threading.Thread(target=los, daemon=True).start()
 
     def smb(self):
         """Kann QEMU einen gemeinsamen Ordner per SMB anbieten? Dafuer braucht es smbd (Samba) neben QEMU"""
@@ -1387,7 +1647,6 @@ class Turbo:
         Threads, dann sieht die VM sie auch als Paare), die schnellsten zuerst (P-Kerne vor E-Kernen), der Kern mit CPU 0 zuletzt:
         dort arbeitet das System. Liefert (Liste: Kern des PCs je Kern der VM, Threads je Kern)."""
         w = self.wirt
-        r = lauf(w.cmd(['sh', '-c', f'S="{SYS}"; ' + TOPO_SKRIPT]), timeout=10)
 
         def liste(t):
             out = []
@@ -1397,18 +1656,27 @@ class Turbo:
                     out += list(range(int(a), int(b or a) + 1))
             return out
         kerne, takt = {}, {}
-        for z in (r.stdout or '').splitlines():
-            n, sib, f = (z.split(' ') + ['0', '0'])[:3]
-            if n.isdigit():
-                kerne[tuple(sorted(liste(sib)) or [int(n)])] = True
-                takt[int(n)] = int(f) if f.isdigit() else 0
+        if WIN and not w.wsl:                    # Windows selbst: es sagt, welche Threads ein Kern sind und wie schnell er ist
+            for cpus_, klasse in win_kerne():
+                kerne[tuple(cpus_)] = True
+                takt.update({c: klasse for c in cpus_})
+        else:
+            r = lauf(w.cmd(['sh', '-c', f'S="{SYS}"; ' + TOPO_SKRIPT]), timeout=10)
+            for z in (r.stdout or '').splitlines():
+                n, sib, f = (z.split(' ') + ['0', '0'])[:3]
+                if n.isdigit():
+                    kerne[tuple(sorted(liste(sib)) or [int(n)])] = True
+                    takt[int(n)] = int(f) if f.isdigit() else 0
         kerne = sorted(kerne, key=lambda k: (0 in k, -max(takt.get(c, 0) for c in k), -k[0]))
         if not kerne:
             return list(range(max(0, w.kerne - cpus), w.kerne)), 1
-        if all(len(k) == 2 for k in kerne) and cpus % 2 == 0 and cpus // 2 <= len(kerne):
-            return [c for k in kerne[:cpus // 2] for c in k], 2
-        erst = [k[0] for k in kerne] + [c for k in kerne for c in k[1:]]
-        return [erst[k % len(erst)] for k in range(cpus)], 1
+        # Paare auch dann, wenn nicht jeder Kern Hyperthreading hat: bei Intel ab der 12. Generation haben es nur die P-Kerne, und die
+        # sind die schnellen. 16 Kerne auf einem Intel mit 8 P- und 12 E-Kernen sind so die 8 P-Kerne mit beiden Threads, wie man es von Hand pinnen wuerde.
+        paare = [k for k in kerne if len(k) == 2]
+        if cpus % 2 == 0 and cpus // 2 <= len(paare):
+            return [c for k in paare[:cpus // 2] for c in k], 2
+        alle = [c for k in kerne for c in k]     # sonst ganze Kerne nacheinander, die schnellen zuerst: so stoeren sich VM und PC am wenigsten
+        return [alle[k % len(alle)] for k in range(cpus)], 1
 
     def pinnen(self, vm, i, kerne):
         """CPU-Pinning: den k-ten Kern der VM (ein Thread von QEMU) fest an kerne[k] des PCs. Alles andere von QEMU (Platte, Netz,
@@ -1422,6 +1690,9 @@ class Turbo:
                 break
             time.sleep(0.5)
         rest = [k for k in range(w.kerne) if k not in kerne]
+        if WIN and not w.wsl:                    # QEMU unter Windows (WHPX): dasselbe mit Windows' eigenen Mitteln
+            vm['pins'] = win_pinnen(vm['proc'].pid, [(c['cpu-index'], c['thread-id']) for c in r or []], kerne, rest) if vm.get('proc') else []
+            return
         pid = lauf(w.cmd(['pgrep', '-f', f'[n]ame glappa-{i} ']), timeout=10).stdout.split()   # ohne - vorn (sonst eine Option), [n]: findet sich nicht selbst
         if rest and pid:
             lauf(w.cmd(['taskset', '-a', '-pc', ','.join(map(str, rest)), pid[0]]), timeout=10)
@@ -1625,6 +1896,11 @@ class Turbo:
         for f in ('basis', 'stand', 'efivars'):
             if os.path.exists(w.p(f'{i}.{f}')):
                 shutil.copyfile(w.p(f'{i}.{f}'), w.p(f'{neu}.{f}'))
+        if os.path.isdir(w.p(f'{i}.tpm')):      # ihr TPM-Chip kommt mit: sonst fragt BitLocker in der Kopie nach dem Wiederherstellungsschluessel
+            if w.wsl:
+                lauf(w.cmd(['cp', '-a', w.q(f'{i}.tpm'), w.q(f'{neu}.tpm')]), timeout=60)
+            else:
+                shutil.copytree(w.p(f'{i}.tpm'), w.p(f'{neu}.tpm'), ignore=shutil.ignore_patterns('log'))
         try:
             with open(w.p(f'{i}.karte'), encoding='utf-8') as f:
                 karte = json.load(f)
@@ -1724,7 +2000,9 @@ class Turbo:
 
     def loeschen(self, i):
         self.aufraeumen(i)
-        for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
+        shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
+        for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
+                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
             except OSError:

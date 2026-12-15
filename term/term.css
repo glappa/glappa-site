@@ -295,6 +295,9 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .card > .knoepfe { flex: 0 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .card .abbilder { flex: 0 1 560px; display: flex; flex-direction: column; gap: 8px; }
 .card .abbilder button { text-align: left; overflow-wrap: anywhere; }
+.card .winstand { flex: 0 1 560px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 4px 0; text-align: left; font-size: 13px; }
+.card .winstand dt { color: var(--neon-yellow); }
+.card .winstand dd { margin: 0; }
 .card .os { display: flex; align-items: flex-start; gap: 13px; padding: 13px 14px; text-align: left; font-weight: normal; color: var(--neon-green); background: var(--g1); border-color: var(--g7); transition: background 0.12s, border-color 0.12s, box-shadow 0.12s; }
 .card .os:hover, .card .os:focus-visible { background: var(--g3); border-color: var(--neon-green); box-shadow: 0 0 10px color-mix(in srgb, var(--neon-green) 40%, transparent); outline: 0; }
 .card .os:active { background: var(--g5); }

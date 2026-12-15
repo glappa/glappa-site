@@ -229,6 +229,35 @@ virtio-Bild; ohne genug memlock bricht der Start mit G3 ab. Waehlt man eine Kart
 alle uebrigen Threads von QEMU kommen auf die anderen Kerne. Zum Testen ohne echte Karte: `GLAPPA_SYS`/`GLAPPA_DEV` auf ein
 nachgebautes sysfs, `GLAPPA_ETC` fuer das Skript.
 
+**Windows 10 und 11** (Karte „Windows“ bei Neue VM, `win64` in `vm.js`, Profil `windows` in `vmturbo.py`): eingerichtet wie eine gute
+Windows-VM im Virtual Machine Manager. Das ISO laedt man selbst bei Microsoft (die Seite verlinkt die Download-Seite), ein Windows-ISO
+unter „Eigenes System“ landet auch hier (aeltere wie XP/7 nicht, `ALTWIN`). Was die VM bekommt (`anlaufen()`, `win_faehig()`):
+- Q35 mit SMM, UEFI mit **Secure Boot** (OVMF `*.ms.fd` mit Microsofts Schluesseln, Variablen je VM in `ID.efivars`), ein eigener
+  **TPM 2.0** je VM (`swtpm`, Zustand in `ID.tpm/`, endet mit QEMU). Unser QEMU ist ohne TPM gebaut, dann nimmt Windows das QEMU des
+  Systems (`win_faehig()` probiert es aus). Fehlt etwas (kein swtpm/ovmf, Windows als Wirt, WHPX kann kein SMM), ueberspringt
+  Windows 11 die Pruefung per Antwortdatei (`LabConfig`, wie Rufus).
+- **Hyper-V-Optimierungen** und KVM versteckt (`HYPERV`: hv-relaxed, -vapic, -spinlocks, -vpindex, -synic, -stimer, -frequencies,
+  -time, -tlbflush, -ipi, `hv-vendor-id`, `kvm=off`), Uhr in Ortszeit mit `driftfix=slew`, kein HPET, `kvm-pit` verzoegert, S3/S4 aus.
+  Mit Pinning sieht Windows dazu die Caches des Prozessors (`host-cache-info`).
+- virtio fuer Platte und Netz. Die Treiber kommen als CD: **virtio-win** (`TREIBER`, feste Fassung mit selbst gemessener SHA-256,
+  Fedora veroeffentlicht fuer das ISO keine), geladen nach `~/glappa-vms/treiber/` vor dem ersten Start (`turbo.hole("virtio")`).
+  Beim Installieren liegt dazu eine **Antwort-CD** im Laufwerk (`antwort_cd()`, `ANTWORT`): sie sagt dem Setup nur, wo die Treiber
+  liegen (jeder Laufwerksbuchstabe, den die CD bekommen koennte), und installiert in `specialize` Netz, Ballon & Co. mit `pnputil`.
+  Sprache, Edition, Schluessel, Platte und Konto fragt das Setup wie immer. Der leere Produktschluessel mit `WillShowUI=Always` muss
+  drin sein, sonst bricht das Setup mit „<ProductKey> kann nicht gelesen werden“ ab. Gemessen (Dezember 2026, Win11 23H2): Setup
+  sieht die virtio-Platte sofort.
+- Die Windows-CD fragt „Press any key to boot from CD“ nur ein paar Sekunden: solange die Platte leer ist, drueckt das Hilfsprogramm
+  in den ersten 15 s selbst F12 (`anstossen()`), das tut sonst nirgends etwas.
+- Grafikkarte durchreichen und Pinning gehen schon beim Einrichten (Abschnitt Leistung), mit dem Freigabe-Befehl fuer eine freie
+  Karte. Mit durchgereichter Karte kann das Bild von QEMU ganz weg (Anzeige, Grafikkarte „keine“, `-vga none`, wie `<video none>`):
+  dann gibt es nur den Bildschirm an der Karte, Tastatur und Maus kommen weiter ueber die Seite.
+
+**CPU-Pinning automatisch** (`kernplan()`): ganze Kerne als Paare, sobald es genug Kerne mit Hyperthreading gibt, auch wenn andere
+keins haben (Intel ab der 12. Generation: nur die P-Kerne). 16 Kerne auf einem Intel mit 8 P- und 12 E-Kernen sind so die 8 P-Kerne mit beiden Threads
+(CPU 0-15, VM `threads=2`), QEMUs uebrige Threads laufen auf den E-Kernen, genau wie man es im Virtual Machine Manager mit `vcpupin`
+und `emulatorpin` eintraegt. Unter Windows ohne WSL (WHPX) fragt `win_kerne()` Windows nach Kernen und P/E (`EfficiencyClass`),
+`win_pinnen()` setzt die Threads mit `SetThreadAffinityMask`.
+
 **Anderer Rechner:** Eine Seite aus dem Internet darf nur mit `http://localhost` reden. Eine Linux-Maschine mit KVM steuert man
 darum ueber einen SSH-Tunnel: dort `python3 vmnetz.py`, auf dem PC `ssh -N -L 8097:localhost:8087 benutzer@rechner`, im Blatt
 Bearbeiten unter Allgemein, Rechner, `http://localhost:8097` eintragen (`glappaHelfer` im Browser, `turbo.js helfer()`).

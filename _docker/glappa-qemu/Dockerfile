@@ -29,7 +29,7 @@ COPY glappa-qemu/glappa.patch glappa-qemu/vnc-enc-h264.c /src/
 RUN set -e; wget -q https://download.qemu.org/qemu-11.1.4.tar.xz; echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  qemu-11.1.4.tar.xz" | sha256sum -c -; tar xf qemu-11.1.4.tar.xz; \
     cd qemu-11.1.4; patch -p1 < ../glappa.patch; cp ../vnc-enc-h264.c ui/; \
     PKG_CONFIG_PATH=/opt/ff/lib/pkgconfig ./configure --prefix=/opt/qemu --target-list=x86_64-softmmu --without-default-features --enable-kvm --enable-tcg --enable-vnc --enable-vnc-jpeg --enable-png --enable-pixman \
-        --enable-slirp --enable-opengl --enable-virglrenderer --enable-spice-protocol --enable-nettle --enable-linux-aio --enable-linux-io-uring --enable-seccomp --enable-zstd --enable-tools --enable-malloc-trim --enable-fdt=system --disable-werror --audio-drv-list= \
+        --enable-slirp --enable-opengl --enable-virglrenderer --enable-spice-protocol --enable-nettle --enable-linux-aio --enable-linux-io-uring --enable-seccomp --enable-zstd --enable-tools --enable-malloc-trim --enable-fdt=system --enable-tpm --disable-werror --audio-drv-list= \
         || { tail -60 build/meson-logs/meson-log.txt; exit 1; }; \
     make -j$(nproc) >/tmp/bau.log 2>&1 || { grep -E "error|undefined" /tmp/bau.log | head -40; exit 1; }; make install >/dev/null
 COPY glappa-qemu/buendel.sh glappa-qemu/qemu /src/

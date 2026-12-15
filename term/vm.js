@@ -52,6 +52,9 @@ const systems = {
 	mint: { name: "Linux Mint", logo: "mint", engine: "turbo", quelle: "mint", laden: "3 GB", iso: "linuxmint-", text: "Bedient sich wie Windows, mit Firefox und Office. Gut für den Anfang." },
 	ubuntu64: { name: "Ubuntu", logo: "ubuntu", engine: "turbo", quelle: "ubuntu", laden: "6,5 GB", iso: "ubuntu-", text: "Das bekannteste Linux, mit Firefox und Langzeit-Pflege (LTS)." },
 	debian64: { name: "Debian", logo: "debian", engine: "turbo", quelle: "debian", laden: "3,9 GB", iso: "debian-live-", text: "Grundsolide und schlank, mit Xfce-Desktop und Firefox." },
+	/* Windows 10 und 11 (Profil windows in vmturbo.py): wie eine gute VM im Virtual Machine Manager, mit TPM 2.0, Secure Boot,
+	 * Hyper-V-Optimierungen und virtio. Das ISO laedt jeder selbst bei Microsoft, die Treiber-CD holt das Hilfsprogramm. */
+	win64: { name: "Windows", logo: "windows", engine: "turbo", mem: 8192, text: "Windows 10 oder 11 von deinem ISO, mit TPM 2.0, Secure Boot und schnellen Treibern. Auf Linux auch mit eigener Grafikkarte und festen Kernen.", merkmal: ["Spiele-VM", "GPU-Passthrough", "CPU-Pinning"] },
 	iso64: { name: "Eigenes System …", logo: "cd", engine: "turbo" },
 	/* Die eine auf dem Glappa-Server (server.js). Anlegen kann man sie nicht, sie kommt ueber die Secret Page dazu. */
 	server: { name: "Server-VM", logo: "ubuntu", engine: "server", weg: true },
@@ -167,9 +170,11 @@ const fern = c => c.os === "server";
 const wirt = c => fern(c) ? server : turbo;   /* wo Bild, Draht und Dateien herkommen */
 const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts */
 const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist er zu, geht sie aus */
-/* Welche Hardware eine schnelle VM bekommt (vmturbo.py): neue Linux virtio, Windows SATA und e1000, alles mit 32 Bit einen
- * alten PC mit IDE */
-const profil = c => c.bit === 32 ? "alt" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
+/* Welche Hardware eine schnelle VM bekommt (vmturbo.py): neue Linux virtio, Windows 10/11 (win64) virtio mit TPM, Secure Boot
+ * und Treiber-CD, aeltere Windows-VMs SATA und e1000 (so wurden sie installiert, dabei bleibt es), alles mit 32 Bit einen alten PC mit IDE */
+const profil = c => c.os === "win64" ? "windows" : c.bit === 32 ? "alt" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
+/* Windows, das noch nichts von TPM und Secure Boot weiss: das bleibt beim Eigenen System */
+const ALTWIN = /xp|vista|win(dows)?[ _.-]?(7|8(?!\d)|nt)|(^|\D)200[038](\D|$)/i;
 const state = c => {
 	const m = on.get(c.id), x = m?.mess;
 	if (m) return (m.eis ? "eingefroren" : "an") + (m.home == null ? " · nur Shell" : " · Desktop " + (m.home + 1)) + (m.zu ? " · Shell zu" : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
@@ -500,7 +505,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 3;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
+const WERKZEUGE = 4;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	const recht = i ? "granted" : await turbo.erlaubt();
@@ -533,7 +538,7 @@ async function diagnose(i) {
 		return kvm ? { k: "K1", titel: "KVM ist da, aber für dich gesperrt", ursache: "Dein Benutzer ist nicht in der Gruppe kvm. Ohne sie rechnet QEMU nachgemacht und sehr langsam.",
 			schritte: [["Einmal eingeben:", ...befehl(cmd || "sudo usermod -aG kvm $USER")], [win ? "Dann WSL neu starten: wsl --shutdown, und das Hilfsprogramm neu starten." : "Dann einmal ab- und wieder anmelden."]] }
 			: { k: "Q1", titel: "QEMU fehlt auf diesem Rechner", ursache: "Das Hilfsprogramm läuft, findet aber kein QEMU, mit dem es VMs starten könnte.",
-				schritte: [[win ? "In WSL (dort gibt es KVM, am schnellsten):" : mac ? "Mit Homebrew:" : "Installieren:", ...befehl(win ? "wsl sudo apt install qemu-system-x86 qemu-utils" : mac ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils")],
+				schritte: [[win ? "In WSL (dort gibt es KVM, am schnellsten):" : mac ? "Mit Homebrew:" : "Installieren:", ...befehl(win ? "wsl sudo apt install qemu-system-x86 qemu-utils ovmf swtpm" : mac ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils ovmf swtpm")],
 					["Dann das Hilfsprogramm neu starten."]] };
 	}
 	if ((i.werkzeuge || 0) < WERKZEUGE) return { k: "H3", titel: "Das Hilfsprogramm ist veraltet",
@@ -597,10 +602,11 @@ async function editfast(c, auf = "Allgemein") {
 	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag(), d = await diagnose(i);
 	if (d && d.k !== "H3") return sheet("BEARBEITEN", `„${c.name}“ lässt sich gerade nicht einstellen.`, hilfebox(d, () => editfast(c, auf)), button("Zurück", () => show(null), "leise"));
 	if (d) note(`Fehler ${d.k}: ${d.titel}. Unter Neue VM steht, wie du es neu startest.`);
-	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
+	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", fenster = art === "windows", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
+	const wi = i.windows || {};                   /* was eine Windows-VM auf diesem PC bekommt (vmturbo.py windows) */
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
-	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
-		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat ? "ort" : "utc", boot: "platte", firmware: "bios", cache: "writeback", hz: 0, pin: "", durch: "" };
+	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat || fenster ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
+		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat || fenster ? "ort" : "utc", boot: "platte", firmware: fenster ? "uefi" : "bios", cache: "writeback", hz: 0, pin: "", durch: "", tpm: true };
 	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", lan: true, ...(c.hw || {}) };
 	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
 	const nachher = m ? klein(" gilt ab dem nächsten Einschalten") : "";
@@ -644,7 +650,8 @@ async function editfast(c, auf = "Allgemein") {
 	const gpukann = !anon && (i.schnell || i.ladbar?.qemu);
 	const gpu = Object.assign(make("input", ""), { type: "checkbox", checked: c.gpu !== false, disabled: !gpukann });
 	const gpuzeile = make("label", "haken", gpu, " Die Grafikkarte dieses PCs zeichnet mit (OpenGL)");
-	const vgawahl = auswahl("vga", [["virtio", "virtio-vga: schnell, passt sich dem Fenster an"], ["std", "VGA (Standard): für Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"]], "Grafikkarte",
+	const vgawahl = auswahl("vga", [["virtio", fenster ? "virtio-vga: passt sich dem Fenster an, braucht den Treiber von der Treiber-CD" : "virtio-vga: schnell, passt sich dem Fenster an"], ["std", "VGA (Standard): für Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"],
+		["aus", "keine: das Bild kommt nur am Anschluss der durchgereichten Karte", !hw.durch]], "Grafikkarte",
 		() => { gpu.disabled = !gpukann || hw.vga !== "virtio"; });
 	gpu.disabled = !gpukann || hw.vga !== "virtio";
 	/* Grafikkarte durchreichen: alle Karten dieses Rechners mit ihrem Zustand (vmturbo.py grafikkarten), waehlen kann man die bereiten */
@@ -652,6 +659,8 @@ async function editfast(c, auf = "Allgemein") {
 	const STATUS = { bereit: "bereit", frei: "frei, noch nicht freigegeben", belegt: "belegt", gesperrt: "IOMMU aus" };
 	const durchwahl = auswahl("durch", [["", "keine, die VM zeichnet über virtio"], ...karten.map(k => [k.adresse, `${k.name} (${k.adresse}): ${STATUS[k.status]}`, k.status !== "bereit" && k.adresse !== hw.durch])], "Grafikkarte durchreichen", () => {
 		if (hw.durch && !hw.pinart) { hw.pinart = "auto"; pinart.value = "auto"; pinliste.hidden = true; note("Für die Grafikkarte steht das CPU-Pinning jetzt auf automatisch: die VM bekommt ganze Kerne für sich (System)."); }
+		vgawahl.querySelector('option[value="aus"]').disabled = !hw.durch;          /* ohne Bild nur mit eigener Karte */
+		if (!hw.durch && hw.vga === "aus") { hw.vga = STD.vga; vgawahl.value = STD.vga; }
 	});
 	durchwahl.disabled = !karten.some(k => k.status === "bereit") && !hw.durch;
 	const skript = (i.skripte || "~/glappa-site/tools").replace(/\\/g, "/") + "/vfio-einrichten.sh";
@@ -707,9 +716,17 @@ async function editfast(c, auf = "Allgemein") {
 			["Prozessoren", cpus, " ", cpustext, klein(` von ${i.kerne} Threads deines PCs, jeder ein echter Kern`), nachher],
 			anon ? null : ["CPU-Pinning", pinart, " ", pinliste, make("br"), klein(i.wsl ? "Feste Kerne für Spiele und Messungen. In WSL sind es die Kerne der WSL-VM, die Windows selbst weiterverteilt." : "Feste Kerne für Spiele und Messungen, die anderen Programme kommen ihnen dann weniger in die Quere."),
 				pins.length ? klein(" Jetzt: " + pins.map(([v, k]) => `Kern ${v} → ${k}`).join(", ")) : "", nachher],
-			["Chipsatz", ...(basis || anon ? fest("Q35", "fest, ihr System ist darauf gebaut") : [auswahl("chip", [["q35", "Q35: modern, PCI Express"], ["pc", "i440FX: alt, PCI, für Systeme vor 2010"]], "Chipsatz"), nachher])],
-			["Firmware", ...(basis || anon ? fest("direkter Kernel-Start", "Glappa-Linux braucht kein BIOS") : [auswahl("firmware", [["bios", "BIOS (SeaBIOS)"], ["uefi", "UEFI (EDK2)" + (i.uefi ? "" : ", fehlt auf deinem PC"), !i.uefi]], "Firmware"),
+			["Chipsatz", ...(basis || anon ? fest("Q35", "fest, ihr System ist darauf gebaut") : fenster ? fest("Q35", "fest, Secure Boot und durchgereichte Karten brauchen ihn")
+				: [auswahl("chip", [["q35", "Q35: modern, PCI Express"], ["pc", "i440FX: alt, PCI, für Systeme vor 2010"]], "Chipsatz"), nachher])],
+			["Firmware", ...(basis || anon ? fest("direkter Kernel-Start", "Glappa-Linux braucht kein BIOS")
+				: fenster ? [auswahl("firmware", [["uefi", wi.sicher ? "UEFI mit Secure Boot" + (wi.schluessel ? " (Schlüssel von Microsoft)" : "") : "UEFI, ohne Secure Boot (Windows 11 überspringt die Prüfung)"], ["bios", "BIOS (SeaBIOS): nur Windows 10, ohne Secure Boot"]], "Firmware"),
+					klein(" Ein installiertes Windows startet nur mit der Firmware, mit der es installiert wurde." + (wi.sicher || i.accel !== "kvm" ? "" : " Secure Boot: sudo apt install ovmf")), nachher]
+				: [auswahl("firmware", [["bios", "BIOS (SeaBIOS)"], ["uefi", "UEFI (EDK2)" + (i.uefi ? "" : ", fehlt auf deinem PC"), !i.uefi]], "Firmware"),
 				klein(" Ein installiertes System startet nur mit der Firmware, mit der es installiert wurde."), nachher])],
+			fenster && ["TPM 2.0", haken("tpm", "eigener TPM-Chip für diese VM"), klein(wi.tpm ? " für Windows 11, BitLocker und Windows Hello. Sein Inhalt liegt neben der Platte."
+				: wi.swtpm ? " QEMU auf diesem PC kann keinen anschließen. Windows 11 installiert trotzdem, die Prüfung wird übersprungen."
+				: i.system === "windows" ? " geht mit QEMU unter Windows nicht. Windows 11 installiert trotzdem, die Prüfung wird übersprungen." : " fehlt noch: sudo apt install swtpm. Bis dahin überspringt Windows 11 die Prüfung."), nachher],
+			fenster && ["Hyper-V", ...fest(i.accel === "kvm" ? "an, KVM versteckt" : "nur mit KVM", "Optimierungen für Windows wie im Virtual Machine Manager (Uhr, Interrupts, Spinlocks). Dass es eine VM ist, sehen Treiber und Anti-Cheat nicht so leicht.")],
 			basis || anon ? null : ["Startreihenfolge", auswahl("boot", [["platte", "erst die Platte, ist sie leer, die CD"], ["cd", "erst die CD"]], "Startreihenfolge"), klein(" Esc beim Start: Auswahl"), nachher],
 			["Hardware-Uhr", ...(anon ? fest("UTC", "verrät keine Zeitzone") : [auswahl("uhr", [["utc", "UTC (Linux, macOS)"], ["ort", "Ortszeit (Windows)"]], "Hardware-Uhr"), nachher])],
 			["Zeigergerät", auswahl("maus", [["tablet", "USB-Tablet: die Maus folgt ohne Einfangen"], ["ps2", "PS/2-Maus: für sehr alte Systeme"]], "Zeigergerät"), nachher]),
@@ -720,15 +737,17 @@ async function editfast(c, auf = "Allgemein") {
 			anon ? null : ["Grafikkarte durchreichen", durchwahl, nachher, make("br"),
 				...(i.wsl || i.system === "windows" ? [klein("Geht auf diesem PC nicht: QEMU läuft " + (i.wsl ? "in WSL, und WSL" : "unter Windows, und Windows") + " reicht keine Grafikkarte an eine VM durch (keine IOMMU). Was hier geht: 3D-Beschleunigung, die Karte zeichnet mit. Hast du einen Linux-Rechner mit KVM, starte dort das Hilfsprogramm und stelle ihn unter Allgemein, Rechner, ein.")]
 					: !g.iommu ? [klein("IOMMU ist aus. Im BIOS/UEFI VT-d (Intel) oder AMD-Vi einschalten, bei Intel dazu den Kernel-Parameter intel_iommu=on, dann neu starten.")]
-					: [klein("Die Karte gehört dann ganz der VM, etwa für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss (Bildschirm dort anschließen oder per Streaming wie Sunshine/Moonlight), hier bleibt ein Bild über virtio daneben. Am besten mit UEFI und Q35 (System)."),
+					: [klein("Die Karte gehört dann ganz der VM, etwa für eine Spiele-VM. Ihr Bild kommt an ihrem eigenen Anschluss (Bildschirm dort anschließen oder per Streaming wie Sunshine/Moonlight), hier bleibt ein Bild daneben. Brauchst du das nicht, oben bei Grafikkarte „keine“: dann gibt es nur noch den Bildschirm an der Karte, Tastatur und Maus kommen weiter von hier. Am besten mit UEFI und Q35 (System)."),
 						...(knapp && karten.some(k => k.status === "bereit") ? [make("br"), make("span", "msg", `Fehler G3: QEMU darf nur ${Math.max(0, g.memlock >> 10)} MB festhalten, die VM braucht so viel wie ihr Arbeitsspeicher. Das Freigabe-Skript stellt memlock ein, danach einmal ab- und wieder anmelden.`)] : [])]),
 				kartenliste]),
 		Massenspeicher: teil("Massenspeicher",
 			c.fluechtig ? ["Festplatte", anon ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(gross)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
 				: ["Festplatte", `${mb(gross)}, belegt ${mb(belegt)}`, klein(anon ? " (nur deine Dateien, das System ist jedes Mal frisch)" : " (qcow2, wächst mit dem Inhalt)"),
 					...(bleibt && groessen.length ? [make("br"), "vergrößern auf ", neugross, " ", vergroessern, m ? klein(" geht nur, wenn sie aus ist") : ""] : [])],
-			["Controller", ...(basis || anon ? fest("virtio-blk", "fest, ihr Kernel startet davon") : [auswahl("bus", [["virtio", "virtio-blk: am schnellsten (Linux)"], ["sata", "SATA (AHCI): Windows ab Vista"], ["ide", "IDE: sehr alte Systeme"]], "Plattencontroller"), nachher])],
-			bleibt ? ["Cache", auswahl("cache", [["writeback", "Cache des PCs: schnell"], ["none", "ohne Cache: langsamer, übersteht Abstürze des PCs besser"]], "Cache der Platte"), nachher] : null,
+			["Controller", ...(basis || anon ? fest("virtio-blk", "fest, ihr Kernel startet davon") : [auswahl("bus", [["virtio", fenster ? "virtio-blk: am schnellsten (Treiber von der Treiber-CD)" : "virtio-blk: am schnellsten (Linux)"], ["sata", "SATA (AHCI): Windows ab Vista"], ["ide", "IDE: sehr alte Systeme"]], "Plattencontroller"),
+				fenster ? klein(" Nach der Installation nicht mehr wechseln, sonst startet Windows nicht.") : "", nachher])],
+			bleibt ? ["Cache", auswahl("cache", [["writeback", "Cache des PCs: schnell"], ["none", "ohne Cache, direkt auf die Platte (wie im Virtual Machine Manager): für SSDs, übersteht Abstürze des PCs besser"]], "Cache der Platte"), nachher] : null,
+			fenster && ["Treiber-CD", wi.treiber ? "virtio-win liegt im Laufwerk" : "kommt beim nächsten Start", klein(" Nach der Installation darauf virtio-win-guest-tools.exe starten: dann passt sich das Bild dem Fenster an, und die Zwischenablage geht.")],
 			!c.fluechtig && ["Verschlüsselung", c.verschluesselt ? "LUKS (AES-256) in der Platte, beim Einschalten fragt sie nach dem Passwort" : "keine"],
 			basis ? null : ["CD", cdwahl, klein(" ISO dazu: über Neue VM, Eigenes System"), nachher],
 			["Dateien vom PC", anon ? "nimmt sie nicht an, damit nichts darin auf dich zeigt" : "ins Fenster ziehen", anon ? "" : klein(basis ? " (landen in ~/Downloads, heraus mit: runterladen DATEI)" : " (liegen dann auf einer CD im Laufwerk der VM)")]),
@@ -763,6 +782,7 @@ async function editfast(c, auf = "Allgemein") {
 			!c.fluechtig && ["Platte", make("code", "", i.ordner + sep + c.id + ".qcow2")],
 			c.iso && ["CD", make("code", "", i.ordner + sep + "iso" + sep + c.iso)],
 			hw.firmware === "uefi" && ["UEFI-Variablen", make("code", "", i.ordner + sep + c.id + ".efivars")],
+			fenster && hw.tpm && ["TPM-Chip", make("code", "", i.ordner + sep + c.id + ".tpm")],
 			!c.fluechtig && ["Protokoll", make("code", "", i.ordner + sep + c.id + ".log")]),
 	};
 	const seiten = Object.fromEntries(BEREICHE.map(b => [b, make("div", "bereich", ...bereiche[b])]));
@@ -783,6 +803,7 @@ async function editfast(c, auf = "Allgemein") {
 		hw.mac = macneu;
 		hw.hz = +hw.hz;
 		const neu = {};
+		if (hw.vga === "aus" && !hw.durch) hw.vga = STD.vga;
 		for (const [k, v] of Object.entries(hw)) if (k !== "pinart" && v !== (k in STD ? STD[k] : { ton: true, ordner: false, seriell: false, mac: "", lan: true }[k])) neu[k] = v;
 		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked, hw: neu, notiz: notiz.value.trim() });
 		if (!basis) c.iso = cdwahl.value || undefined;
@@ -1070,14 +1091,15 @@ function choose() {
 			browserraster.append(eigen);
 			return pc.replaceChildren(fehlt(i));
 		}
-		const { glappa64, privat64, iso64, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
+		const { glappa64, privat64, iso64, win64, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
 		const bereit = s => i.isos.some(f => f.startsWith(s.iso)) ? ["liegt bereit", "da"] : [`lädt einmal ${s.laden}`, "laedt"];
 		const lade = n => i.basen?.[n] ? [] : [[i.ladbar?.[n] ? `lädt einmal ${i.ladbar[n]} MB` : "fehlt, Hilfsprogramm erneuern", "laedt"]];
 		const erste = karte("glappa64", glappa64, () => einrichten("glappa64"), [["Empfohlen", "tipp"], ...lade("glappa64")]);
 		const geheim = karte("privat64", privat64, () => einrichten("privat64"), lade("privat64"));
 		for (const k of [erste, geheim]) k.classList.add("gross");
+		const fenster = karte("win64", win64, () => windows(), [winisos(i).length ? ["ISO liegt bereit", "da"] : ["dein ISO", "laedt"]]);
 		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim,
-			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), eigen));
+			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), fenster, eigen));
 		if ((i.werkzeuge || 0) < WERKZEUGE) diagnose(i).then(d => d && pc.isConnected && pc.prepend(hilfebox(d)));   /* veraltet: geht, aber nicht alles */
 	};
 	const aufpc = gruppe("Schnell, auf deinem PC", stand, pc);
@@ -1369,6 +1391,12 @@ async function startturbo(m) {
 	if (info.ladbar?.qemu) {
 		await turbo.hole("qemu", p => card(m, `Lade die schnelle Grafik, nur dieses eine Mal … ${p}`), gone).catch(e => note("Die schnelle Grafik ließ sich nicht laden, es geht ohne: " + e.message));
 		if (gone()) return;
+		card(m, "Startet …");
+	}
+	/* Windows: vor dem Installieren die Treiber-CD (virtio-win), ohne sie sieht das Setup die Platte nicht. Ist Windows schon
+	 * installiert (die Platte ist nicht mehr leer), geht es auch ohne. */
+	if (profil(c) === "windows" && info.ladbar?.virtio && !(info.platten?.[c.id] > 64)) {
+		if (!await turbo.hole("virtio", p => card(m, `Lade die Treiber für Windows (virtio-win), nur dieses eine Mal … ${p}`), gone)) return;
 		card(m, "Startet …");
 	}
 	const hz = await turbo.hertz();
@@ -1852,7 +1880,8 @@ function createfast(os, iso, face = {}, neu = {}) {
 	const i = turbo.jetzt, s = systems[os];
 	const c = { id: newid(), name: newname(neu.name || (iso ? iso.replace(/\.(iso|img)$/i, "").slice(0, 24) : s.name)), os, disk: neu.disk || 64 << 10,
 		mem: neu.mem || s.mem || turbo.speicher(i), cpus: Math.min(neu.cpus || s.cpus || turbo.kerne(i), i.kerne), ...((neu.fluechtig ?? s.fluechtig) && { fluechtig: true }),
-		logo: iso ? face.logo || guess(iso) : s.logo, ...(iso && { iso }), ...(neu.bit && { bit: neu.bit }), ...(neu.geheim && { verschluesselt: true }) };
+		logo: iso ? face.logo || guess(iso) : s.logo, ...(iso && { iso }), ...(neu.bit && { bit: neu.bit }), ...(neu.geheim && { verschluesselt: true }),
+		...(neu.hw && Object.keys(neu.hw).length && { hw: neu.hw }) };
 	if (neu.geheim) geheimnisse.set(c.id, neu.geheim);
 	if (neu.konto) erstkonto.set(c.id, neu.konto);
 	keep(c);
@@ -1866,7 +1895,11 @@ function createfast(os, iso, face = {}, neu = {}) {
  * (geheimnisse), der Benutzer geht beim ersten Start in die VM (erstkonto) und ist hier dann vergessen.
  * eigen: { file } vom PC oder { iso } schon beim Hilfsprogramm, dazu face, das Bild davon */
 function einrichten(os, eigen) {
+	/* Ein Windows 10/11 als eigenes System: das bekommt die Einrichtung fuer Windows (TPM, Secure Boot, Treiber) */
+	if (os === "eigenes" && eigen && schnell() && eigen.face?.logo === "windows" && eigen.face?.bit !== 32 && !ALTWIN.test(eigen.iso || eigen.file.name) && /\.iso$/i.test(eigen.iso || eigen.file.name))
+		return einrichten("win64", { ...eigen, face: { ...eigen.face, bit: 64 } });
 	const s = systems[os], i = schnell() ? turbo.jetzt : null, glappa = os === "glappa64", tor = os === "privat64", msg = make("p", "msg"), face = eigen?.face || {};
+	const fenster = os === "win64";               /* Windows: immer 64 Bit auf dem PC, dazu Grafikkarte und Pinning gleich hier */
 	msg.setAttribute("role", "status");
 	const feld = (type, text, value = "") => Object.assign(make("input", ""), { type, placeholder: text, ariaLabel: text, value, autocomplete: type === "password" ? "new-password" : "off", spellcheck: false });
 	const haken = (text, an, name, mehr) => { const i = Object.assign(make("input", ""), { type: name ? "radio" : "checkbox", checked: an, name: name || "" }); return [i, make("label", "frage", i, make("span", "", text, mehr ? make("small", "", mehr) : ""))]; };
@@ -1874,8 +1907,22 @@ function einrichten(os, eigen) {
 	const teil = (titel, ...k) => make("fieldset", "", make("legend", "", titel), ...k);
 
 	const datei = eigen && (eigen.iso || eigen.file.name), stamm = datei?.replace(/\.[^.]*$/, "").slice(0, 26).replace(/[-_. ]+(x86[-_]?6?4?|amd64)?$/i, "");
-	const name = feld("text", "Name", newname(stamm || (tor ? "Anonymes Linux" : s.name)));
+	const name = feld("text", "Name", newname(fenster ? (/win(dows)?[ _.-]?11|2[2-6]\d{3}\./i.test(datei) ? "Windows 11" : /win(dows)?[ _.-]?10|19\d{3}\./i.test(datei) ? "Windows 10" : "Windows")
+		: stamm || (tor ? "Anonymes Linux" : s.name)));
 	name.maxLength = 30;
+	/* Windows: Grafikkarte durchreichen und feste Kerne gleich hier (dasselbe wie unter Bearbeiten, System und Anzeige) */
+	const g = i?.grafik || { karten: [] }, karten = g.karten || [], bereit = karten.some(k => k.status === "bereit");
+	const kartewahl = Object.assign(make("select", ""), { ariaLabel: "Grafikkarte durchreichen", disabled: !bereit });
+	for (const [v, t, aus] of [["", "keine, Windows zeichnet über die Grafik von QEMU"], ...karten.map(k => [k.adresse, `${k.name}: ` + ({ bereit: "bereit", frei: "noch nicht freigegeben", belegt: "zeigt das Bild dieses PCs", gesperrt: "IOMMU aus" }[k.status] || k.status), k.status !== "bereit"])])
+		kartewahl.append(Object.assign(make("option", "", t), { value: v, disabled: !!aus }));
+	const [pin, pinL] = haken("Feste Kerne (CPU-Pinning)", false, "", "Jeder Kern der VM bekommt einen eigenen des PCs: die schnellsten zuerst, mit Hyperthreading als Paare, so wie man es im Virtual Machine Manager von Hand einträgt. Gut für Spiele.");
+	kartewahl.onchange = () => { if (kartewahl.value) pin.checked = true; };
+	const kartenhinweis = make("small", "", !i ? "" : i.wsl || i.system === "windows" ? "Eine eigene Grafikkarte geht nur, wo Linux selbst auf dem Rechner läuft (unter Windows und in WSL gibt es keine IOMMU). Feste Kerne gehen auch hier."
+		: !g.iommu ? "Für eine eigene Grafikkarte muss die IOMMU an sein (VT-d oder AMD-Vi im BIOS, bei Intel dazu intel_iommu=on)."
+		: bereit ? "Die Karte gehört dann ganz der VM. Ihr Bild kommt an ihrem eigenen Anschluss, hier bleibt eins daneben, bis du es unter Bearbeiten, Anzeige abschaltest."
+		: karten.some(k => k.status === "frei") ? "Eine Karte muss einmal freigegeben werden, als root auf diesem Rechner (danach einmal ab- und wieder anmelden):" : "Keine Karte frei: die, die das Bild dieses PCs macht, kann keine VM bekommen.");
+	const freigeben = i && g.iommu && !i.wsl && i.system !== "windows" && !bereit ? karten.filter(k => k.status === "frei")
+		.flatMap(k => befehl(`sudo bash ${(i.skripte || "~/glappa-site/tools").replace(/\\/g, "/")}/vfio-einrichten.sh ${k.adresse}`)) : [];
 	/* Eigenes System: wie viel Bit, und wo */
 	const plattenbild = eigen?.file && !/\.iso$/i.test(datei) && eigen.file.size > 2949120, alt98 = /win(dows)?.?(3|9[58]|me\b)|dos/i.test(datei || "");
 	const bit = face.bit || (i ? 64 : 32), [b64, b64L] = haken("64 Bit", bit === 64, "bit", face.bit === 64 ? "erkannt" : ""), [b32, b32L] = haken("32 Bit", bit === 32, "bit", face.bit === 32 ? "erkannt" : "");
@@ -1898,9 +1945,10 @@ function einrichten(os, eigen) {
 		const pc = aufpc(), klein = eigen && b32.checked, teile = [];
 		mem = cpus = disk = null;
 		if (pc) {
-			[mem, teile[0]] = wahl("Arbeitsspeicher", klein ? [64, 128, 256, 512, 1024, 2048, 3072] : turbo.RAM(i), klein ? (/win|dos/i.test(datei) ? 512 : 2048) : !eigen && s.mem || turbo.speicher(i), mb);
+			[mem, teile[0]] = wahl("Arbeitsspeicher", klein ? [64, 128, 256, 512, 1024, 2048, 3072] : turbo.RAM(i), klein ? (/win|dos/i.test(datei) ? 512 : 2048)
+				: fenster ? Math.min(s.mem, Math.max(...turbo.RAM(i))) : !eigen && s.mem || turbo.speicher(i), mb);
 			[cpus, teile[1]] = wahl("Kerne", Array.from({ length: i.kerne }, (_, k) => k + 1), Math.min(i.kerne, klein ? (/win|dos/i.test(datei) ? 1 : 2) : s.cpus || turbo.kerne(i)), n => n + (n > 1 ? " Kerne" : " Kern"));
-			if (!weg.checked) [disk, teile[2]] = wahl("Platte", [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : 64 << 10, v => "bis " + mb(v));
+			if (!weg.checked) [disk, teile[2]] = wahl("Platte", [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : fenster ? 128 << 10 : 64 << 10, v => "bis " + mb(v));
 		} else {
 			const q = s.engine === "qemu";
 			[mem, teile[0]] = wahl("Arbeitsspeicher", q ? RAM64 : RAM32, s.mem || 256, mb);
@@ -1908,9 +1956,9 @@ function einrichten(os, eigen) {
 		}
 		geraet.replaceChildren(...teile, make("small", "", pc ? `Dein PC hat ${i.kerne} Kerne und ${mb(i.ram)}. ${weg.checked ? "" : "Die Platte belegt nur, was drin ist. "}Ändern kannst du es später unter „Bearbeiten …“.` : "Im Browser rechnet sie langsamer. Die Platte fasst 4 GB und belegt nur, was drin ist."));
 	};
-	const aufpc = () => eigen ? opc.checked : s.engine === "turbo";
+	const aufpc = () => eigen && !fenster ? opc.checked : s.engine === "turbo";
 	const lage = () => {
-		if (eigen) {
+		if (eigen && !fenster) {
 			opc.disabled = !i;
 			obr.disabled = b64.checked || !!eigen.iso;
 			if (obr.disabled && obr.checked && i) opc.checked = true;
@@ -1931,10 +1979,11 @@ function einrichten(os, eigen) {
 	anmelden.disabled = true;
 	const form = make("form", "einrichten",
 		teil("Name", make("div", "felder", name)),
-		...(eigen ? [teil("Dein System", make("div", "zeile", b64L, b32L), make("div", "zeile", opcL, obrL), ortmsg, ...(i ? [] : [button("Schnelle VMs einrichten", anleitung, "leise")]))] : []),
-		teil("Deine Daten", behaltenL, wegL, zuL, tresor),
+		...(eigen && !fenster ? [teil("Dein System", make("div", "zeile", b64L, b32L), make("div", "zeile", opcL, obrL), ortmsg, ...(i ? [] : [button("Schnelle VMs einrichten", anleitung, "leise")]))] : []),
+		teil("Deine Daten", ...(fenster ? [] : [behaltenL, wegL]), zuL, tresor),
 		...(glappa ? [teil("Dein Benutzer", make("div", "felder", user, upw), sudoL, anmeldenL)] : []),
 		teil("Hardware", geraet),
+		...(fenster && i ? [teil("Leistung", make("label", "wert", make("span", "", "Grafikkarte"), kartewahl), kartenhinweis, ...freigeben, pinL)] : []),
 		msg, make("div", "knoepfe", los, button("Zurück", choose, "leise")));
 	form.onsubmit = async e => {
 		e.preventDefault();
@@ -1946,13 +1995,15 @@ function einrichten(os, eigen) {
 			konto: glappa && { name: user.value, passwort: upw.value, sudo: sudo.checked, anmelden: anmelden.checked } };
 		if (!eigen) return aufpc() ? createfast(os, undefined, {}, neu) : create(os, geheim, neu);
 		if (!aufpc()) return einlegen(eigen.file, neu, null, geheim);
+		if (fenster) neu.hw = { ...(kartewahl.value && { durch: kartewahl.value }), ...(pin.checked && { pin: "auto" }) };
 		los.disabled = true;
 		try {
-			createfast("iso64", eigen.iso || await turbo.hochladen(eigen.file, p => sag(`„${datei}“ kommt auf deinen PC … ${p}`)), face, neu);
+			createfast(fenster ? "win64" : "iso64", eigen.iso || await turbo.hochladen(eigen.file, p => sag(`„${datei}“ kommt auf deinen PC … ${p}`)), face, neu);
 		} catch (e) { sag("Das ging nicht: " + e.message); los.disabled = false; }
 	};
 	lage();
-	sheet(eigen ? "EIGENES SYSTEM" : (tor ? "PRIVAT SURFEN" : s.name.toUpperCase()) + " EINRICHTEN", eigen ? `Von „${datei}“.` : s.text, form);
+	sheet(fenster ? "WINDOWS EINRICHTEN" : eigen ? "EIGENES SYSTEM" : (tor ? "PRIVAT SURFEN" : s.name.toUpperCase()) + " EINRICHTEN",
+		fenster ? `Von „${datei}“. TPM 2.0, Secure Boot und die Treiber richtet das Hilfsprogramm selbst ein, im Setup wählst du nur Sprache, Edition und Platte.` : eigen ? `Von „${datei}“.` : s.text, form);
 	queueMicrotask(() => los.focus({ preventScroll: true }));
 }
 /* Eigenes System: ein Abbild aussuchen, vom PC oder eins, das das Hilfsprogramm schon hat */
@@ -1965,13 +2016,42 @@ async function eigenes() {
 	sheet("EIGENES SYSTEM", "Von welchem Abbild soll es starten? Das hier liegt schon auf deinem PC:", make("div", "abbilder", ...i.isos.map(n => button(n, () => einrichten("eigenes", { iso: n, face: { logo: guess(n), bit: bits(n) } }), "leise"))),
 		make("div", "knoepfe", waehlen, button("Zurück", choose, "leise")));
 }
+/* Windows-ISOs, die schon beim Hilfsprogramm liegen: nach dem Namen (Win11_..., Windows 10 ..., oder wie Microsoft sie fuer
+ * Firmen nennt: 26100.1742..._CLIENTCONSUMER_..., CCCOMA_...) */
+const winisos = i => (i?.isos || []).filter(n => (guess(n) === "windows" || /cccoma|cpba|ccsa|client(consumer|business)|x64fre/i.test(n)) && !ALTWIN.test(n) && /\.iso$/i.test(n));
+/* Windows 10 und 11: das ISO laedt man selbst bei Microsoft (die Seite darf es nicht verteilen), dann geht es weiter wie bei
+ * einem eigenen System, nur mit allem, was Windows braucht (einrichten("win64")). */
+function windows() {
+	const i = schnell() ? turbo.jetzt : null;
+	if (!i) return anleitung();
+	const f = Object.assign(document.createElement("input"), { type: "file", accept: ".iso" });
+	f.onchange = async () => {
+		const file = f.files[0];
+		if (!file) return;
+		const face = await look(file);
+		if (face.bit === 32 || ALTWIN.test(file.name)) { note("Das sieht nach einem älteren Windows aus. Das geht unter „Eigenes System …“, mit Hardware, die es kennt."); return einrichten("eigenes", { file, face }); }
+		einrichten("win64", { file, face: { ...face, logo: "windows", bit: 64 } });
+	};
+	const da = winisos(i), w = i.windows || {}, klein = t => make("small", "", t);
+	const ms = Object.assign(make("a", "", "microsoft.com/software-download"), { href: "https://www.microsoft.com/de-de/software-download/windows11", target: "_blank", rel: "noopener" });
+	sheet("WINDOWS", "Windows 10 oder 11, schnell auf deinem PC. Das ISO lädst du selbst bei Microsoft (Windows 11: Abschnitt „Datenträgerimage (ISO) herunterladen“), alles andere macht das Hilfsprogramm.",
+		...(da.length ? [make("p", "", "Das liegt schon auf deinem PC:"), make("div", "abbilder", ...da.map(n => button(n, () => einrichten("win64", { iso: n, face: { logo: "windows", bit: 64 } }), "leise")))] : []),
+		make("p", "", "Noch kein ISO? ", ms, klein(" Einen Product Key brauchst du erst später, ohne läuft Windows mit kleinen Einschränkungen.")),
+		make("dl", "winstand", ...[
+			["TPM 2.0", w.tpm ? "ja, ein eigener Chip je VM" : w.swtpm ? "QEMU kann keins anschließen, Windows 11 überspringt die Prüfung" : i.system === "windows" ? "geht mit QEMU unter Windows nicht, Windows 11 überspringt die Prüfung" : "fehlt (sudo apt install swtpm), bis dahin überspringt Windows 11 die Prüfung"],
+			["Secure Boot", w.sicher ? (w.schluessel ? "ja, mit den Schlüsseln von Microsoft" : "ja") : i.accel === "kvm" ? "fehlt (sudo apt install ovmf), bis dahin überspringt Windows 11 die Prüfung" : "geht nur mit KVM, Windows 11 überspringt die Prüfung"],
+			["Treiber", w.treiber ? "virtio-win liegt bereit" : `virtio-win kommt beim ersten Start, einmal ${i.ladbar?.virtio || 840} MB`],
+			["Grafikkarte", i.wsl || i.system === "windows" ? "durchreichen geht nur, wo Linux selbst auf dem Rechner läuft" : "durchreichen: beim Einrichten oder später unter Bearbeiten"],
+			["CPU-Pinning", "ja, feste Kerne, die schnellsten zuerst"]].flatMap(([k, v]) => [make("dt", "", k), make("dd", "", v)])),
+		make("div", "knoepfe", button(da.length ? "Anderes ISO aussuchen …" : "ISO aussuchen …", () => f.click()), button("Zurück", choose, "leise")));
+}
 /* Was man fuer schnelle VMs braucht, Schritt fuer Schritt. Was schon da ist, bekommt einen Haken, und ist alles da, geht es
  * von selbst zurueck zur Auswahl. */
 function anleitung() {
 	const ua = navigator.userAgent, win = /Windows/.test(ua), mac = /Mac OS X/.test(ua), code = t => make("code", "", t), war = turbo.war();
 	const z = (titel, ...k) => make("li", "", make("b", "", titel + " "), ...k);
-	const qemu = z("QEMU installieren.", ...(win ? ["In WSL (dort gibt es KVM, das ist am schnellsten): ", code("sudo apt install qemu-system-x86 qemu-utils"), " Oder QEMU für Windows von qemu.org, dann das Windows-Feature „Windows-Hypervisorplattform“ einschalten."]
-		: mac ? [code("brew install qemu")] : [code("sudo apt install qemu-system-x86 qemu-utils"), " Damit es schnell ist, musst du in der Gruppe kvm sein: ", code("sudo usermod -aG kvm $USER")]));
+	const qemu = z("QEMU installieren.", ...(win ? ["In WSL (dort gibt es KVM, das ist am schnellsten): ", code("sudo apt install qemu-system-x86 qemu-utils ovmf swtpm"), " (ovmf und swtpm: Secure Boot und TPM für Windows 11) Oder QEMU für Windows von qemu.org, dann das Windows-Feature „Windows-Hypervisorplattform“ einschalten."]
+		: mac ? [code("brew install qemu")] : [code("sudo apt install qemu-system-x86 qemu-utils ovmf swtpm"), " (ovmf und swtpm: Secure Boot und TPM für Windows 11). Damit es schnell ist, musst du in der Gruppe kvm sein: ", code("sudo usermod -aG kvm $USER")]));
 	const py = win ? "python" : "python3", start = war?.befehl ? war.befehl.replace(/\s+--\S+/g, "") : py + " vmnetz.py";
 	const hilfe = z("Das Hilfsprogramm starten.", ...(war?.befehl ? ["Auf diesem PC:", ...befehl(start)] : ["vmnetz.py und vmturbo.py aus github.com/glappa/glappa-site (Ordner tools) in einen Ordner legen, dann ", code(start), " Es nimmt nur Befehle von dieser Seite an."]));
 	const selbst = z("Damit es künftig von selbst startet (empfohlen):", ...befehl(start + " --einrichten"), make("small", "", " Fragt einmal nach deinem Einverständnis. Danach startet die Seite es, wenn sie es braucht, und es läuft ab der Anmeldung. Rückgängig: --entfernen"));
