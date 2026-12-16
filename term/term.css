@@ -539,6 +539,31 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .card .einrichten input[type="radio"], .card .einrichten input[type="checkbox"] { accent-color: var(--neon-pink); width: 16px; height: 16px; margin: 0; padding: 0; }
 .card .einrichten .msg { flex: none; margin: 0; max-width: none; }   /* sonst gilt flex-basis von .card p, hier als Hoehe */
 .einrichten .knoepfe { justify-content: center; }
+/* Ein Hinweis direkt im Abschnitt: flex-basis 100 % (von .einrichten small) waere in der Spalte eine Hoehe, und der Haken darunter
+ * rutschte aus dem Abschnitt heraus, unter die Knoepfe */
+.einrichten fieldset > small { flex: none; }
+.einrichten .platten { display: flex; flex-direction: column; gap: 8px; }
+.einrichten .platte { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border-left: 2px solid var(--g5); }
+.einrichten .platte code { overflow-wrap: anywhere; font-size: 13px; }
+.einrichten .platte > small { flex: 1 0 100%; }
+.card .einrichten .platte button { padding: 2px 10px; }
+/* VMs aus dem Virtual Machine Manager (vm.js uebernehmen, editlibvirt) und vorhandene Platten (plattenwahl) */
+.card .lvliste .lvvm { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; }
+.lvvm > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lvvm small { color: var(--matt); font-weight: normal; line-height: 1.4; }
+.lvvm small.da { color: var(--neon-yellow); }
+.vmdaten .lvgeraete { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
+.vmdaten .lvgeraete h5 { margin: 8px 0 2px; font-size: 0.95em; color: var(--neon-cyan); }
+.vmdaten .lvgeraet { padding: 3px 8px; border-left: 2px solid var(--g5); }
+.vmdaten .lvgeraet.warnung { border-left-color: var(--neon-yellow); }
+.vmdaten .lvgeraet.gesperrt { opacity: 0.55; }
+.vmdaten .lvgeraet label.haken { display: inline-flex; margin: 0 6px 0 0; vertical-align: middle; }
+.vmdaten .lvplatte { padding: 6px 0; border-top: 1px solid var(--g3); }
+.vmdaten .lvplatte:first-child { border-top: 0; }
+.lvauswahl:not(:empty) { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 340px; overflow: auto; }
+.card .lvwahl { padding: 4px 8px; text-align: left; font-weight: normal; overflow-wrap: anywhere; }
+.card .lvwahl small { display: block; color: var(--matt); }
+.card .lvwahl:disabled { opacity: 0.5; }
 /* Meldung, wenn etwas nicht ging (wm.js hinweis) */
 .hinweis { position: absolute; z-index: 950; top: 34px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: min(640px, 90%); padding: 10px 14px; font-size: 14px; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-pink); border-radius: 6px; box-shadow: 0 0 14px color-mix(in srgb, var(--neon-pink) 55%, transparent); cursor: default; animation: hinweis 0.18s ease-out; }
 .hinweis button { font: inherit; padding: 4px 12px; color: #000; background: var(--neon-green); border: 0; border-radius: 3px; font-weight: bold; cursor: pointer; }

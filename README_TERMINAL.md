@@ -247,7 +247,11 @@ unter „Eigenes System“ landet auch hier (aeltere wie XP/7 nicht, `ALTWIN`). 
   des Setups, vor der ersten Anmeldung, installiert es still das ganze Treiberpaket von der Treiber-CD (`virtio-win-gt-x64.msi`), mit
   dem Dienst `VioGpuSrv`, der die Aufloesung jeder neuen Fenstergroesse nachfuehrt (Protokoll: `C:\Windows\Temp\glappa-treiber.log`).
   Den Dienst gibt es nur mit `ADDLOCAL=ALL`: ohne laesst das Paket sein Feature `FE_viogpudo_service` aus.
-  Sprache, Edition, Schluessel, Platte und Konto fragt das Setup wie immer. Der leere Produktschluessel mit `WillShowUI=Always` muss
+  Sprache, Edition, Schluessel und Platte fragt das Setup wie immer. Das **Konto** kann man schon beim Einrichten festlegen (Abschnitt
+  „Dein Konto“): dann steht in der Antwortdatei ein lokales Konto (Administrator, `KONTO`), wahlweise mit automatischer Anmeldung
+  (`ANMELDEN`) und eigenem Namen des PCs (`RECHNER`), und das Setup fragt nicht nach einem Microsoft-Konto. Das Passwort steht darin so
+  kodiert, wie es der System Image Manager schreibt (kein Schutz), darum ist die Antwort-CD nur fuer den Benutzer lesbar und beim
+  ersten Start nach dem Setup weg. Lizenz und Datenschutz fragt das Setup weiter selbst. Der leere Produktschluessel mit `WillShowUI=Always` muss
   drin sein, sonst bricht das Setup mit „<ProductKey> kann nicht gelesen werden“ ab. Gemessen (Dezember 2026, Win11 23H2): Setup
   sieht die virtio-Platte sofort.
 - **Bild:** virtio-vga (wie `<video><model type='virtio'/>`). Mit VGA bliebe Windows bei der Aufloesung der Firmware (1280 x 800),
@@ -260,6 +264,37 @@ unter „Eigenes System“ landet auch hier (aeltere wie XP/7 nicht, `ALTWIN`). 
 - Grafikkarte durchreichen und Pinning gehen schon beim Einrichten (Abschnitt Leistung), mit dem Freigabe-Befehl fuer eine freie
   Karte. Mit durchgereichter Karte kann das Bild von QEMU ganz weg (Anzeige, Grafikkarte „keine“, `-vga none`, wie `<video none>`):
   dann gibt es nur den Bildschirm an der Karte, Tastatur und Maus kommen weiter ueber die Seite.
+
+**Platten:** Beim Einrichten (Abschnitt „Platten“) und unter Bearbeiten, Massenspeicher, bekommt eine VM weitere Platten (`hw.platten`):
+neue liegen in `~/glappa-vms/platten/ID-NAME.qcow2` (mit Passwort, wenn die VM eins hat, weg mit der VM), vorhandene bleiben, wo sie
+sind (`weitere_platten()`). virtio braucht in Windows den Treiber von der Treiber-CD, SATA (eigener AHCI-Controller `zsata`) geht gleich.
+Windows kann auch von einer **vorhandenen Platte** starten, auf der es schon installiert ist (etwa aus VirtualBox, `hw.system`, Format
+qcow2, raw, vdi, vmdk, vhdx oder vhd, `bild_art()`): `ID.qcow2` wird nur ein Verweis darauf, Loeschen nimmt den Verweis weg. Controller
+und Firmware stellt man so ein, wie Windows installiert wurde; der TPM-Chip ist neu (BitLocker fragt dann einmal nach dem
+Wiederherstellungsschluessel). Welche es gibt, sucht `platten()` (`POST platten`): in den Speicher-Pools von libvirt und im eigenen
+Ordner, drei Ebenen tief. Eine eigene VM nimmt nur, was QEMU als dieser Benutzer lesen und schreiben darf (sonst P1).
+
+**Aus dem Virtual Machine Manager** (Karte bei Neue VM, wenn libvirt da ist, `uebernehmen()` und `editlibvirt()` in `vm.js`, `lv_*` in
+`vmturbo.py`): Eine VM, die schon im Virtual Machine Manager steht, nimmt die Seite so, wie sie ist, samt durchgereichter Grafikkarte,
+USB-Controller und Netzwerkkarte, festen Kernen, Hugepages, TPM und UEFI-Variablen. Sie zieht nicht um: libvirt betreibt sie weiter und
+macht als root, was das Hilfsprogramm nicht darf (Geraete beim Start vom PC loesen und danach zurueckgeben, `managed='yes'`, Hugepages,
+Hooks in `/etc/libvirt/hooks/qemu`, Rechte an den Platten). Das Hilfsprogramm steuert sie mit `virsh` an `qemu:///system`, ohne Passwort fuer
+jeden in der Gruppe `libvirt` (`GLAPPA_LIBVIRT` fuer eine andere Adresse). Auf der Seite steht nur ihre Karte (`ID.karte` mit `libvirt.uuid`,
+ohne Platte hier); Entfernen nimmt nur die Karte weg, im Virtual Machine Manager bleibt alles.
+- Einschalten, Ausschalten (`virsh shutdown`, ohne Stecker nach einer Frist: Windows-Updates beim Herunterfahren brauchen lange), Sofort
+  aus, Einfrieren, Reset, Strg+Alt+Entf (QMP durch libvirt, `lv_qmp()`), Bildschirmfoto (`virsh screenshot`), Last (`virsh domstats`).
+  Gestartet im Virtual Machine Manager, steht sie hier auch als laufend (`lv_finden()`), und aus in ihr selbst ist sie auch hier aus.
+- Das Bild: mit „Bild in dieser Seite“ bekommt sie ein VNC auf 127.0.0.1 neben ihrer Spice-Anzeige. Hat sie keins oder Grafikkarte „keine“
+  (Bild nur am Anschluss der durchgereichten Karte), sagt die Seite das, statt ein leeres Bild zu zeigen.
+- Bearbeiten wie im Virtual Machine Manager (`lv_aendern()`): Arbeitsspeicher, Hugepages, Kerne und Pinning (so lassen, automatisch wie
+  `kernplan()` mit `vcpupin` und `emulatorpin`, eine Liste, aus), Platten (herausnehmen, Controller, Cache, neue im Pool der ersten Platte,
+  vorhandene), PCI- und USB-Geraete, Grafikkarte, VNC, Soundkarte, Netzwerkkarten, Autostart. Firmware, TPM, Chipsatz bleiben (ein
+  installiertes System startet nur damit). Geaendert wird ihr XML mit `virsh define --validate`, was nicht im Blatt steht, bleibt
+  unangetastet. Vorher liegt der alte Stand in `~/glappa-vms/libvirt/NAME-DATUM.xml` (die letzten 20), zurueck: `virsh define DATEI`.
+- Beim Durchreichen sagt das Blatt, was dem PC dann fehlt (`pci_geraete()`): die Karte mit seinem Bild, die Netzwerkkarte mit seinem
+  Internet, welche USB-Geraete an einem Controller haengen. Gesperrt sind Platten-Controller, auf denen das System laeuft, und alles,
+  was sich die IOMMU-Gruppe mit dem Chipsatz teilt. Was in derselben Gruppe steckt, hakt es mit an.
+- Schnappschuesse, Klonen, Vergroessern und Dateien hineingeben macht bei diesen VMs der Virtual Machine Manager.
 
 **CPU-Pinning automatisch** (`kernplan()`): ganze Kerne als Paare, sobald es genug Kerne mit Hyperthreading gibt, auch wenn andere
 keins haben (Intel ab der 12. Generation: nur die P-Kerne). 16 Kerne auf einem Intel mit 8 P- und 12 E-Kernen sind so die 8 P-Kerne mit beiden Threads
@@ -292,6 +327,8 @@ Rechners (mit linger laeuft der Dienstverwalter ueber das Abmelden hinaus).
 
 **Fehler** haben eine Kennung, eine Ursache und Schritte mit Knopf oder Befehl (`diagnose()`/`hilfebox()` in `vm.js`, sie sehen
 alle paar Sekunden nach und machen von selbst weiter): H0 nicht eingerichtet, H1 laeuft nicht, H2 Browser verbietet/fragt,
+L1 libvirt fehlt oder gesperrt (Gruppe libvirt), L2 libvirt startet sie nicht (mit dem Grund, `lv_fehler()`), L3 VM gibt es dort nicht mehr,
+P1 vorhandene Platte gehoert nicht dem Benutzer,
 H3 veraltet, H4 anderer Rechner antwortet nicht, Q1 QEMU fehlt, K1 KVM gesperrt, G2 Karte nicht freigegeben, G3 memlock zu klein.
 
 **Nutzungsbedingungen:** Vor der ersten Nutzung (Neue VM, Einschalten, Bearbeiten) eine Kurzfassung zum Abhaken, ganz in

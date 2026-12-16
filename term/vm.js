@@ -56,6 +56,9 @@ const systems = {
 	 * Hyper-V-Optimierungen und virtio. Das ISO laedt jeder selbst bei Microsoft, die Treiber-CD holt das Hilfsprogramm. */
 	win64: { name: "Windows", logo: "windows", engine: "turbo", mem: 8192, text: "Windows 10 oder 11 von deinem ISO, mit TPM 2.0, Secure Boot und schnellen Treibern. Auf Linux auch mit eigener Grafikkarte und festen Kernen.", merkmal: ["Spiele-VM", "GPU-Passthrough", "CPU-Pinning"] },
 	iso64: { name: "Eigenes System …", logo: "cd", engine: "turbo" },
+	/* Eine VM aus dem Virtual Machine Manager (libvirt): sie bleibt dort, libvirt betreibt sie weiter, mit allem, was sie hat
+	 * (durchgereichte Karten und Geraete, Pinning, Hugepages, Hooks). Das Hilfsprogramm sagt ihm nur, was es tun soll (vmturbo.py lv_*). */
+	libvirt: { name: "Aus dem Virtual Machine Manager", logo: "windows", engine: "turbo", weg: true, text: "Eine VM, die du schon im Virtual Machine Manager hast, mit allen Platten, Grafikkarte und festen Kernen. Sie bleibt auch dort.", merkmal: ["libvirt", "übernehmen"] },
 	/* Die eine auf dem Glappa-Server (server.js). Anlegen kann man sie nicht, sie kommt ueber die Secret Page dazu. */
 	server: { name: "Server-VM", logo: "ubuntu", engine: "server", weg: true },
 };
@@ -133,7 +136,8 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt"];
+const lv = c => c.os === "libvirt";           /* aus dem Virtual Machine Manager: libvirt betreibt sie */
 async function pcfrag() {
 	const i = await turbo.frag();
 	let neu = false;
@@ -172,14 +176,14 @@ const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt n
 const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist er zu, geht sie aus */
 /* Welche Hardware eine schnelle VM bekommt (vmturbo.py): neue Linux virtio, Windows 10/11 (win64) virtio mit TPM, Secure Boot
  * und Treiber-CD, aeltere Windows-VMs SATA und e1000 (so wurden sie installiert, dabei bleibt es), alles mit 32 Bit einen alten PC mit IDE */
-const profil = c => c.os === "win64" ? "windows" : c.bit === 32 ? "alt" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
+const profil = c => lv(c) ? "libvirt" : c.os === "win64" ? "windows" : c.bit === 32 ? "alt" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
 /* Windows, das noch nichts von TPM und Secure Boot weiss: das bleibt beim Eigenen System */
 const ALTWIN = /xp|vista|win(dows)?[ _.-]?(7|8(?!\d)|nt)|(^|\D)200[038](\D|$)/i;
 const state = c => {
 	const m = on.get(c.id), x = m?.mess;
 	if (m) return (m.eis ? "eingefroren" : "an") + (m.home == null ? " · nur Shell" : " · Desktop " + (m.home + 1)) + (m.zu ? " · Shell zu" : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
 	if (fern(c)) return "aus" + (server.jetzt?.an ? " (läuft noch)" : "") + " · auf dem Server · 🔒";
-	return "aus" + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? " (läuft noch)" : turbine(c) ? " · auf deinem PC" : " · im Browser") + (c.key || c.verschluesselt ? " · 🔒" : "");
+	return "aus" + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? " (läuft noch)" : lv(c) ? " · libvirt" : turbine(c) ? " · auf deinem PC" : " · im Browser") + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
 /* Fuer die Symbole in der Leiste (symbole.js): die VMs, die laufen, zuerst die, die man gerade ansieht */
 export function laufende() {
@@ -211,7 +215,7 @@ function daten(c) {
 	const k = f ? f.cpus : t ? c.cpus || i && turbo.kerne(i) : kerne(c), r = f ? f.mem : t ? c.mem || i && turbo.speicher(i) : ram(c), p = t ? i?.platten?.[c.id] : m?.disk?.db ? m.disk.mb : c.mb;
 	return [["CPU", !k ? "–" : x ? `${x.cpu} % von ${k} ${k > 1 ? "Kernen" : "Kern"}` : k + (k > 1 ? " Kerne" : " Kern")],
 		["RAM", !r ? "–" : x ? (r >= 1024 ? zahl(Math.min(x.ram, r) / 1024, 1) : x.ram) + " von " + mb(r) : mb(r)],
-		["Daten", c.fluechtig ? "nichts bleibt" : p === undefined ? "–" : mb(p) + (f ? "" : " von " + mb(c.disk || 65536))]];
+		lv(c) ? ["Platten", c.disk ? mb(c.disk) : "–"] : ["Daten", c.fluechtig ? "nichts bleibt" : p === undefined ? "–" : mb(p) + (f ? "" : " von " + mb(c.disk || 65536))]];
 }
 /* Nur die Zahlen einer Karte, ohne die Uebersicht neu zu bauen */
 function zahlen(c) {
@@ -324,10 +328,10 @@ function plus() {
 	return make("div", "rechner neu", b);
 }
 function menu(c) {
-	const m = on.get(c.id), cd = c.os === "eigenes", t = turbine(c) && !fern(c), bleibt = t && !privat(c) && !c.fluechtig;
+	const m = on.get(c.id), cd = c.os === "eigenes", t = turbine(c) && !fern(c), bleibt = t && !privat(c) && !c.fluechtig && !lv(c);
 	return [
 		[m ? "Öffnen" : "Einschalten", () => open(c)],
-		...(systems[c.os].engine === "qemu" ? [] : [[m ? "Als PC benutzen (Vollbild)" : "Als PC starten (Vollbild)", () => pcmodus(c)]]),
+		...(systems[c.os].engine === "qemu" || lv(c) && m && !m.rfb ? [] : [[m ? "Als PC benutzen (Vollbild)" : "Als PC starten (Vollbild)", () => pcmodus(c)]]),
 		["Bearbeiten …", () => edit(c)],
 		...(m && m.home != null ? [[`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [["Ausschalten", () => stop(m)]] : []),
@@ -336,15 +340,15 @@ function menu(c) {
 		...(bleibt ? [["Schnappschüsse …", () => editfast(c, "Schnappschüsse")]] : []),
 		...(bleibt && !m ? [["Klonen", () => klonen(c)]] : []),
 		["Umbenennen …", () => rename(c)],
-		...(c.fluechtig ? [] : fern(c) ? [["Hier abmelden", () => abmelden(c)]] : systems[c.os].engine === "turbo" ? [["Löschen …", () => remove(c)]] : [
+		...(c.fluechtig ? [] : fern(c) ? [["Hier abmelden", () => abmelden(c)]] : lv(c) ? [["Aus der Übersicht entfernen …", () => remove(c)]] : systems[c.os].engine === "turbo" ? [["Löschen …", () => remove(c)]] : [
 			...(crypto.subtle ? [[c.key ? "Passwort ändern …" : "Mit Passwort verschlüsseln …", () => passwd(c)]] : []),
 			["Sichern …", () => backup(c)],
 			...(cd ? [["CD oder Diskette einlegen …", () => insert("", c)], ["CD auswerfen", () => eject(c)]] : []),
 			["Löschen …", () => remove(c)]]),
-		...(m && t && m.rfb ? [["Werkzeuge"],
+		...(m && t && (m.rfb || lv(c) && m.ready) ? [["Werkzeuge"],
 			[m.eis ? "Auftauen" : "Einfrieren", () => frieren(m)],
-			["Text eintippen …", () => tippen(m)],
-			...(!systems[c.os].basis && !privat(c) && profil(c) !== "kompatibel" ? [["Bildschirm mitwachsen lassen …", () => mitwachsen(m)]] : []),
+			...(m.rfb ? [["Text eintippen …", () => tippen(m)]] : []),
+			...(!systems[c.os].basis && !privat(c) && !["kompatibel", "libvirt"].includes(profil(c)) ? [["Bildschirm mitwachsen lassen …", () => mitwachsen(m)]] : []),
 			...(privat(c) ? [] : [["Bildschirmfoto", () => fotografieren(m)], ["Strg+Alt+Entf senden", () => werkzeug(m, "cad", "Strg+Alt+Entf ist angekommen.")],
 				["Neu starten (Reset)", () => confirm(`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", "Neu gestartet.")]]),
 			["Sofort ausschalten", () => confirm(`„${c.name}“ sofort ausschalten, wie Stecker ziehen? Was nicht gespeichert ist, ist weg.`) && (m.hart = true, halt(m))]] : []),
@@ -688,6 +692,16 @@ async function editfast(c, auf = "Allgemein") {
 		editfast(c, "Massenspeicher");
 	}, "leise");
 	vergroessern.disabled = !!m || !groessen.length || !bleibt;
+	/* Weitere Platten (hw.platten): neue liegen bei der VM (platten/ID-NAME.qcow2), vorhandene bleiben, wo sie sind */
+	const weitere = [...(Array.isArray(hw.platten) ? hw.platten : [])], weiterebox = make("div", ""), weiterwahl = make("div", "lvauswahl");
+	const wgross = Object.assign(document.createElement("select"), { ariaLabel: "Größe der neuen Platte" });
+	for (const g of [8, 16, 32, 64, 128, 256, 512, 1024]) wgross.append(Object.assign(document.createElement("option"), { value: g, textContent: mb(g << 10), selected: g === 64 }));
+	const wbus = Object.assign(document.createElement("select"), { ariaLabel: "Controller der neuen Platte" });
+	for (const [v, t] of [["virtio", "virtio"], ["sata", "SATA"]]) wbus.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (fenster ? "sata" : "virtio") }));
+	const zeigeweitere = () => weiterebox.replaceChildren(...weitere.map((p, n) => make("div", "", make("b", "", `Platte ${n + 2}: `), p.pfad ? make("code", "", p.pfad) : `bis ${mb(p.gb << 10)}, liegt bei der VM`,
+		` · ${p.bus === "sata" ? "SATA" : "virtio"} `, button("✕", () => { weitere.splice(n, 1); zeigeweitere(); }, "leise"))), ...(weitere.length ? [] : [klein("keine")]));
+	zeigeweitere();
+	const plattendazu = (i.werkzeuge || 0) >= 6 && !i.wsl && i.system !== "windows" && bleibt && !basis;
 	const cdwahl = Object.assign(document.createElement("select"), { ariaLabel: "CD im Laufwerk" });
 	for (const [v, t] of [["", "keine CD"], ...i.isos.map(x => [x, x])]) cdwahl.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (c.iso || "") }));
 	/* Netzwerk */
@@ -747,8 +761,12 @@ async function editfast(c, auf = "Allgemein") {
 				kartenliste]),
 		Massenspeicher: teil("Massenspeicher",
 			c.fluechtig ? ["Festplatte", anon ? "keine, alles liegt im Arbeitsspeicher der VM" : `${mb(gross)}, nur für diese Sitzung`, klein(" und ist beim Ausschalten weg")]
-				: ["Festplatte", `${mb(gross)}, belegt ${mb(belegt)}`, klein(anon ? " (nur deine Dateien, das System ist jedes Mal frisch)" : " (qcow2, wächst mit dem Inhalt)"),
+				: ["Festplatte", `${mb(gross)}, belegt ${mb(belegt)}`, klein(anon ? " (nur deine Dateien, das System ist jedes Mal frisch)" : hw.system ? " (vorhandene Platte, bleibt beim Löschen der VM liegen)" : " (qcow2, wächst mit dem Inhalt)"),
+					...(hw.system ? [make("br"), make("code", "", hw.system)] : []),
 					...(bleibt && groessen.length ? [make("br"), "vergrößern auf ", neugross, " ", vergroessern, m ? klein(" geht nur, wenn sie aus ist") : ""] : [])],
+			plattendazu ? ["Weitere Platten", weiterebox, wgross, " ", button("Neue dazu", () => { weitere.push({ name: Date.now().toString(36).slice(-6), gb: +wgross.value, bus: wbus.value }); zeigeweitere(); }, "leise"),
+				" ", button("Vorhandene dazu …", () => plattenwahl(weiterwahl, p => { weitere.push({ pfad: p.pfad, bus: wbus.value }); zeigeweitere(); }, [hw.system, ...weitere.map(p => p.pfad)].filter(Boolean), true), "leise"),
+				" mit ", wbus, weiterwahl, make("br"), klein("Herausgenommene neue Platten bleiben liegen, bis du die VM löschst."), nachher] : null,
 			["Controller", ...(basis || anon ? fest("virtio-blk", "fest, ihr Kernel startet davon") : [auswahl("bus", [["virtio", fenster ? "virtio-blk: am schnellsten (Treiber von der Treiber-CD)" : "virtio-blk: am schnellsten (Linux)"], ["sata", "SATA (AHCI): Windows ab Vista"], ["ide", "IDE: sehr alte Systeme"]], "Plattencontroller"),
 				fenster ? klein(" Nach der Installation nicht mehr wechseln, sonst startet Windows nicht.") : "", nachher])],
 			bleibt ? ["Cache", auswahl("cache", [["writeback", "Cache des PCs: schnell"], ["none", "ohne Cache, direkt auf die Platte (wie im Virtual Machine Manager): für SSDs, übersteht Abstürze des PCs besser"]], "Cache der Platte"), nachher] : null,
@@ -805,6 +823,7 @@ async function editfast(c, auf = "Allgemein") {
 		const liste = pinliste.value.replace(/\s+/g, "");
 		if (hw.pinart === "liste" && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(liste)) { zeige("System"); note("Kerne wie 2-5 oder 2,4,6."); return pinliste.focus(); }
 		hw.pin = hw.pinart === "auto" ? "auto" : hw.pinart === "liste" ? liste : "";
+		hw.platten = weitere.length ? weitere : undefined;
 		hw.mac = macneu;
 		hw.hz = +hw.hz;
 		const neu = {};
@@ -1031,6 +1050,7 @@ async function edit(c) {
 	const m = on.get(c.id);
 	if (m) c = m.c;                           /* sonst schreibt das Ausschalten den alten Stand zurueck */
 	if (fern(c)) return editfern(c);
+	if (lv(c)) return editlibvirt(c);
 	if (turbine(c)) return editfast(c);
 	const [bildwahl, bildchen] = c.bild ? [null, null] : logowahl(c);
 	const sys = systems[c.os], q = !!sys.engine, own = c.os === "eigenes", fluechtig = !!c.fluechtig;
@@ -1124,7 +1144,7 @@ function choose() {
 	const eigen = karte("eigenes", systems.eigenes, () => eigenes());
 	let alt;
 	const zeige = i => {
-		const da = i && !i.fehlt, neu = JSON.stringify(i && [i.fehlt, i.hinweis, i.accel, i.isos, i.basen]), fokus = wahl.contains(document.activeElement);
+		const da = i && !i.fehlt, neu = JSON.stringify(i && [i.fehlt, i.hinweis, i.accel, i.isos, i.basen, i.libvirt]), fokus = wahl.contains(document.activeElement);
 		if (neu === alt) return;              /* die zweite Antwort sagt meist dasselbe */
 		alt = neu;
 		if (fokus) queueMicrotask(() => wahl.querySelector("button").focus());
@@ -1136,15 +1156,17 @@ function choose() {
 			browserraster.append(eigen);
 			return pc.replaceChildren(fehlt(i));
 		}
-		const { glappa64, privat64, iso64, win64, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
+		const { glappa64, privat64, iso64, win64, libvirt, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
 		const bereit = s => i.isos.some(f => f.startsWith(s.iso)) ? ["liegt bereit", "da"] : [`lädt einmal ${s.laden}`, "laedt"];
 		const lade = n => i.basen?.[n] ? [] : [[i.ladbar?.[n] ? `lädt einmal ${i.ladbar[n]} MB` : "fehlt, Hilfsprogramm erneuern", "laedt"]];
 		const erste = karte("glappa64", glappa64, () => einrichten("glappa64"), [["Empfohlen", "tipp"], ...lade("glappa64")]);
 		const geheim = karte("privat64", privat64, () => einrichten("privat64"), lade("privat64"));
 		for (const k of [erste, geheim]) k.classList.add("gross");
 		const fenster = karte("win64", win64, () => windows(), [winisos(i).length ? ["ISO liegt bereit", "da"] : ["dein ISO", "laedt"]]);
+		/* Laeuft auf dem PC libvirt (Virtual Machine Manager), lassen sich dessen VMs uebernehmen */
+		const vmm = i.libvirt ? [karte("libvirt", libvirt, () => uebernehmen())] : [];
 		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim,
-			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), fenster, eigen));
+			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), fenster, ...vmm, eigen));
 		if ((i.werkzeuge || 0) < WERKZEUGE) diagnose(i).then(d => d && pc.isConnected && pc.prepend(hilfebox(d)));   /* veraltet: geht, aber nicht alles */
 	};
 	const aufpc = gruppe("Schnell, auf deinem PC", stand, pc);
@@ -1421,7 +1443,8 @@ async function startturbo(m) {
 	if (gone()) return;
 	const fehler = await diagnose(info);
 	if (fehler && fehler.k !== "H3") throw hilfefehler(fehler);
-	m.setup = profil(c) === "windows" && !info.laufen[c.id] && !(info.platten?.[c.id] > 64);   /* Windows mit Antwort-CD: der Grafiktreiber kommt im Setup */
+	if (lv(c)) return startlibvirt(m, info);
+	m.setup = profil(c) === "windows" && !c.hw?.system && !info.laufen[c.id] && !(info.platten?.[c.id] > 64);   /* Windows mit Antwort-CD: der Grafiktreiber kommt im Setup */
 	if (sys.basis && !info.basen?.[sys.basis]) {
 		if (!info.ladbar?.[sys.basis]) throw new Error(`${sys.name} liegt noch nicht auf deinem PC, und dein Hilfsprogramm kann es nicht laden. Hol dir die neue Fassung (Neue VM, dort steht, wie es geht).`);
 		if (!await turbo.hole(sys.basis, p => card(m, `Lade ${sys.name} auf deinen PC, nur dieses eine Mal … ${p}`), gone)) return;
@@ -1451,7 +1474,7 @@ async function startturbo(m) {
 	}
 	/* Windows: vor dem Installieren die Treiber-CD (virtio-win), ohne sie sieht das Setup die Platte nicht. Ist Windows schon
 	 * installiert (die Platte ist nicht mehr leer), geht es auch ohne. */
-	if (profil(c) === "windows" && info.ladbar?.virtio && !(info.platten?.[c.id] > 64)) {
+	if (profil(c) === "windows" && info.ladbar?.virtio && !c.hw?.system && !(info.platten?.[c.id] > 64)) {
 		if (!await turbo.hole("virtio", p => card(m, `Lade die Treiber für Windows (virtio-win), nur dieses eine Mal … ${p}`), gone)) return;
 		card(m, "Startet …");
 	}
@@ -1492,6 +1515,303 @@ async function startturbo(m) {
 	m.isup();
 	leer.fill();
 	if (seen() & m.desk.tags) focus(m.desk);
+}
+/* Eine VM aus dem Virtual Machine Manager: libvirt startet sie, mit allem, was dort eingestellt ist. Hat sie ein Bild fuer diese
+ * Seite (VNC auf 127.0.0.1), kommt es wie bei den anderen. Hat sie keins (Grafikkarte durchgereicht, Bild "keine"), steht hier,
+ * wo sie zu sehen ist, und die Seite merkt, wenn sie in ihr ausgeschaltet wird. */
+async function startlibvirt(m, info) {
+	const { c } = m, gone = () => on.get(c.id) !== m;
+	if ((info.werkzeuge || 0) < 6) throw new Error("Für VMs aus dem Virtual Machine Manager braucht es die neue Fassung des Hilfsprogramms. Unter Neue VM steht der Befehl dafür.");
+	card(m, info.laufen[c.id] ? "Läuft schon, verbinde …" : "libvirt startet sie. Durchgereichte Geräte lösen sich dafür vom PC, das dauert ein paar Sekunden …");
+	const r = await turbo.schick("start", { id: c.id });
+	if (gone()) return;
+	if (r.fehler) throw new Error((r.kennung ? `Fehler ${r.kennung}: ` : "") + r.fehler);
+	m.turbo = r;
+	m.eis = !!turbo.jetzt?.laufen?.[c.id]?.eis;
+	if (r.bild && r.vga !== "aus") await verbinde(m, r.ok === "gestartet");
+	else ohnebild(m, r);
+	if (gone()) return;
+	m.desk?.el.classList.toggle("eis", m.eis);
+	m.ready = m.shell = true;
+	m.isup();
+	leer.fill();
+	if (seen() & m.desk.tags) focus(m.desk);
+}
+function ohnebild(m, r) {
+	const { c } = m;
+	m.rfb = null;
+	card(m, r.vga === "aus" ? `„${c.name}“ läuft. Ihr Bild kommt am Bildschirm an ihrer Grafikkarte, nicht hier. Was an durchgereichten Anschlüssen hängt (USB-Controller mit Tastatur und Maus, Netzwerkkarte), gehört ihr, bis sie aus ist. Fährst du sie in ihr herunter, ist sie auch hier aus.`
+		: `„${c.name}“ läuft, hat aber kein Bild für diese Seite. Einschalten unter Bearbeiten, Anzeige: „Bild in dieser Seite“.`,
+		...(r.bild ? [["Trotzdem verbinden (Tastatur und Maus von hier)", () => verbinde(m)]] : []), ["Bearbeiten …", () => edit(c)], ["Ausschalten", () => stop(m)]);
+	const wache = async () => {                 /* meist geht sie in ihr selbst aus: dann ist sie hier auch aus */
+		if (on.get(c.id) !== m || m.rfb) return;
+		const i = await turbo.frag();
+		if (on.get(c.id) !== m || m.rfb) return;
+		if (i && !i.fehlt && !(c.id in i.laufen)) { note(`„${c.name}“ hat sich ausgeschaltet.`); return stop(m); }
+		m.eis = !!i?.laufen?.[c.id]?.eis;
+		setTimeout(wache, 4000);
+	};
+	setTimeout(wache, 4000);
+}
+/* ── Aus dem Virtual Machine Manager (libvirt) ──
+ * Neue VM, "Aus dem Virtual Machine Manager": alle VMs, die libvirt auf diesem PC kennt, mit dem, was in ihnen steckt. Ein Klick
+ * fuehrt zum Blatt wie bei Bearbeiten (editlibvirt), dort laesst sich vor dem Uebernehmen noch alles aendern. */
+const LVZUSTAND = { running: "läuft", idle: "läuft", paused: "eingefroren", "shut off": "aus", "in shutdown": "fährt herunter", crashed: "abgestürzt", pmsuspended: "schläft", blocked: "läuft" };
+const lvan = k => !["shut off", "crashed", ""].includes(k.zustand || "");
+async function uebernehmen() {
+	if (!zugestimmt()) return zustimmen(uebernehmen);
+	const i = await turbo.frag(), d = i && await diagnose(i);
+	const zurueck = button("Zurück", choose, "leise");
+	if (!i || i.fehlt || (i.werkzeuge || 0) < 6) return sheet("AUS DEM VIRTUAL MACHINE MANAGER", "Dafür braucht es das Hilfsprogramm in der neuesten Fassung.", ...(d ? [hilfebox(d, uebernehmen)] : [button("So geht's", anleitung)]), zurueck);
+	sheet("AUS DEM VIRTUAL MACHINE MANAGER", "Frage libvirt …");
+	const r = await turbo.schick("libvirt", { was: "liste" }).catch(e => ({ fehler: e.message }));
+	if (r.fehler) return sheet("AUS DEM VIRTUAL MACHINE MANAGER", (r.kennung ? `Fehler ${r.kennung}: ` : "") + r.fehler, zurueck);
+	const zeile = k => {
+		const da = k.karte && all.find(c => c.id === k.karte);
+		const b = button("", () => da ? (show(null), open(da)) : editlibvirt(null, "Allgemein", { vm: k, wirt: r }), "leise lvvm");
+		b.append(logo({ logo: k.os === "windows" ? "windows" : "tux" }), make("span", "", make("b", "", k.titel || k.name),
+			make("small", "", [LVZUSTAND[k.zustand] || k.zustand, mb(k.mem) + (k.hugepages ? " (Hugepages)" : ""), `${k.cpus} ${k.cpus > 1 ? "Kerne" : "Kern"}${Object.keys(k.pins).length ? ", fest" : ""}`,
+				`${k.platten.filter(p => p.art === "disk").length} Platte(n), ${mb(k.platten.reduce((n, p) => n + (p.mb || 0), 0))}`, k.firmware === "uefi" ? "UEFI" + (k.sicher ? " mit Secure Boot" : "") : "BIOS",
+				...(k.tpm ? ["TPM"] : []), ...(k.pci.length ? [`${k.pci.length} PCI-Gerät(e) durchgereicht`] : [])].join(" · ")),
+			...(da ? [make("small", "da", `steht schon in deiner Übersicht als „${da.name}“`)] : k.karte ? [make("small", "da", "in einem anderen Browser schon übernommen")] : [])));
+		return b;
+	};
+	sheet("AUS DEM VIRTUAL MACHINE MANAGER", "Diese VMs kennt libvirt auf deinem PC. Such dir eine aus: Vor dem Übernehmen kannst du noch alles einstellen. Sie bleibt auch im Virtual Machine Manager, libvirt betreibt sie weiter, samt durchgereichter Grafikkarte, festen Kernen und Hooks.",
+		...(r.vms.length ? [make("div", "abbilder lvliste", ...r.vms.map(zeile))] : [make("p", "", "libvirt kennt auf diesem PC noch keine VM.")]), make("div", "knoepfe", zurueck));
+}
+/* Bearbeiten fuer eine VM aus dem Virtual Machine Manager, und dasselbe Blatt vor dem Uebernehmen (neu: { vm, wirt } aus der Liste).
+ * Was hier steht, liest das Hilfsprogramm aus ihrem XML (vmturbo.py lv_kurz). Gespeichert wird nur, was sich geaendert hat, als
+ * aenderung (lv_aendern), vorher sichert es den alten Stand. Laeuft sie, gilt es ab dem naechsten Einschalten. */
+const LVBEREICHE = ["Allgemein", "System", "Platten", "Geräte", "Anzeige", "Audio", "Netzwerk", "Speicherort"];
+async function editlibvirt(c, auf = "Allgemein", neu = null) {
+	if (!zugestimmt()) return zustimmen(() => editlibvirt(c, auf, neu));
+	const zurueck = () => neu ? uebernehmen() : show(on.has(c.id) ? c.id : null);
+	let d;
+	if (neu) d = { vm: neu.vm, ...neu.wirt };
+	else {
+		if (!turbo.jetzt) turbo.wecken();
+		const i = await turbo.frag(), dg = i && await diagnose(i);
+		if (!i || i.fehlt || dg && dg.k !== "H3" || (i.werkzeuge || 0) < 6)
+			return sheet("BEARBEITEN", `„${c.name}“ lässt sich gerade nicht einstellen: dafür braucht es das Hilfsprogramm in der neuesten Fassung.`, ...(dg ? [hilfebox(dg, () => editlibvirt(c, auf))] : []), button("Zurück", zurueck, "leise"));
+		sheet("BEARBEITEN", `„${c.name}“: frage libvirt …`);
+		d = await turbo.schick("libvirt", { was: "lesen", id: c.id }).catch(e => ({ fehler: e.message }));
+		if (d.fehler) return sheet("BEARBEITEN", (d.kennung ? `Fehler ${d.kennung}: ` : "") + d.fehler, ...(d.kennung === "L3" ? [button("Aus der Übersicht entfernen …", () => remove(c))] : []), button("Zurück", zurueck, "leise"));
+	}
+	const k = d.vm, an = lvan(k), i = turbo.jetzt || {}, sep = "/";
+	const klein = t => make("small", "", t), fest = (t, warum) => [t, klein(" " + warum)], nachher = an ? klein(" gilt ab dem nächsten Einschalten") : "";
+	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.filter(Boolean).flatMap(([t, ...v]) => [make("dt", "", t), make("dd", "", ...v)]))];
+	const wahl = (werte, jetzt, label, nach) => {
+		const s = Object.assign(document.createElement("select"), { ariaLabel: label });
+		if (!werte.some(([v]) => v === jetzt)) werte = [...werte, [jetzt, jetzt + " (so eingestellt)"]];
+		for (const [v, t, aus] of werte) s.append(Object.assign(document.createElement("option"), { value: v, textContent: t, disabled: !!aus, selected: v === jetzt }));
+		if (nach) s.onchange = nach;
+		return s;
+	};
+	const haken = (an, text, aus) => { const b = Object.assign(make("input", ""), { type: "checkbox", checked: !!an, disabled: !!aus }); return [b, make("label", "haken", b, " " + text)]; };
+	const regler = (wert, min, max, schritt, text, label) => {
+		const r = Object.assign(make("input", ""), { type: "range", min, max, step: schritt, value: Math.min(max, Math.max(min, wert)), ariaLabel: label });
+		const o = make("output", "", text(+r.value));
+		r.oninput = () => o.textContent = text(+r.value);
+		return [r, o];
+	};
+	/* Allgemein */
+	const name = Object.assign(make("input", ""), { value: c?.name || newname(k.titel || k.name).slice(0, 30), maxLength: 30, ariaLabel: "Name in deiner Übersicht" });
+	const notiz = Object.assign(make("textarea", "notiz"), { value: c?.notiz || "", maxLength: 500, rows: 3, placeholder: "wofür sie da ist, Passwörter nicht", ariaLabel: "Beschreibung" });
+	const [bildwahl, bildchen] = logowahl({ os: "libvirt", logo: c?.logo || (k.os === "windows" ? "windows" : "tux") });
+	const [auto, autoL] = haken(k.autostart, "startet mit dem PC (libvirt)");
+	/* System */
+	const ramhoch = Math.max(k.mem, (d.ram || 4096) - 1024);
+	const [mem, memtext] = regler(k.mem, 512, ramhoch, 512, mb, "Arbeitsspeicher");
+	const hp = d.hugepages || {};
+	const [huge, hugeL] = haken(k.hugepages, "aus Hugepages (2 MB-Seiten, schneller, fest reserviert)");
+	const [cpus, cpustext] = regler(k.cpus, 1, d.kerne || k.cpus, 1, n => n + (n > 1 ? " Kerne" : " Kern"), "Prozessorkerne");
+	const pinwerte = Object.values(k.pins).map(Number).filter(n => !isNaN(n));
+	const pinjetzt = pinwerte.length ? `${bereiche(pinwerte)} fest` + (k.emulator ? `, QEMU selbst auf ${k.emulator}` : "") : "aus";
+	const pinliste = Object.assign(make("input", "kurz"), { value: pinwerte.length ? bereiche(pinwerte) : "", placeholder: "z. B. 0-15", maxLength: 60, hidden: true, ariaLabel: "Kerne für das Pinning" });
+	const pinart = wahl([["lassen", `so lassen (${pinjetzt})`], ["auto", "automatisch: ganze Kerne, die schnellsten zuerst, QEMU selbst auf den übrigen"], ["aus", "aus, das System verteilt sie"], ["liste", "auf diese Kerne:"]], "lassen", "CPU-Pinning",
+		() => { pinliste.hidden = pinart.value !== "liste"; });
+	cpus.addEventListener("input", () => { if (+cpus.value !== k.cpus && pinwerte.length && pinart.value === "lassen") { pinart.value = "auto"; pinliste.hidden = true; } });
+	/* Platten: die da sind (bleiben, Controller, Cache), dazu neue oder vorhandene */
+	const platten = k.platten.filter(p => p.art === "disk").map(p => ({ ...p, raus: false, neubus: p.bus, neucache: p.cache }));
+	const neue = [], plattenbox = make("div", "lvplatten");
+	const busse = [["virtio", "virtio (schnell, Windows braucht den Treiber)"], ["sata", "SATA (geht überall)"]];
+	const zeichnePlatten = () => plattenbox.replaceChildren(...platten.map(p => {
+		const [raus, rausL] = haken(p.raus, "herausnehmen (die Datei bleibt liegen)");
+		raus.onchange = () => { p.raus = raus.checked; };
+		const bus = wahl(busse, p.neubus, "Controller", () => { p.neubus = bus.value; });
+		const cache = wahl([["", "Vorgabe"], ["none", "ohne Cache des PCs (für SSDs)"], ["writeback", "mit Cache des PCs (schnell)"]], p.neucache, "Cache", () => { p.neucache = cache.value; });
+		return make("div", "lvplatte", make("b", "", p.ziel), " ", make("code", "", p.datei), make("br"), klein(`${p.mb ? mb(p.mb) : "?"}, belegt ${p.belegt !== undefined ? mb(p.belegt) : "?"}, ${p.format || "?"}${p.boot === 1 ? ", startet davon" : ""}`),
+			make("br"), bus, " ", cache, " ", rausL);
+	}), ...neue.map((p, n) => make("div", "lvplatte neu", make("b", "", "neu"), " ", p.datei ? make("code", "", p.datei) : `leer, ${mb(p.gb * 1024)}`, " · ", busse.find(([v]) => v === p.bus)[0], " ",
+		button("✕", () => { neue.splice(n, 1); zeichnePlatten(); }, "leise"))));
+	zeichnePlatten();
+	const groesse = wahl([16, 32, 64, 128, 256, 512, 1024, 2048].map(g => [String(g), mb(g * 1024)]), "128", "Größe der neuen Platte");
+	const neubus = wahl(busse, "virtio", "Controller der neuen Platte");
+	const auswahlbox = make("div", "lvauswahl");
+	const vorhandene = button("Vorhandene Platte …", () => plattenwahl(auswahlbox, p => { neue.push({ datei: p.pfad, bus: neubus.value }); zeichnePlatten(); }, k.platten.map(p => p.datei)), "leise");
+	/* Geraete: PCI und USB, mit dem, was dem PC dann fehlt */
+	const pcisoll = new Set(k.pci), usbsoll = new Set(k.usb);
+	const ARTEN = ["Grafik", "Ton", "USB", "Netz", "Funk", "Speicher", "Sonstiges"];
+	const pcibox = make("div", "lvgeraete", ...ARTEN.flatMap(art => {
+		const l = d.pci.filter(g => g.art === art);
+		return l.length ? [make("h5", "", art === "USB" ? "USB-Controller" : art === "Netz" ? "Netzwerk" : art), ...l.map(g => {
+			const [b, bL] = haken(pcisoll.has(g.adresse), "", g.gesperrt && !pcisoll.has(g.adresse));
+			b.onchange = () => {
+				if (b.checked) pcisoll.add(g.adresse); else pcisoll.delete(g.adresse);
+				for (const x of g.mitglieder) {                    /* dieselbe IOMMU-Gruppe geht nur zusammen */
+					const y = pcibox.querySelector(`[data-adresse="${x}"] input`);
+					if (y && y.checked !== b.checked && !y.disabled) { y.checked = b.checked; if (b.checked) pcisoll.add(x); else pcisoll.delete(x); }
+				}
+			};
+			const z = make("div", "lvgeraet" + (g.gesperrt ? " gesperrt" : g.warnung ? " warnung" : ""), bL, make("b", "", g.name), " ", make("code", "", g.adresse),
+				klein(` ${g.treiber || "ohne Treiber"}, IOMMU-Gruppe ${g.gruppe || "?"}`), ...(g.warnung ? [make("br"), klein(g.warnung)] : []));
+			z.dataset.adresse = g.adresse;
+			return z;
+		})] : [];
+	}), ...k.pci.filter(a => !d.pci.some(g => g.adresse === a)).map(a => make("div", "lvgeraet warnung", haken(true, a)[1], klein(" steckt in der VM, fehlt aber am PC"))));
+	const usbbox = make("div", "lvgeraete", ...d.usb.map(u => {
+		const [b, bL] = haken(usbsoll.has(u.id), "");
+		b.onchange = () => { if (b.checked) usbsoll.add(u.id); else usbsoll.delete(u.id); };
+		return make("div", "lvgeraet", bL, make("b", "", u.name || u.id), " ", make("code", "", u.id), ...(k.pci.includes(u.pci) ? [klein(` hängt am durchgereichten Controller ${u.pci}, gehört ihr so oder so`)] : []));
+	}));
+	/* Anzeige, Ton, Netz */
+	const video = wahl([["none", "keine: das Bild kommt nur an der durchgereichten Grafikkarte"], ["virtio", "virtio (passt sich dem Fenster an, Windows: Treiber von virtio-win)"], ["qxl", "QXL (Spice)"], ["vga", "VGA"], ["bochs", "Bochs (UEFI)"], ["cirrus", "Cirrus (sehr alt)"]], k.video || "none", "Grafikkarte");
+	const [vnc, vncL] = haken(k.vnc, "Bild in dieser Seite (VNC, nur auf diesem PC, 127.0.0.1)");
+	const ton = wahl([["ich9", "Intel HD Audio (ICH9)"], ["ich6", "Intel HD Audio (ICH6)"], ["ac97", "AC'97"], ["usb", "USB-Audio"], ["none", "keine"]], k.ton[0] || "none", "Soundkarte");
+	const netzsoll = new Set(k.netz.map(n => n.mac)), netzneu = [];
+	const netzbox = make("div", "lvgeraete");
+	const zeichneNetz = () => netzbox.replaceChildren(...k.netz.map(n => {
+		const [b, bL] = haken(netzsoll.has(n.mac), "");
+		b.onchange = () => { if (b.checked) netzsoll.add(n.mac); else netzsoll.delete(n.mac); };
+		return make("div", "lvgeraet", bL, make("b", "", { network: "Netz", bridge: "Brücke", direct: "direkt", user: "QEMU-NAT" }[n.art] || n.art), " ", n.quelle, " · ", n.model || "?", " ", make("code", "", n.mac));
+	}), ...netzneu.map((n, j) => make("div", "lvgeraet", make("b", "", "neu"), ` Netz ${n.quelle} · ${n.model} `, button("✕", () => { netzneu.splice(j, 1); zeichneNetz(); }, "leise"))));
+	zeichneNetz();
+	const netzwahl = wahl((d.netze || []).map(n => [n, n === "default" ? "default (NAT über den PC)" : n]), (d.netze || []).includes("default") ? "default" : (d.netze || [])[0] || "default", "Netz");
+	const netzmodel = wahl([["virtio", "virtio"], ["e1000e", "Intel e1000e (Windows ohne Treiber)"]], "virtio", "Netzwerkkarte");
+	const bereiche_ = {
+		Allgemein: teil("Allgemein",
+			["Name", name, klein(" so heißt sie in deiner Übersicht")],
+			["Logo", bildwahl, " ", bildchen],
+			["Beschreibung", notiz],
+			["Im Virtual Machine Manager", make("b", "", k.name), make("br"), klein("UUID " + k.uuid)],
+			["Zustand", LVZUSTAND[k.zustand] || k.zustand || "?"],
+			["Autostart", autoL],
+			["Betrieb", "libvirt betreibt sie (qemu:///system)", klein(" und macht dabei, was root braucht: durchgereichte Geräte vom PC lösen und zurückgeben, Hugepages, Hooks, Rechte an den Platten. Sie bleibt im Virtual Machine Manager, Änderungen hier landen in ihrem XML, vorher sichert das Hilfsprogramm den alten Stand.")]),
+		System: teil("Hauptplatine und Prozessor",
+			["Arbeitsspeicher", mem, " ", memtext, klein(` von ${mb(d.ram || 0)} deines PCs`), nachher],
+			["Hugepages", hugeL, make("br"), klein(`Frei gerade: ${mb(hp.frei || 0)}. Sie müssen vor dem Start bereitstehen (vm.nr_hugepages, etwa per Hook in /etc/libvirt/hooks/qemu), sonst startet sie nicht.`), nachher],
+			["Prozessoren", cpus, " ", cpustext, klein(` von ${d.kerne} Threads deines PCs`), nachher],
+			["CPU-Pinning", pinart, " ", pinliste, make("br"), klein("Feste Kerne für Spiele: jeder Kern der VM auf einem eigenen des PCs (vcpupin), QEMU selbst auf den anderen (emulatorpin)."), nachher],
+			["Topologie", `1 Sockel, ${k.kerne || k.cpus} Kerne, ${k.threads} Thread(s) je Kern`, klein(" (folgt den Kernen und dem Pinning)")],
+			["CPU", ...fest(k.cpu || "Vorgabe", k.cpu === "host-passthrough" ? "wie der Prozessor des PCs" : "")],
+			["Chipsatz", ...fest(k.maschine || "?", "fest")],
+			["Firmware", ...fest(k.firmware === "uefi" ? "UEFI" + (k.sicher ? " mit Secure Boot" : "") : "BIOS", "fest: ein installiertes System startet nur mit der Firmware, mit der es installiert wurde")],
+			["TPM 2.0", ...fest(k.tpm ? "ja" : "nein", k.tpm ? "sein Inhalt (BitLocker, Windows Hello) liegt bei libvirt" : "")],
+			["Hyper-V", ...fest(k.hyperv ? "an" : "aus", k.hyperv ? "Optimierungen für Windows" : "")],
+			["Watchdog", k.watchdog.join(", ") || "keiner"], ["Eingabe", k.eingaben.join(", ") || "–"]),
+		Platten: teil("Platten",
+			["Platten", plattenbox],
+			["Neue Platte", groesse, " ", neubus, " ", button("Hinzufügen", () => { neue.push({ gb: +groesse.value, bus: neubus.value }); zeichnePlatten(); }, "leise"), make("br"),
+				klein("Liegt dann im Speicher-Pool ihrer ersten Platte, wächst mit dem Inhalt. Windows richtet sie in der Datenträgerverwaltung ein."), nachher],
+			["Vorhandene Platte", vorhandene, auswahlbox, nachher],
+			...k.platten.filter(p => p.art !== "disk").map(p => [p.art === "cdrom" ? "CD-Laufwerk" : p.art, p.datei ? make("code", "", p.datei) : "leer", klein(` ${p.ziel} (${p.bus})`)])),
+		Geräte: teil("Geräte durchreichen",
+			["PCI", klein("Ein Gerät gehört dann ganz der VM, solange sie läuft. libvirt löst es beim Start vom PC und gibt es danach zurück."), pcibox, nachher],
+			["USB", klein("Einzelne USB-Geräte. Ist ihr Controller durchgereicht, gehören sie ihr ohnehin."), usbbox, nachher]),
+		Anzeige: teil("Anzeige",
+			["Grafikkarte", video, nachher],
+			["In dieser Seite", vncL, make("br"), klein("Die Spice-Anzeige für den Virtual Machine Manager bleibt daneben. Mit „keine“ Grafikkarte zeigt die Seite nur, wo die VM zu sehen ist."), nachher],
+			["Anzeigen jetzt", k.grafik.join(", ") || "keine"]),
+		Audio: teil("Audio",
+			["Soundkarte", ton, nachher],
+			["Ausgabe", "so, wie libvirt sie eingestellt hat", klein(" (am PC selbst, nicht über diese Seite)")]),
+		Netzwerk: teil("Netzwerk",
+			["Netzwerkkarten", netzbox, ...(k.netz.length ? [] : [klein("Keine von QEMU. Steckt eine Netzwerkkarte des PCs in ihr (Geräte), hat sie darüber Netz.")])],
+			["Hinzufügen", netzwahl, " ", netzmodel, " ", button("Hinzufügen", () => { netzneu.push({ quelle: netzwahl.value, model: netzmodel.value }); zeichneNetz(); }, "leise"), nachher]),
+		Speicherort: teil("Speicherort",
+			...k.platten.map(p => [p.ziel, make("code", "", p.datei || "leer")]),
+			["Sicherungen", make("code", "", (i.ordner || "~/glappa-vms") + sep + "libvirt"), make("br"), klein("Vor jeder Änderung der alte Stand ihres XML. Zurück damit: virsh -c qemu:///system define DATEI")]),
+	};
+	const seiten = Object.fromEntries(LVBEREICHE.map(b => [b, make("div", "bereich", ...bereiche_[b])]));
+	const leiste = make("nav", "bereiche", ...LVBEREICHE.map(b => Object.assign(button(b, () => zeige(b)), { ariaLabel: b })));
+	function zeige(b) {
+		for (const [n, el] of Object.entries(seiten)) el.hidden = n !== b;
+		for (const x of leiste.children) x.classList.toggle("an", x.textContent === b);
+	}
+	const msg = make("p", "msg");
+	const los = button(neu ? "Übernehmen" : "Speichern", async () => {
+		const a = {}, sag = t => { msg.textContent = t; note(t); };
+		if (+mem.value !== k.mem) a.mem = +mem.value;
+		if (huge.checked !== k.hugepages) a.hugepages = huge.checked;
+		if (+cpus.value !== k.cpus) a.cpus = +cpus.value;
+		if (pinart.value === "liste") {
+			const l = pinliste.value.replace(/\s+/g, "");
+			if (!/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(l)) { zeige("System"); return sag("Kerne wie 0-15 oder 2,4,6."); }
+			a.pin = l;
+		} else if (pinart.value !== "lassen") a.pin = pinart.value;
+		if (platten.some(p => p.raus || p.neubus !== p.bus || p.neucache !== p.cache)) a.platten = platten.filter(p => !p.raus).map(p => ({ ziel: p.ziel, bus: p.neubus, cache: p.neucache }));
+		if (neue.length) a.neu = neue;
+		if (platten.every(p => p.raus) && !neue.length && platten.length) { zeige("Platten"); return sag("Ohne Platte startet sie nicht mehr."); }
+		const gleich = (x, y) => x.size === y.length && y.every(v => x.has(v));
+		if (!gleich(pcisoll, k.pci)) a.pci = [...pcisoll];
+		if (!gleich(usbsoll, k.usb)) a.usb = [...usbsoll];
+		if (video.value !== (k.video || "none")) a.video = video.value;
+		if (vnc.checked !== k.vnc) a.vnc = vnc.checked;
+		if (ton.value !== (k.ton[0] || "none")) a.ton = ton.value;
+		if (!gleich(netzsoll, k.netz.map(n => n.mac))) a.netz = [...netzsoll];
+		if (netzneu.length) a.netzneu = netzneu;
+		if (auto.checked !== k.autostart) a.autostart = auto.checked;
+		const warn = [...pcisoll].filter(x => !k.pci.includes(x)).map(x => d.pci.find(g => g.adresse === x)).filter(g => g?.warnung).map(g => `${g.name}: ${g.warnung}`);
+		if (warn.length && !confirm("Neu durchgereicht:\n\n" + warn.join("\n\n") + "\n\nTrotzdem?")) return;
+		if (a.video === "none" && !pcisoll.size && !confirm("Ohne Grafikkarte und ohne durchgereichte Karte hat die VM gar kein Bild. Trotzdem?")) return;
+		los.disabled = true;
+		sag(neu ? "Übernehme …" : "Speichere …");
+		const karte = { name: name.value.trim() || k.name, logo: bildwahl.value, notiz: notiz.value.trim() };
+		const r = await turbo.schick("libvirt", neu ? { was: "uebernehmen", uuid: k.uuid, id: newid(), karte, aenderung: a } : { was: "aendern", id: c.id, aenderung: a, karte }).catch(e => ({ fehler: e.message }));
+		los.disabled = false;
+		if (r.fehler) return sag((r.kennung ? `Fehler ${r.kennung}: ` : "") + r.fehler);
+		msg.textContent = "";
+		if (neu) {
+			const x = { id: r.ok };
+			for (const n of KARTE) if (r.karte[n] !== undefined) x[n] = r.karte[n];
+			x.name = newname(String(x.name).slice(0, 30));
+			keep(x);
+			show(null);
+			note(`„${x.name}“ steht jetzt in deiner Übersicht. Ein Klick schaltet sie ein, libvirt macht den Rest.`);
+		} else {
+			for (const n of ["mem", "cpus", "disk", "logo", "notiz"]) if (r.karte?.[n] !== undefined) c[n] = r.karte[n];
+			setname(c, karte.name);
+			keep(c);
+			show(on.has(c.id) ? c.id : null);
+			note(r.an && r.geaendert ? `Gespeichert. Die Hardware gilt ab dem nächsten Einschalten von „${c.name}“.` : "Gespeichert.");
+		}
+		draw();
+	});
+	const box = make("div", "vmdaten vbox", leiste, make("div", "seiten", ...Object.values(seiten)));
+	sheet(neu ? "ÜBERNEHMEN" : "BEARBEITEN", neu ? `„${k.name}“ aus dem Virtual Machine Manager. Stell ein, was sich ändern soll, oder übernimm sie so, wie sie ist.` : `„${c.name}“: was in ihr steckt, so wie im Virtual Machine Manager.`,
+		box, msg, make("div", "knoepfe", los, button("Zurück", zurueck, "leise")));
+	zeige(LVBEREICHE.includes(auf) ? auf : "Allgemein");
+}
+/* [16, 17, 18, 19, 22] -> "16-19, 22" */
+const bereiche = l => [...new Set(l)].sort((a, b) => a - b).reduce((o, n) => { const x = o.at(-1); if (x && n === x[1] + 1) x[1] = n; else o.push([n, n]); return o; }, []).map(([a, b]) => b > a ? `${a}-${b}` : String(a)).join(",");
+/* Eine vorhandene Platte aussuchen: was das Hilfsprogramm auf dem PC findet (libvirt-Pools, eigener Ordner), oder ein Pfad.
+ * box: wohin die Liste kommt, nimm(platte), aus: Pfade, die nicht in Frage kommen. lesbar: nur, was QEMU als dein Benutzer darf
+ * (fuer die eigenen VMs, libvirt darf alles). */
+async function plattenwahl(box, nimm, aus = [], lesbar = false) {
+	box.replaceChildren(make("small", "", "Suche Platten auf deinem PC …"));
+	const r = await turbo.schick("platten", { was: "suchen" }).catch(e => ({ fehler: e.message }));
+	if (r.fehler || !r.geht) return box.replaceChildren(make("small", "", r.fehler || "Vorhandene Platten gehen nur, wo Linux selbst auf dem Rechner läuft."));
+	const pfad = Object.assign(make("input", ""), { placeholder: "/pfad/zur/platte.qcow2", ariaLabel: "Pfad der Platte", spellcheck: false });
+	const liste = r.platten.filter(p => !aus.includes(p.pfad)).map(p => {
+		const nein = lesbar && !p.lesbar;
+		const b = button("", () => { box.replaceChildren(); nimm(p); }, "leise lvwahl");
+		b.disabled = nein;
+		b.append(make("code", "", p.pfad), make("small", "", ` ${mb(p.mb)}, belegt ${mb(p.belegt)}, ${p.format} · ${p.wo}` + (p.vm ? ` · steckt in „${p.vm}“` : "") +
+			(nein ? " · gehört nicht dir: übernimm die ganze VM (Neue VM, „Aus dem Virtual Machine Manager“)" : "")));
+		return b;
+	});
+	box.replaceChildren(...(liste.length ? liste : [make("small", "", "Keine gefunden.")]),
+		make("div", "felder", pfad, button("Diese nehmen", () => { const p = pfad.value.trim(); if (!p.startsWith("/")) return note("Den ganzen Pfad, mit / vorn."); box.replaceChildren(); nimm({ pfad: p }); }, "leise"), button("Abbrechen", () => box.replaceChildren(), "leise")));
 }
 /* ── Die VM auf dem Glappa-Server (server.js) ── */
 /* Sie ist mit einem Passkey gesichert: nach einem Klick fragt er nach PIN, Fingerabdruck oder Gesicht */
@@ -1970,8 +2290,9 @@ function einrichten(os, eigen) {
 	const wahl = (text, werte, jetzt, zeig) => { const s = Object.assign(make("select", ""), { ariaLabel: text }); if (!werte.includes(jetzt)) werte = [...werte, jetzt].sort((a, b) => a - b); for (const v of werte) s.append(Object.assign(make("option", "", zeig(v)), { value: v, selected: v === jetzt })); return [s, make("label", "wert", make("span", "", text), s)]; };
 	const teil = (titel, ...k) => make("fieldset", "", make("legend", "", titel), ...k);
 
-	const datei = eigen && (eigen.iso || eigen.file.name), stamm = datei?.replace(/\.[^.]*$/, "").slice(0, 26).replace(/[-_. ]+(x86[-_]?6?4?|amd64)?$/i, "");
-	const name = feld("text", "Name", newname(fenster ? (/win(dows)?[ _.-]?11|2[2-6]\d{3}\./i.test(datei) ? "Windows 11" : /win(dows)?[ _.-]?10|19\d{3}\./i.test(datei) ? "Windows 10" : "Windows")
+	const vonplatte = !!eigen?.platte;            /* Windows ist schon installiert, auf einer Platte, die es gibt: kein ISO */
+	const datei = eigen && (eigen.iso || eigen.file?.name), stamm = datei?.replace(/\.[^.]*$/, "").slice(0, 26).replace(/[-_. ]+(x86[-_]?6?4?|amd64)?$/i, "");
+	const name = feld("text", "Name", newname(fenster ? (/win(dows)?[ _.-]?11|2[2-6]\d{3}\./i.test(datei || "") ? "Windows 11" : /win(dows)?[ _.-]?10|19\d{3}\./i.test(datei || "") ? "Windows 10" : "Windows")
 		: stamm || (tor ? "Anonymes Linux" : s.name)));
 	name.maxLength = 30;
 	/* Windows: Grafikkarte durchreichen und feste Kerne gleich hier (dasselbe wie unter Bearbeiten, System und Anzeige) */
@@ -2002,6 +2323,49 @@ function einrichten(os, eigen) {
 	const user = feld("text", "Benutzername", "user"), upw = feld("password", "Passwort (freiwillig)");
 	const [sudo, sudoL] = haken("Darf Programme installieren und alles ändern (sudo)", true), [anmelden, anmeldenL] = haken("Beim Start nach dem Passwort fragen", false);
 	upw.oninput = () => { anmelden.disabled = !upw.value; if (!upw.value) anmelden.checked = false; };
+	/* Platten (nur auf dem PC): Windows waehlt seine Systemplatte, neu oder vorhanden (etwa aus VirtualBox, dann mit Controller
+	 * und Firmware, mit denen es installiert ist). Dazu weitere Platten, neue (liegen bei der VM) oder vorhandene (bleiben, wo sie
+	 * sind). Vorhandene sucht das Hilfsprogramm (plattenwahl), nehmen kann eine eigene VM nur, was QEMU als dein Benutzer darf. */
+	const kannplatten = !!i && !i.wsl && i.system !== "windows" && (i.werkzeuge || 0) >= 6;
+	const [sysneu, sysneuL] = haken("Neue Platte", !vonplatte, "systemplatte"), [sysalt, sysaltL] = haken("Vorhandene Platte, Windows ist darauf schon installiert", vonplatte, "systemplatte");
+	const sysgross = wahl("Größe", [32, 64, 128, 256, 512, 1024].map(g => g << 10), 128 << 10, v => "bis " + mb(v))[0];
+	const SYSBUS = [["virtio", "virtio (aus einer KVM-VM)"], ["sata", "SATA (aus VirtualBox, VMware, Hyper-V)"]];
+	const sel = (werte, jetzt, label) => { const s = Object.assign(make("select", ""), { ariaLabel: label }); for (const [v, t] of werte) s.append(Object.assign(make("option", "", t), { value: v, selected: v === jetzt })); return s; };
+	let system = null;                            /* { pfad, mb, format } */
+	const sysbus = sel(SYSBUS, "virtio", "Controller der Systemplatte"), sysfw = sel([["uefi", "UEFI (Windows 11, neuere Windows 10)"], ["bios", "BIOS (ältere Windows 10)"]], "uefi", "Firmware");
+	const syswahl = make("div", "lvauswahl"), sysinfo = make("div", "platte");
+	const sysbutton = button("Platte aussuchen …", () => plattenwahl(syswahl, p => { system = p; sysbus.value = /vdi|vmdk|vhdx|vpc/.test(p.format || "") ? "sata" : "virtio"; plattenzeigen(); }, weitere.filter(p => p.pfad).map(p => p.pfad), true), "leise");
+	const sysalle = make("div", "platten");
+	const weitere = [], weiterebox = make("div", "platten"), weiterwahl = make("div", "lvauswahl");
+	const wgross = wahl("Größe", [8, 16, 32, 64, 128, 256, 512, 1024].map(g => g << 10), 64 << 10, v => mb(v))[0];
+	const wbus = sel([["virtio", "virtio"], ["sata", "SATA"]], fenster ? "sata" : "virtio", "Controller");
+	const plattenzeigen = () => {
+		sysalle.replaceChildren(...(!fenster ? [] : sysneu.checked ? [make("div", "platte", sysgross, make("small", "", "Die Platte belegt nur, was drin ist."))]
+			: [make("div", "platte", ...(system ? [make("code", "", system.pfad), make("small", "", `${system.mb ? mb(system.mb) + ", " : ""}${system.format || ""}. Sie bleibt, wo sie ist, und bleibt auch beim Löschen der VM liegen.`)] : [make("small", "", "Noch keine ausgesucht.")]),
+				sysbutton, make("label", "wert", make("span", "", "Controller"), sysbus), make("label", "wert", make("span", "", "Firmware"), sysfw),
+				make("small", "", "So, wie Windows installiert wurde, sonst startet es nicht. Sie bekommt einen neuen TPM-Chip: war BitLocker an, fragt Windows einmal nach dem Wiederherstellungsschlüssel. Ist es eine VM im Virtual Machine Manager, übernimm sie besser dort: Neue VM, „Aus dem Virtual Machine Manager“.")), syswahl]));
+		weiterebox.replaceChildren(...weitere.map((p, n) => make("div", "platte", make("b", "", `Platte ${n + 2}`), p.pfad ? make("code", "", p.pfad) : `neu, bis ${mb(p.gb << 10)}`, p.bus === "sata" ? "SATA" : "virtio",
+			button("✕", () => { weitere.splice(n, 1); plattenzeigen(); }, "leise"))));
+		kontoteil.hidden = !fenster || !sysneu.checked;
+	};
+	for (const x of [sysneu, sysalt]) x.onchange = () => { plattenzeigen(); lage(); };
+	const plattenteil = kannplatten ? [teil("Platten", ...(fenster ? [make("div", "zeile", sysneuL, sysaltL), sysalle] : []), weiterebox,
+		make("div", "zeile", make("label", "wert", make("span", "", "Weitere Platte"), wgross), make("label", "wert", make("span", "", "Controller"), wbus),
+			button("Neue dazu", () => { weitere.push({ name: Date.now().toString(36).slice(-6), gb: +wgross.value >> 10, bus: wbus.value }); plattenzeigen(); }, "leise"),
+			button("Vorhandene dazu …", () => plattenwahl(weiterwahl, p => { weitere.push({ pfad: p.pfad, bus: wbus.value }); plattenzeigen(); }, [system?.pfad, ...weitere.map(p => p.pfad)].filter(Boolean), true), "leise")),
+		weiterwahl, make("small", "", fenster ? "Weitere Platten richtet Windows in der Datenträgerverwaltung ein. Für virtio braucht es den Treiber von der Treiber-CD, SATA geht gleich." : "Weitere Platten richtest du im System ein (Linux: GParted oder Laufwerke)."))] : [];
+	/* Windows: das Konto gleich hier, dann fragt das Setup nicht nach einem Microsoft-Konto */
+	const [klokal, klokalL] = haken("Lokales Konto, gleich hier", true, "konto", "Das Setup fragt dann nicht nach einem Microsoft-Konto. Administrator auf dieser VM.");
+	const [kms, kmsL] = haken("Im Setup selbst anlegen", false, "konto", "auch mit Microsoft-Konto (Windows 11 will dafür Internet)");
+	const kname = feld("text", "Benutzername"), kpw = feld("password", "Passwort (freiwillig)"), kpw2 = feld("password", "Nochmal");
+	const krechner = feld("text", "Name des PCs (freiwillig)", "");
+	kname.maxLength = 20; krechner.maxLength = 15;
+	const [kauto, kautoL] = haken("Automatisch anmelden", false);
+	const kfelder = make("div", "felder", kname, kpw, kpw2, krechner);
+	const kontoteil = teil("Dein Konto", klokalL, kfelder, kautoL, kmsL);
+	for (const x of [klokal, kms]) x.onchange = () => { kfelder.hidden = kautoL.hidden = !klokal.checked; };
+	kontoteil.hidden = !fenster || vonplatte;
+	plattenzeigen();
 	/* Hardware: haengt davon ab, wo sie laeuft */
 	const geraet = make("div", "werte");
 	let mem, cpus, disk, los;
@@ -2012,7 +2376,7 @@ function einrichten(os, eigen) {
 			[mem, teile[0]] = wahl("Arbeitsspeicher", klein ? [64, 128, 256, 512, 1024, 2048, 3072] : turbo.RAM(i), klein ? (/win|dos/i.test(datei) ? 512 : 2048)
 				: fenster ? Math.min(s.mem, Math.max(...turbo.RAM(i))) : !eigen && s.mem || turbo.speicher(i), mb);
 			[cpus, teile[1]] = wahl("Kerne", Array.from({ length: i.kerne }, (_, k) => k + 1), Math.min(i.kerne, klein ? (/win|dos/i.test(datei) ? 1 : 2) : s.cpus || turbo.kerne(i)), n => n + (n > 1 ? " Kerne" : " Kern"));
-			if (!weg.checked) [disk, teile[2]] = wahl("Platte", [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : fenster ? 128 << 10 : 64 << 10, v => "bis " + mb(v));
+			if (!weg.checked && !fenster) [disk, teile[2]] = wahl("Platte", [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : 64 << 10, v => "bis " + mb(v));
 		} else {
 			const q = s.engine === "qemu";
 			[mem, teile[0]] = wahl("Arbeitsspeicher", q ? RAM64 : RAM32, s.mem || 256, mb);
@@ -2031,9 +2395,12 @@ function einrichten(os, eigen) {
 			los.disabled = b64.checked && !i;
 		}
 		const kurz = weg.checked, krypto = aufpc() || !!crypto.subtle;   /* im Browser nur ueber https und localhost */
+		const daist = fenster && sysalt.checked;  /* eine vorhandene Platte laesst sich nicht nachtraeglich verschluesseln */
 		weg.disabled = !aufpc() && !!plattenbild;
-		zuL.hidden = kurz || tor || !krypto;
-		tresor.hidden = kurz || !zu.checked || !krypto;
+		zuL.hidden = kurz || tor || !krypto || daist;
+		tresor.hidden = kurz || !zu.checked || !krypto || daist;
+		datenteil.hidden = daist;
+		if (plattenteil[0]) plattenteil[0].hidden = !aufpc() || kurz;
 		los.textContent = tor && kurz ? "Starten" : "VM erstellen";
 		hw();
 	};
@@ -2041,12 +2408,15 @@ function einrichten(os, eigen) {
 	for (const x of [b64, b32, opc, obr, behalten, weg]) x.onchange = lage;
 	zu.onchange = () => { lage(); if (zu.checked) pw1.focus(); };
 	anmelden.disabled = true;
+	const datenteil = teil("Deine Daten", ...(fenster ? [] : [behaltenL, wegL]), zuL, tresor);
 	const form = make("form", "einrichten",
 		teil("Name", make("div", "felder", name)),
 		...(eigen && !fenster ? [teil("Dein System", make("div", "zeile", b64L, b32L), make("div", "zeile", opcL, obrL), ortmsg, ...(i ? [] : [button("Schnelle VMs einrichten", anleitung, "leise")]))] : []),
-		teil("Deine Daten", ...(fenster ? [] : [behaltenL, wegL]), zuL, tresor),
+		datenteil,
 		...(glappa ? [teil("Dein Benutzer", make("div", "felder", user, upw), sudoL, anmeldenL)] : []),
+		...(fenster ? [kontoteil] : []),
 		teil("Hardware", geraet),
+		...(!tor ? plattenteil : []),
 		...(fenster && i ? [teil("Leistung", make("label", "wert", make("span", "", "Grafikkarte"), kartewahl), kartenhinweis, ...freigeben, pinL)] : []),
 		msg, make("div", "knoepfe", los, button("Zurück", choose, "leise")));
 	form.onsubmit = async e => {
@@ -2057,17 +2427,29 @@ function einrichten(os, eigen) {
 		if (glappa && !/^[a-z_][a-z0-9_-]{0,31}$/.test(user.value)) return sag("Der Benutzername: kleine Buchstaben, Ziffern, - und _, vorne ein Buchstabe.");
 		const neu = { name: name.value.trim() || s.name, fluechtig: weg.checked, geheim, mem: +mem.value, cpus: cpus ? +cpus.value : undefined, disk: disk ? +disk.value : undefined, ...(eigen && { bit: b32.checked ? 32 : 64 }),
 			konto: glappa && { name: user.value, passwort: upw.value, sudo: sudo.checked, anmelden: anmelden.checked } };
-		if (!eigen) return aufpc() ? createfast(os, undefined, {}, neu) : create(os, geheim, neu);
+		if (fenster && sysalt.checked && !system) return sag("Such die Platte aus, auf der Windows ist (Platten, „Platte aussuchen …“).");
+		if (fenster && !kontoteil.hidden && klokal.checked) {
+			const n = kname.value.trim();
+			if (!/^[^"/\\[\]:;|=,+*?<>@%]{1,20}$/.test(n) || !n.replace(/[. ]/g, "")) return sag("Der Benutzername: bis 20 Zeichen, ohne \" / \\ [ ] : ; | = , + * ? < > @ %.");
+			if (kpw.value !== kpw2.value) return sag("Die beiden Passwörter für das Konto sind nicht gleich.");
+			if (krechner.value && (!/^[A-Za-z0-9-]{1,15}$/.test(krechner.value) || /^\d+$/.test(krechner.value))) return sag("Der Name des PCs: bis 15 Buchstaben, Ziffern und -, nicht nur Ziffern.");
+			neu.konto = { name: n, passwort: kpw.value, anmelden: kauto.checked, rechner: krechner.value };
+		}
+		if (fenster) neu.disk = system ? system.mb || 65536 : +sysgross.value;
+		const plattenhw = { ...(fenster && sysalt.checked && system && { system: system.pfad, bus: sysbus.value, firmware: sysfw.value, ...(system.format && system.format !== "qcow2" && { format: system.format }) }),
+			...(weitere.length && !weg.checked && { platten: weitere }) };
+		if (!eigen) return aufpc() ? createfast(os, undefined, {}, { ...neu, hw: plattenhw }) : create(os, geheim, neu);
 		if (!aufpc()) return einlegen(eigen.file, neu, null, geheim);
-		if (fenster) neu.hw = { ...(kartewahl.value && { durch: kartewahl.value }), ...(pin.checked && { pin: "auto" }) };
+		neu.hw = { ...plattenhw, ...(fenster && kartewahl.value && { durch: kartewahl.value }), ...(fenster && pin.checked && { pin: "auto" }) };
 		los.disabled = true;
 		try {
-			createfast(fenster ? "win64" : "iso64", eigen.iso || await turbo.hochladen(eigen.file, p => sag(`„${datei}“ kommt auf deinen PC … ${p}`)), face, neu);
+			createfast(fenster ? "win64" : "iso64", eigen.iso || (eigen.file ? await turbo.hochladen(eigen.file, p => sag(`„${datei}“ kommt auf deinen PC … ${p}`)) : undefined), face, neu);
 		} catch (e) { sag("Das ging nicht: " + e.message); los.disabled = false; }
 	};
 	lage();
 	sheet(fenster ? "WINDOWS EINRICHTEN" : eigen ? "EIGENES SYSTEM" : (tor ? "PRIVAT SURFEN" : s.name.toUpperCase()) + " EINRICHTEN",
-		fenster ? `Von „${datei}“. TPM 2.0, Secure Boot und die Treiber richtet das Hilfsprogramm selbst ein, im Setup wählst du nur Sprache, Edition und Platte.` : eigen ? `Von „${datei}“.` : s.text, form);
+		fenster ? (vonplatte ? "Von einer Platte, auf der Windows schon installiert ist (etwa aus VirtualBox oder einer anderen VM). TPM 2.0 und Secure Boot bekommt sie wie jede Windows-VM hier."
+			: `Von „${datei}“. TPM 2.0, Secure Boot und die Treiber richtet das Hilfsprogramm selbst ein, im Setup wählst du nur Sprache, Edition und Platte.`) : eigen ? `Von „${datei}“.` : s.text, form);
 	queueMicrotask(() => los.focus({ preventScroll: true }));
 }
 /* Eigenes System: ein Abbild aussuchen, vom PC oder eins, das das Hilfsprogramm schon hat */
@@ -2108,7 +2490,9 @@ function windows() {
 			["Bild", "so groß wie das Fenster, im Vollbild wie der Monitor: der Grafiktreiber kommt beim Setup mit"],
 			["Grafikkarte", i.wsl || i.system === "windows" ? "durchreichen geht nur, wo Linux selbst auf dem Rechner läuft" : "durchreichen: beim Einrichten oder später unter Bearbeiten"],
 			["CPU-Pinning", "ja, feste Kerne, die schnellsten zuerst"]].flatMap(([k, v]) => [make("dt", "", k), make("dd", "", v)])),
-		make("div", "knoepfe", button(da.length ? "Anderes ISO aussuchen …" : "ISO aussuchen …", () => f.click()), button("Zurück", choose, "leise")));
+		make("div", "knoepfe", button(da.length ? "Anderes ISO aussuchen …" : "ISO aussuchen …", () => f.click()),
+			...(i.system === "linux" && (i.werkzeuge || 0) >= 6 ? [button("Vorhandene Platte mit Windows …", () => einrichten("win64", { platte: true, face: { logo: "windows", bit: 64 } }), "leise")] : []),
+			...(i.libvirt ? [button("Aus dem Virtual Machine Manager …", uebernehmen, "leise")] : []), button("Zurück", choose, "leise")));
 }
 /* Was man fuer schnelle VMs braucht, Schritt fuer Schritt. Was schon da ist, bekommt einen Haken, und ist alles da, geht es
  * von selbst zurueck zur Auswahl. */
@@ -2931,7 +3315,7 @@ async function push(m, name, bytes) {
 	enter(m, "ls -l " + quote(name));
 }
 /* Nimmt diese VM Dateien an? Im Browser nur Glappa-Linux (32-Bit), auf dem PC alle ausser "Privat surfen". */
-const nimmt = m => m.ready && (m.rfb ? !privat(m.c) : m.emu && m.os !== "eigenes");
+const nimmt = m => m.ready && !lv(m.c) && (m.rfb ? !privat(m.c) : m.emu && m.os !== "eigenes");
 async function gib(m, files) {
 	files = [...files];
 	let r = {};
@@ -3031,6 +3415,16 @@ function restore() {
 }
 apps["vm-laden"] = restore;
 async function remove(c) {
+	if (lv(c)) {                              /* aus dem Virtual Machine Manager: nur hier weg, dort bleibt sie, mit Platten, und laeuft weiter */
+		if (!confirm(`„${c.name}“ aus dieser Übersicht nehmen? Im Virtual Machine Manager bleibt sie, mit allen Platten. Läuft sie, läuft sie weiter.`)) return;
+		const m = on.get(c.id);
+		if (m) { on.delete(c.id); m.rfb?.disconnect(); if (m.desk) { unmanage(m.desk); m.desk.el.remove(); } m.el.remove(); beschrifte(); changed(); }
+		const r = await turbo.schick("weg", { id: c.id });
+		if (r.fehler) return note("Entfernen ging nicht: " + r.fehler);
+		forget(c);
+		show(null, !win?.offen);
+		return leer.fill();
+	}
 	if (!confirm(`„${c.name}“ samt allen Dateien darin endgültig löschen?`)) return;
 	if (on.has(c.id)) await stop(on.get(c.id));
 	await ending.get(c.id);

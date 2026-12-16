@@ -25,6 +25,9 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
                                   karte: Name und Einstellungen der VM, liegen dann als ID.karte neben ihrer Platte. So
                                   zeigt sie auch ein anderer Browser oder eine andere Adresse in der Uebersicht (info).
   POST stopp  {"id", "hart"}      wie der Ein-Aus-Knopf am PC, hart: Stecker ziehen
+  POST libvirt {"was", ...}       VMs aus dem Virtual Machine Manager: liste, lesen, uebernehmen, aendern (lv_aendern). Sie bleiben
+                                  dort und libvirt betreibt sie weiter, start/stopp/werkzeug/bild gehen genauso wie bei den eigenen
+  POST platten {"was": "suchen"}  Platten-Abbilder auf diesem PC, die eine VM nehmen kann (vorhandene Platte, weitere Platten)
   POST weg    {"id"}              ihre Platte loeschen
   WS   bild?id=...                der Bildschirm (VNC) fuer noVNC
   WS   draht?id=...               Zeilen hin und her mit /etc/glappa/draht in der VM: damit steuert die Leiste
@@ -43,7 +46,9 @@ welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kern
 QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket. Die VM selbst kommt
 da nicht hin: ihr Netz geht durch einen Filter (FILTER, abschotten()), der diesen PC, die anderen VMs und das, was
 QEMUs NAT unter 10.0.2.2 auf 127.0.0.1 umlenkt, sperrt. Im Bearbeiten-Blatt (hw.lan) auch das lokale Netz."""
-import gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zlib
+import base64, gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zlib
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_text
 
 WIN = sys.platform == 'win32'
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
@@ -98,8 +103,8 @@ ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
         <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>cmd /c for %d in (C D E F G H I J K) do @for %n in (NetKVM Balloon vioserial viorng vioinput pvpanic qemufwcfg viogpudo) do @for %v in (w10 w11) do @if exist %d:\\%n\\%v\\amd64 pnputil /add-driver %d:\\%n\\%v\\amd64\\*.inf /install</Path></RunSynchronousCommand>
         <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c mkdir %WINDIR%\\Setup\\Scripts 2&gt;nul &amp; for %d in (C D E F G H I J K) do @if exist %d:\\glappa-treiber.cmd copy /y %d:\\glappa-treiber.cmd %WINDIR%\\Setup\\Scripts\\SetupComplete.cmd</Path></RunSynchronousCommand>
       </RunSynchronous>
-    </component>
-  </settings>
+    </component>{rechner}
+  </settings>{oobe}
 </unattend>
 '''
 # Liegt mit auf der Antwort-CD und wird zu SetupComplete.cmd: das startet Windows einmal am Ende des Setups, vor der ersten Anmeldung,
@@ -117,6 +122,40 @@ for %%d in (C D E F G H I J K L M) do (
 )
 :fertig
 '''.replace('\n', '\r\n')
+# Mit Konto (Windows einrichten, Dein Konto): ein lokales Konto (Administrator), das Setup fragt dann nicht nach einem
+# Microsoft-Konto. Das Passwort steht kodiert darin, wie es der System Image Manager schreibt (Base64 von UTF-16 mit "Password"
+# dahinter): das ist keine Verschluesselung, darum ist die Antwort-CD nur fuer den Benutzer lesbar und nach dem Setup weg.
+# Lizenz und Datenschutz fragt das Setup weiter selbst.
+KONTO = '''
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideLocalAccountScreen>true</HideLocalAccountScreen>
+      </OOBE>
+      <UserAccounts>
+        <LocalAccounts>
+          <LocalAccount wcm:action="add">
+            <Name>{name}</Name>
+            <DisplayName>{name}</DisplayName>
+            <Group>Administrators</Group>
+            <Password><Value>{passwort}</Value><PlainText>false</PlainText></Password>
+          </LocalAccount>
+        </LocalAccounts>
+      </UserAccounts>{anmelden}
+    </component>
+  </settings>'''
+ANMELDEN = '''
+      <AutoLogon>
+        <Enabled>true</Enabled>
+        <Username>{name}</Username>
+        <Password><Value>{passwort}</Value><PlainText>false</PlainText></Password>
+        <LogonCount>9999999</LogonCount>
+      </AutoLogon>'''
+RECHNER = '''
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <ComputerName>{rechner}</ComputerName>
+    </component>'''
 PRUEFUNG = '''
       <RunSynchronous>{befehle}
       </RunSynchronous>'''
@@ -730,6 +769,281 @@ class Tuer:
         self.sock.close()
 
 
+# ── VMs aus dem Virtual Machine Manager (libvirt) ──
+# Eine VM, die schon im Virtual Machine Manager steht, nimmt die Seite so, wie sie ist: libvirt betreibt sie weiter und macht als
+# root, was dieses Programm nicht darf (durchgereichte Geraete vom PC loesen und zurueckgeben, Hugepages, Hooks, Rechte an den
+# Platten, TPM, UEFI-Variablen). Dieses Programm sagt ihm nur, was es tun soll: virsh, ohne Passwort fuer jeden in der Gruppe
+# libvirt. Die Karte der Seite (ID.karte, ohne ID.qcow2) nennt die VM bei ihrer UUID. Aenderungen gehen in ihr XML (virsh define,
+# gepruefte Fassung), vorher liegt der alte Stand in ~/glappa-vms/libvirt/. Was nicht im Blatt steht, bleibt, wie es ist.
+LV_URI = os.environ.get('GLAPPA_LIBVIRT', 'qemu:///system')
+LV_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+LV_PCI = re.compile(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
+LV_AN = ('running', 'idle', 'paused', 'in shutdown', 'pmsuspended', 'blocked')
+for _p, _u in (('qemu', 'http://libvirt.org/schemas/domain/qemu/1.0'), ('libosinfo', 'http://libosinfo.org/xmlns/libvirt/domain/1.0')):
+    ET.register_namespace(_p, _u)
+EINHEIT = {'b': 1, 'bytes': 1, 'kb': 1000, 'k': 1024, 'kib': 1024, 'mb': 10 ** 6, 'm': 1 << 20, 'mib': 1 << 20, 'gb': 10 ** 9, 'g': 1 << 30,
+           'gib': 1 << 30, 'tb': 10 ** 12, 't': 1 << 40, 'tib': 1 << 40}
+# Geraete, die keine VM bekommt: Bruecken, Speichercontroller, Chipsatz-Kleinkram
+PCI_NIE = ('05', '06', '08', '0c05', '0c80', '11')
+PCI_ART = (('03', 'Grafik'), ('0403', 'Ton'), ('0401', 'Ton'), ('0c03', 'USB'), ('02', 'Netz'), ('0d', 'Funk'), ('01', 'Speicher'))
+PLATTEN_ENDUNG = ('.qcow2', '.img', '.raw', '.vdi', '.vmdk', '.vhdx', '.vhd')
+
+
+def virsh(*args, eingabe=None, zeit=30):
+    """virsh an libvirt (LV_URI). Liefert (ging, Ausgabe) oder (False, Fehlertext von libvirt)"""
+    try:
+        r = subprocess.run(['virsh', '-q', '-c', LV_URI, *args], input=eingabe, capture_output=True, text=True, timeout=zeit,
+                           env={**os.environ, 'LC_ALL': 'C'})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    if r.returncode == 0:
+        return True, r.stdout
+    return False, re.sub(r'(^|\n)error: ', ' ', (r.stderr or r.stdout or 'virsh ging nicht').strip()).strip()
+
+
+def lv_xml(dom, aktiv=False):
+    """Das XML einer VM: wie sie eingestellt ist, aktiv: wie sie gerade laeuft (mit Ports). None: gibt es nicht"""
+    ok, x = virsh('dumpxml', *([] if aktiv else ['--inactive']), dom)
+    try:
+        return ET.fromstring(x) if ok else None
+    except ET.ParseError:
+        return None
+
+
+def lv_zustand(dom):
+    """running, paused, in shutdown, shut off, crashed ... oder None (gibt es nicht, libvirt antwortet nicht)"""
+    ok, x = virsh('domstate', dom, zeit=10)
+    return x.strip() if ok else None
+
+
+def lv_mb(e):
+    """<memory unit='KiB'>25165824</memory> -> 24576"""
+    try:
+        return int(e.text) * EINHEIT.get((e.get('unit') or 'KiB').lower(), 1024) >> 20
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
+def pci_adr(a):
+    """<address domain='0x0000' bus='0x01' slot='0x00' function='0x0'/> -> 0000:01:00.0"""
+    try:
+        return f'{int(a.get("domain", "0"), 16):04x}:{int(a.get("bus"), 16):02x}:{int(a.get("slot"), 16):02x}.{int(a.get("function", "0"), 16):x}'
+    except (TypeError, ValueError, AttributeError):
+        return ''
+
+
+def bereiche(cpus):
+    """[16, 17, 18, 19, 22] -> '16-19,22'"""
+    out, cpus = [], sorted(set(cpus))
+    for c in cpus:
+        if out and c == out[-1][1] + 1:
+            out[-1][1] = c
+        else:
+            out.append([c, c])
+    return ','.join(f'{a}-{b}' if b > a else str(a) for a, b in out)
+
+
+def lv_kurz(x):
+    """Was in einer libvirt-VM steckt, fuer die Seite. Liest nur."""
+    d = x.find('devices')
+    d = d if d is not None else ET.Element('devices')
+    cpu, osx = x.find('cpu'), x.find('os')
+    topo = cpu.find('topology') if cpu is not None else None
+    loader = osx.find('loader') if osx is not None else None
+    uefi = osx is not None and (osx.get('firmware') == 'efi' or loader is not None and (loader.get('type') == 'pflash' or re.search(r'ovmf|edk2', loader.text or '', re.I)))
+    sicher = loader is not None and loader.get('secure') == 'yes' or osx is not None and any(
+        f.get('name') == 'secure-boot' and f.get('enabled') == 'yes' for f in osx.findall('firmware/feature'))
+    platten = []
+    for p in d.findall('disk'):
+        q, t, dr, b = p.find('source'), p.find('target'), p.find('driver'), p.find('boot')
+        q = q if q is not None else ET.Element('source')
+        platten.append({'art': p.get('device', 'disk'), 'ziel': t.get('dev', '') if t is not None else '', 'bus': t.get('bus', '') if t is not None else '',
+                        'datei': q.get('file') or q.get('dev') or (f'{q.get("pool")}/{q.get("volume")}' if q.get('volume') else ''),
+                        'format': dr.get('type', '') if dr is not None else '', 'cache': dr.get('cache', '') if dr is not None else '',
+                        'boot': int(b.get('order', 0)) if b is not None and (b.get('order') or '').isdigit() else 0, 'nurlesen': p.find('readonly') is not None})
+    usb, pci = [], []
+    for h in d.findall('hostdev'):
+        if h.get('type') == 'pci':
+            pci.append(pci_adr(h.find('source/address')))
+        elif h.get('type') == 'usb':
+            try:
+                usb.append(f'{int(h.find("source/vendor").get("id"), 16):04x}:{int(h.find("source/product").get("id"), 16):04x}')
+            except (AttributeError, TypeError, ValueError):
+                pass
+    netz = []
+    for n in d.findall('interface'):
+        q, m, mac = n.find('source'), n.find('model'), n.find('mac')
+        netz.append({'art': n.get('type', ''), 'quelle': next(iter(q.attrib.values()), '') if q is not None else '',
+                     'model': m.get('type', '') if m is not None else '', 'mac': mac.get('address', '') if mac is not None else ''})
+    video = d.find('video/model')
+    pins = {}
+    for v in x.findall('cputune/vcpupin'):
+        pins[v.get('vcpu', '')] = v.get('cpuset', '')
+    emu = x.find('cputune/emulatorpin')
+    os_id = ' '.join(e.get('id', '') for e in x.iter() if isinstance(e.tag, str) and e.tag.endswith('}os') and e.get('id'))
+    hyperv = x.find('features/hyperv') is not None
+    return {
+        'name': x.findtext('name', ''), 'uuid': x.findtext('uuid', ''), 'titel': x.findtext('title', ''), 'mem': lv_mb(x.find('memory')),
+        'cpus': int(x.findtext('vcpu', '1') or 1), 'threads': int(topo.get('threads', 1)) if topo is not None else 1,
+        'kerne': int(topo.get('cores', 0)) if topo is not None else 0, 'cpu': cpu.get('mode', '') if cpu is not None else '',
+        'pins': pins, 'emulator': emu.get('cpuset', '') if emu is not None else '', 'hugepages': x.find('memoryBacking/hugepages') is not None,
+        'maschine': osx.find('type').get('machine', '') if osx is not None and osx.find('type') is not None else '',
+        'firmware': 'uefi' if uefi else 'bios', 'sicher': bool(sicher), 'tpm': d.find('tpm') is not None, 'hyperv': hyperv,
+        'platten': platten, 'pci': [a for a in pci if a], 'usb': usb,
+        'video': video.get('type', '') if video is not None else '', 'grafik': [g.get('type', '') for g in d.findall('graphics')],
+        'vnc': any(g.get('type') == 'vnc' for g in d.findall('graphics')), 'ton': [s.get('model', '') for s in d.findall('sound')], 'netz': netz,
+        'os': 'windows' if 'win' in os_id or hyperv else 'linux' if re.search(r'linux|ubuntu|debian|fedora|mint|arch|opensuse|rhel|centos', os_id) else '',
+        'watchdog': [w.get('model', '') for w in d.findall('watchdog')], 'eingaben': [f'{e.get("type")} ({e.get("bus")})' for e in d.findall('input')],
+    }
+
+
+def lv_fehler(t):
+    """Was beim Start einer libvirt-VM schiefging, so dass man weiss, was zu tun ist. Der Text von libvirt steht dahinter."""
+    for muster, text in (
+            (r'hugepage|Cannot allocate memory|unable to map backing store|cannot allocate', 'Für ihren Arbeitsspeicher sind gerade nicht genug Hugepages frei. '
+             'Andere Programme schließen, ihr weniger Arbeitsspeicher geben, oder unter Bearbeiten, System, die Hugepages abschalten.'),
+            (r'vfio|iommu|in use|resource busy|not viable|Failed to setup container', 'Ein durchgereichtes Gerät lässt sich gerade nicht vom PC lösen. '
+             'Benutzt es noch eine andere VM oder ein Programm auf dem PC?'),
+            (r'write.? lock|is locked', 'Eine ihrer Platten benutzt gerade eine andere VM.'),
+            (r'Failed to connect socket|No such file or directory.*sock|libvirtd|virtqemud', 'libvirt läuft nicht: sudo systemctl start libvirtd'),
+            (r'Permission denied|authentication|not authorized', 'libvirt lässt dich nicht ran. Bist du in der Gruppe libvirt? (sudo usermod -aG libvirt $USER, dann neu anmelden)')):
+        if re.search(muster, t, re.I):
+            return f'{text} (libvirt: {t[:300]})'
+    return 'libvirt: ' + t[:400]
+
+
+def lies(pfad, vorgabe=''):
+    try:
+        with open(pfad, encoding='utf-8', errors='replace') as f:
+            return f.read().strip()
+    except OSError:
+        return vorgabe
+
+
+def belegte_platten():
+    """Block-Geraete, die dieser PC gerade selbst benutzt: eingehaengt, Auslagerung, unter LUKS, LVM oder RAID, samt der Platten darunter"""
+    belegt, B = set(), SYS + '/class/block'
+    for z in lies('/proc/mounts').splitlines() + lies('/proc/swaps').splitlines()[1:]:
+        g = z.split()[0] if z.split() else ''
+        if g.startswith('/dev/'):
+            belegt.add(os.path.basename(os.path.realpath(g)))
+    for n in os.listdir(B) if os.path.isdir(B) else []:
+        if os.listdir(f'{B}/{n}/holders') if os.path.isdir(f'{B}/{n}/holders') else []:
+            belegt.add(n)
+    neu = list(belegt)
+    while neu:
+        n = neu.pop()
+        unter = os.listdir(f'{B}/{n}/slaves') if os.path.isdir(f'{B}/{n}/slaves') else []
+        if os.path.exists(f'{B}/{n}/partition'):         # eine Partition: die Platte, auf der sie liegt
+            unter.append(os.path.basename(os.path.dirname(os.path.realpath(f'{B}/{n}'))))
+        for u in unter:
+            if u not in belegt:
+                belegt.add(u)
+                neu.append(u)
+    return belegt
+
+
+def pci_geraete():
+    """Die PCI-Geraete dieses Rechners, die eine VM ganz bekommen kann (ohne Bruecken und Chipsatz), mit dem, was man vorher wissen
+    sollte: [{adresse, art, klasse, name, treiber, gruppe, mitglieder, warnung, gesperrt}]. warnung: was dem PC fehlt, solange die
+    VM sie hat. gesperrt: darauf laeuft dieses System selbst."""
+    S, out, namen = SYS + '/bus/pci/devices', [], {}
+    r = lauf(['lspci', '-D'], timeout=10) if shutil.which('lspci') else None
+    for z in (r.stdout if r else '').splitlines():
+        a, _, rest = z.partition(' ')
+        namen[a] = rest.split(': ', 1)[-1].strip()
+    route = {t[0] for t in (z.split() for z in lies('/proc/net/route').splitlines()[1:]) if len(t) > 2 and t[1] == '00000000'}
+    belegt = None
+    for a in sorted(os.listdir(S)) if os.path.isdir(S) else []:
+        d, k = f'{S}/{a}', lies(f'{S}/{a}/class')[2:6]
+        if not LV_PCI.fullmatch(a) or not k or any(k.startswith(n) for n in PCI_NIE):
+            continue
+        art = next((t for p, t in PCI_ART if k.startswith(p)), 'Sonstiges')
+        treiber = os.path.basename(os.path.realpath(f'{d}/driver')) if os.path.exists(f'{d}/driver') else ''
+        gruppe = os.path.basename(os.path.realpath(f'{d}/iommu_group')) if os.path.exists(f'{d}/iommu_group') else ''
+        mitglieder = [b for b in (os.listdir(f'{SYS}/kernel/iommu_groups/{gruppe}/devices') if gruppe else []) if b != a]
+        warnung, gesperrt = '', False
+        if art == 'Grafik' and lies(f'{d}/boot_vga') == '1' and treiber != 'vfio-pci':
+            warnung = 'Sie macht gerade das Bild dieses PCs: solange die VM sie hat, bleibt sein Bildschirm schwarz.'
+        elif art in ('Netz', 'Funk'):
+            netze = os.listdir(f'{d}/net') if os.path.isdir(f'{d}/net') else []
+            if route & set(netze):
+                warnung = f'Über sie ({", ".join(sorted(route & set(netze)))}) geht das Internet dieses PCs: solange die VM sie hat, ist er offline.'
+        elif art == 'USB':
+            dran = []
+            for wo, ordner, dateien in os.walk(d):
+                if 'idVendor' in dateien and lies(f'{wo}/bDeviceClass') != '09':
+                    dran.append((lies(f'{wo}/manufacturer') + ' ' + lies(f'{wo}/product')).strip() or lies(f'{wo}/idVendor') + ':' + lies(f'{wo}/idProduct'))
+                ordner[:] = [o for o in ordner if not o.startswith(('power', 'driver', 'subsystem', 'port', 'ep_', 'firmware_node'))]
+            if dran:
+                warnung = 'Daran hängen: ' + ', '.join(sorted(set(dran))) + '. Solange die VM läuft, gehören sie ihr.'
+        elif art == 'Speicher':
+            belegt = belegte_platten() if belegt is None else belegt
+            wurzel, B = os.path.realpath(d) + '/', SYS + '/class/block'      # NVMe: .../nvme/nvme0/nvme0n1, SATA: .../block/sda
+            platten = [n for n in (os.listdir(B) if os.path.isdir(B) else []) if os.path.realpath(f'{B}/{n}').startswith(wurzel)]
+            if set(platten) & belegt:
+                warnung, gesperrt = 'Darauf läuft dieses System. Das kann keine VM bekommen.', True
+        # Was in derselben IOMMU-Gruppe steckt, geht mit an die VM: der Chipsatz kann das nicht, ein anderes Geraet nur zusammen
+        chipsatz = [b for b in mitglieder if lies(f'{S}/{b}/class')[2:4] == '06' and lies(f'{S}/{b}/class')[2:6] != '0604']
+        if chipsatz and not gesperrt:
+            warnung, gesperrt = f'Es teilt sich die IOMMU-Gruppe {gruppe} mit dem Chipsatz ({", ".join(chipsatz)}), so kann es keine VM bekommen.', True
+        elif mitglieder and not gesperrt:
+            mit = [b for b in mitglieder if not any(lies(f'{S}/{b}/class')[2:6].startswith(n) for n in PCI_NIE) or os.path.exists(f'{S}/{b}/driver')]
+            warnung = (warnung + ' ' if warnung else '') + (f'Geht nur zusammen mit {", ".join(mit)} (dieselbe IOMMU-Gruppe).' if mit else '')
+        out.append({'adresse': a, 'art': art, 'klasse': k, 'name': namen.get(a, '') or art, 'treiber': treiber, 'gruppe': gruppe,
+                    'mitglieder': mitglieder, 'warnung': warnung, 'gesperrt': gesperrt})
+    return out
+
+
+def usb_geraete():
+    """USB-Geraete dieses Rechners (ohne Hubs): [{id: vvvv:pppp, name, pci: an welchem Controller}]"""
+    S, out = SYS + '/bus/usb/devices', []
+    for n in sorted(os.listdir(S)) if os.path.isdir(S) else []:
+        d = f'{S}/{n}'
+        if ':' in n or n.startswith('usb') or lies(f'{d}/bDeviceClass') == '09' or not lies(f'{d}/idVendor'):
+            continue
+        weg = os.path.realpath(d)
+        pci = [t for t in weg.split('/') if LV_PCI.fullmatch(t)]
+        out.append({'id': lies(f'{d}/idVendor') + ':' + lies(f'{d}/idProduct'), 'name': (lies(f'{d}/manufacturer') + ' ' + lies(f'{d}/product')).strip(),
+                    'pci': pci[-1] if pci else ''})
+    return out
+
+
+def hugepages_frei():
+    """MB in freien Hugepages und wie gross eine ist (KB)"""
+    t = lies('/proc/meminfo')
+    frei, gross = re.search(r'HugePages_Free:\s+(\d+)', t), re.search(r'Hugepagesize:\s+(\d+)', t)
+    return {'frei': int(frei[1]) * int(gross[1]) >> 10 if frei and gross else 0, 'seite': int(gross[1]) if gross else 0,
+            'gesamt': int(re.search(r'HugePages_Total:\s+(\d+)', t)[1]) * int(gross[1]) >> 10 if gross and 'HugePages_Total' in t else 0}
+
+
+def zahl_mb(t):
+    """'338.00 GiB' -> MB"""
+    m = re.fullmatch(r'\s*([\d.]+)\s*(\w+)\s*', t or '')
+    return int(float(m[1]) * EINHEIT.get(m[2].lower(), 1) / (1 << 20)) if m else 0
+
+
+def bild_art(pfad):
+    """Format eines Platten-Abbilds aus seinen ersten Bytes (nur, wenn man es lesen darf), sonst nach der Endung"""
+    try:
+        with open(pfad, 'rb') as f:
+            k = f.read(512)
+        if k[:4] == b'QFI\xfb':
+            return 'qcow2'
+        if k[:8] == b'vhdxfile':
+            return 'vhdx'
+        if k[:8] == b'conectix':
+            return 'vpc'
+        if k[:4] == b'KDMV' or k[:21] == b'# Disk DescriptorFile':
+            return 'vmdk'
+        if k[64:68] == b'\x7f\x10\xda\xbe':
+            return 'vdi'
+        return 'raw'
+    except OSError:
+        e = os.path.splitext(pfad)[1].lower()
+        return {'.qcow2': 'qcow2', '.vdi': 'vdi', '.vmdk': 'vmdk', '.vhdx': 'vhdx', '.vhd': 'vpc'}.get(e, 'raw')
+
+
 class Turbo:
     def eigenes(self):
         """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
@@ -814,12 +1128,15 @@ class Turbo:
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
                 elif os.path.exists(w.p(f'{m[1]}.fluechtig')):
                     self.zuschauen(vm, i=m[1])
+        self.lv_finden()
         for f in os.listdir(w.ordner) if os.path.isdir(w.ordner) else []:    # Reste von fluechtigen VMs, falls der PC dabei ausging
             if f.endswith('.fluechtig') and f[:-10] not in self.vms and time.time() - os.path.getmtime(w.p(f)) > 60:
                 self.loeschen(f[:-10])
 
     def qmp(self, vm, *befehle, zeit=3):
         """Befehle an QMP, die Antwort des letzten (None: ging nicht). zeit: so lange darf einer dauern (savevm braucht mehr)"""
+        if vm.get('lv'):
+            return self.lv_qmp(vm, befehle)
         try:
             with socket.create_connection(('127.0.0.1', vm['qmp']), zeit) as s:
                 f = s.makefile('rwb')
@@ -934,6 +1251,11 @@ class Turbo:
             self.abschotten(vm, i)
 
     def lebt(self, vm):
+        if vm.get('lv'):                      # libvirt weiss, ob sie laeuft
+            z = lv_zustand(vm['lv'])
+            if z is not None:
+                vm['status'] = 'paused' if z == 'paused' else 'running'
+            return z in LV_AN if z is not None else time.time() - vm['seit'] < 20
         if vm.get('proc') and vm['proc'].poll() is not None:
             return False
         if vm.get('arbeit'):                  # ein Schnappschuss laeuft: so lange ist QMP belegt
@@ -949,6 +1271,7 @@ class Turbo:
         w, out = self.wirt, {}
         if not w or not w.qemu or not self.vms or not (w.wsl or sys.platform.startswith('linux')):
             return out
+        self.lv_last(out)
         r = lauf(w.cmd(['sh', '-c', 'for p in $(pgrep -f "^[^ ]*(qemu-system-x86_64|ld-linux-x86-64.so.2) .*-name glappa-"); do '
                         'echo "$(cut -d. -f1 /proc/uptime) $(cut -d" " -f14,15,22,24 /proc/$p/stat) $(tr "\\0" " " < /proc/$p/cmdline | cut -c1-1500)"; done 2>/dev/null']), timeout=10)
         for z in (r.stdout or '').splitlines():
@@ -979,20 +1302,24 @@ class Turbo:
 
     def info(self, neu):
         w = self.w(neu)
+        self.lv_finden()
         with self.lock:
             for i in [i for i, vm in self.vms.items() if not self.lebt(vm)]:
                 del self.vms[i]
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
-                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', '')} for i, vm in self.vms.items()},
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''),
+                               **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
-                'werkzeuge': 5,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
+                'werkzeuge': 6,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
                 **self.start_art(),                    # 4 Windows 10/11 (Profil windows: TPM, Secure Boot, Treiber-CD), Pinning unter Windows
                                                        # 5 Windows mit virtio-vga, Grafiktreiber und Treiberpaket schon beim Setup
+                                                       # 6 VMs aus dem Virtual Machine Manager (libvirt), weitere und vorhandene Platten, Windows-Konto
+                'libvirt': bool(w.qemu) and self.lv_da(),
                 'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
@@ -1023,6 +1350,15 @@ class Turbo:
         w, out = self.wirt, {}
         for f in os.listdir(w.ordner) if w.qemu and os.path.isdir(w.ordner) else []:
             i = f[:-6]
+            if f.endswith('.karte') and not os.path.exists(w.p(f'{i}.qcow2')):    # aus dem Virtual Machine Manager: libvirt hat die Platten
+                try:
+                    with open(w.p(f), encoding='utf-8') as k:
+                        karte = json.load(k)
+                    if isinstance(karte.get('libvirt'), dict):
+                        out[i] = karte
+                except (OSError, ValueError):
+                    pass
+                continue
             if not f.endswith('.qcow2') or os.path.exists(w.p(f'{i}.fluechtig')):
                 continue
             try:
@@ -1170,6 +1506,10 @@ class Turbo:
 
     def start(self, d):
         i = str(d.get('id', ''))
+        self.w()
+        u = self.lv_von(i)
+        if u:                                # aus dem Virtual Machine Manager: libvirt startet sie
+            return self.lv_start(i, u)
         try:
             return self.anlaufen(d, i)
         finally:                             # Passwort und Konto liegen nur so lange herum, bis QEMU sie gelesen hat
@@ -1208,6 +1548,14 @@ class Turbo:
                 return {'fehler': 'Die Platte ist verschlüsselt.', 'passwort': True}
             if basis and not v:
                 return {'fehler': 'Das Abbild liegt noch nicht auf diesem PC.'}
+            hw = d['hw'] if isinstance(d.get('hw'), dict) else {}
+            # Eine vorhandene Platte (hw.system, etwa mit einem installierten Windows): ID.qcow2 wird ein Verweis darauf. Loeschen nimmt
+            # nur den Verweis weg, die Datei bleibt. Alles andere (Schnappschuesse, Klonen, Vergroessern) geht damit wie sonst.
+            if not v and not weg and isinstance(hw.get('system'), str) and hw['system'] and not os.path.lexists(w.p(f'{i}.qcow2')):
+                pr = self.platte_pruefen(hw['system'])
+                if pr.get('fehler'):
+                    return pr
+                os.symlink(hw['system'], w.p(f'{i}.qcow2'))
             if (not weg or daten) and not os.path.exists(w.p(f'{i}.qcow2')):
                 gb = max(8, min(int(d.get('platte', 64)), 1024))
                 unter = ['-F', 'qcow2', '-b', w.q('basis', f'{basis}-{v}', f'{basis}.qcow2')] if v and not weg else []
@@ -1233,7 +1581,7 @@ class Turbo:
             # virtio (am schnellsten), Windows 10/11 virtio mit Treiber-CD, aeltere Windows-VMs SATA, eine Intel-Netzkarte und VGA wie
             # ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE. Windows 10/11 bekommt virtio-vga: mit VGA bliebe es bei der Aufloesung
             # der Firmware (1280 x 800), mit dem Grafiktreiber von der Treiber-CD (Antwort-CD) folgt es dem Fenster.
-            hw, kompat, win = (d['hw'] if isinstance(d.get('hw'), dict) else {}), d.get('profil') == 'kompatibel', d.get('profil') == 'windows' and not v and not weg
+            kompat, win = d.get('profil') == 'kompatibel', d.get('profil') == 'windows' and not v and not weg
             wf = self.win_faehig() if win else {}
             def wahl(name, erlaubt, vorgabe):
                 return hw.get(name) if hw.get(name) in erlaubt else vorgabe
@@ -1279,7 +1627,9 @@ class Turbo:
             # die Platte und die CD, in der Reihenfolge, in der gestartet wird (bootindex: gilt fuer BIOS und UEFI)
             zuerst_cd = hw.get('boot') == 'cd' and bool(iso)
             cache = wahl("cache", ("writeback", "none"), "writeback")
-            opt, idx = f'format=qcow2,discard=unmap,cache={cache}' + (',aio=native' if cache == 'none' and (w.wsl or sys.platform.startswith('linux')) else ''), ('2' if zuerst_cd else '1')
+            aio = ',aio=native' if cache == 'none' and (w.wsl or sys.platform.startswith('linux')) else ''
+            fmt = 'qcow2' if v or weg else wahl('format', ('qcow2', 'raw', 'vmdk', 'vdi', 'vhdx', 'vpc'), 'qcow2')   # eine vorhandene Platte kann auch anders sein
+            opt, idx = f'format={fmt},discard=unmap,cache={cache}{aio}', ('2' if zuerst_cd else '1')
             if bus == 'virtio':
                 eigene = ['-drive', f'file={platte},if=virtio,{opt}'] if v or weg else \
                          ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'virtio-blk-pci,drive=platte,bootindex={idx}']
@@ -1289,6 +1639,11 @@ class Turbo:
                 eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', *(['-device', 'ich9-ahci,id=sata'] if chip == 'pc' else []),
                           '-device', f'ide-hd,drive=platte,bus={"sata" if chip == "pc" else "ide"}.0,bootindex={idx}']
             geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else [])]
+            if not weg:                          # weitere Platten (hw.platten): neue liegen in platten/ID-NAME.qcow2, vorhandene bleiben, wo sie sind
+                r = self.weitere_platten(i, hw, geheim, cache, aio)
+                if isinstance(r, dict):
+                    return r
+                geraete += r
             if vga == 'virtio':                 # der Bildschirm so gross wie das Fenster: das meldet die Karte (EDID) als beste Aufloesung
                 try:                            # auf den Punkt genau: meldet noVNC gleich danach eine andere, faellt Linux beim Booten auf 1024 x 768
                     bw, bh = (max(lo, min(int(x), hi)) for x, lo, hi in zip(d.get('bild') or (), (640, 480), (3840, 2160)))
@@ -1380,7 +1735,10 @@ class Turbo:
             if win and iso and frisch:      # und beim Installieren die Antwort-CD: wo die Treiber liegen, ohne TPM/Secure Boot nicht pruefen
                 pruefen = [*([] if tpm else ['BypassTPMCheck']), *([] if sicher else ['BypassSecureBootCheck']), *(['BypassRAMCheck'] if mem < 4096 else []),
                            *(['BypassCPUCheck'] if w.accel != 'kvm' else [])]
-                argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={self.antwort_cd(i, pruefen)}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
+                konto = d.get('konto') if isinstance(d.get('konto'), dict) else None
+                argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={self.antwort_cd(i, pruefen, konto)}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
+            elif win and os.path.exists(w.p(f'.{i}.antwort.iso')):    # Windows ist installiert: die Antwort-CD (darin das Konto) braucht keiner mehr
+                os.remove(w.p(f'.{i}.antwort.iso'))
             if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
                 argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
@@ -1412,6 +1770,123 @@ class Turbo:
                 return {'ok': 'gestartet', 'ton': ton}
             time.sleep(0.25)
         return {'ok': 'gestartet', 'ton': ton}
+
+    def platte_pruefen(self, pfad):
+        """Eine vorhandene Platte fuer eine eigene VM: gibt es sie, darf QEMU sie als dieser Benutzer lesen und schreiben, welches
+        Format. {format} oder {fehler}"""
+        if not isinstance(pfad, str) or not pfad.startswith('/') or '..' in pfad.split('/') or WIN:
+            return {'fehler': 'Eine vorhandene Platte geht nur mit dem ganzen Pfad, auf Linux.'}
+        if not os.path.isfile(pfad):
+            return {'fehler': f'Die Platte {pfad} gibt es nicht (mehr).'}
+        if not os.access(pfad, os.R_OK | os.W_OK):
+            return {'fehler': f'{pfad} darf QEMU als dein Benutzer nicht beschreiben. Gehört sie zu einer VM im Virtual Machine Manager, '
+                              'übernimm dort die ganze VM: Neue VM, „Aus dem Virtual Machine Manager“.', 'kennung': 'P1'}
+        return {'format': bild_art(pfad)}
+
+    def weitere_platten(self, i, hw, geheim, cache, aio):
+        """QEMUs Argumente fuer die weiteren Platten (hw.platten: [{pfad} oder {name, gb}, mit bus]) oder eine Antwort mit Fehler. Neue
+        legt es beim ersten Start in platten/ID-NAME.qcow2 an, mit Passwort, wenn die VM eins hat. virtio braucht in Windows den
+        Treiber von der Treiber-CD, SATA geht ueberall (ein eigener Controller, am ersten haengen die Laufwerke)."""
+        w, out, sata = self.wirt, [], 0
+        for k, p in enumerate(hw.get('platten') or [] if isinstance(hw.get('platten'), list) else []):
+            if not isinstance(p, dict) or k >= 6:
+                continue
+            bus = p.get('bus') if p.get('bus') in ('virtio', 'sata') else 'virtio'
+            if p.get('pfad'):
+                pr = self.platte_pruefen(p['pfad'])
+                if pr.get('fehler'):
+                    return {**pr, 'fehler': f'Platte {k + 2}: ' + pr['fehler']}
+                datei, fmt, zu = str(p['pfad']).replace(',', ',,'), pr['format'], False
+            else:
+                name = re.sub(r'[^a-z0-9]', '', str(p.get('name', '')))[:8] or str(k + 2)
+                os.makedirs(w.p('platten'), exist_ok=True)
+                datei, fmt = w.q('platten', f'{i}-{name}.qcow2'), 'qcow2'
+                if not os.path.exists(w.p('platten', f'{i}-{name}.qcow2')):
+                    gb = max(1, min(int(p.get('gb', 64)), 4096))
+                    mit = ['--object', geheim[0], '-o', 'encrypt.format=luks,encrypt.key-secret=geheim'] if geheim else []
+                    r = lauf(w.cmd([w.img, 'create', '-q', '-f', 'qcow2', *mit, datei, f'{gb}G']), timeout=60)
+                    if r.returncode:
+                        return {'fehler': f'Platte {k + 2}: ' + (r.stderr or r.stdout)[-200:]}
+                try:
+                    with open(w.p('platten', f'{i}-{name}.qcow2'), 'rb') as f:
+                        zu = struct.unpack('>I', f.read(36)[32:36])[0] != 0
+                except (OSError, struct.error):
+                    zu = False
+                if zu and not geheim:
+                    return {'fehler': 'Die Platte ist verschlüsselt.', 'passwort': True}
+            o = f'file={datei},if=none,id=zusatz{k},format={fmt},discard=unmap,cache={cache}{aio}' + (',encrypt.key-secret=geheim' if zu else '')
+            if bus == 'virtio':
+                out += ['-drive', o, '-device', f'virtio-blk-pci,drive=zusatz{k}']
+            else:
+                out += [*(['-device', 'ich9-ahci,id=zsata'] if not sata else []), '-drive', o, '-device', f'ide-hd,drive=zusatz{k},bus=zsata.{sata}']
+                sata += 1
+        return out
+
+    def platten(self, d):
+        """POST platten {was: suchen}: Platten-Abbilder auf diesem PC, die eine VM als vorhandene oder weitere Platte nehmen kann:
+        [{pfad, mb (so gross ist die Platte), belegt (MB auf dem PC), format, wo, lesbar (darf QEMU als dieser Benutzer), vm (wer sie
+        schon hat)}]. Sucht in den Speicher-Pools von libvirt und im eigenen Ordner (drei Ebenen tief, ohne versteckte)."""
+        w = self.w()
+        if d.get('was') != 'suchen':
+            return {'fehler': 'Das kennt dieses Hilfsprogramm nicht, starte es neu.'}
+        if not w.qemu or WIN:
+            return {'platten': [], 'geht': False}
+        out, gesehen, wer = [], set(), {}
+        for i, k in self.karten().items():
+            hw = k.get('hw') if isinstance(k.get('hw'), dict) else {}
+            for p in [hw.get('system')] + [q.get('pfad') for q in hw.get('platten') or [] if isinstance(q, dict)]:
+                if isinstance(p, str) and p:
+                    wer[p] = str(k.get('name') or i)
+        if self.lv_da():
+            ok, t = virsh('list', '--all', '--uuid')
+            for u in t.split() if ok else []:
+                x = lv_xml(u)
+                for p in lv_kurz(x)['platten'] if x is not None else []:
+                    if p['datei']:
+                        wer.setdefault(p['datei'], x.findtext('name', '') + ' (Virtual Machine Manager)')
+            ok, pools = virsh('pool-list', '--name')
+            for pool in pools.split() if ok else []:
+                ok, t = virsh('vol-list', pool, '--details', zeit=20)
+                for z in t.splitlines() if ok else []:
+                    m = re.match(r'\s*(.+?)\s+(/\S.*?)\s+(file|block|netfile|ploop)\s+([\d.]+ \S+)\s+([\d.]+ \S+)\s*$', z)
+                    if not m or m[2] in gesehen or not m[2].lower().endswith(PLATTEN_ENDUNG):
+                        continue
+                    gesehen.add(m[2])
+                    out.append({'pfad': m[2], 'mb': zahl_mb(m[4]), 'belegt': zahl_mb(m[5]), 'format': bild_art(m[2]), 'wo': f'libvirt, Speicher-Pool {pool}',
+                                'lesbar': os.access(m[2], os.R_OK | os.W_OK), 'vm': wer.get(m[2], '')})
+        heim = os.path.expanduser('~')
+        for wo, ordner, dateien in os.walk(heim):
+            tief = wo[len(heim):].count(os.sep)
+            ordner[:] = [] if tief >= 3 else [o for o in ordner if not o.startswith('.') and o not in ('snap', 'node_modules', 'Library', 'AppData')
+                                              and os.path.join(wo, o) != w.ordner]
+            for f in dateien:
+                pf = os.path.join(wo, f)
+                if not f.lower().endswith(PLATTEN_ENDUNG) or pf in gesehen:
+                    continue
+                try:
+                    st = os.stat(pf)
+                except OSError:
+                    continue
+                if st.st_size < 32 << 20:     # Disketten und Kleinkram
+                    continue
+                gesehen.add(pf)
+                fmt, mb = bild_art(pf), st.st_size >> 20
+                if fmt == 'qcow2':
+                    try:
+                        with open(pf, 'rb') as k:
+                            mb = struct.unpack('>Q', k.read(32)[24:32])[0] >> 20
+                    except (OSError, struct.error):
+                        pass
+                elif fmt != 'raw' and w.img:
+                    try:
+                        mb = json.loads(lauf([w.img, 'info', '-U', '--output=json', pf], timeout=20).stdout or '{}').get('virtual-size', st.st_size) >> 20
+                    except (ValueError, subprocess.TimeoutExpired):
+                        pass
+                out.append({'pfad': pf, 'mb': mb, 'belegt': st.st_blocks * 512 >> 20, 'format': fmt, 'wo': os.path.dirname(pf).replace(heim, '~', 1),
+                            'lesbar': os.access(pf, os.R_OK | os.W_OK), 'vm': wer.get(pf, '')})
+            if len(out) > 300:
+                break
+        return {'platten': out, 'geht': True}
 
     def zuschauen(self, vm, i=None, sanft=False):
         """Eine fluechtige oder anonyme VM soll nicht unbemerkt weiterlaufen, wenn der Tab zu ist. Sieht ihr keiner mehr
@@ -1560,7 +2035,7 @@ class Turbo:
             return []
         return ['-chardev', f'socket,id=tpm,path={sock}', '-tpmdev', 'emulator,id=tpm0,chardev=tpm', '-device', 'tpm-crb,tpmdev=tpm0']
 
-    def antwort_cd(self, i, pruefen):
+    def antwort_cd(self, i, pruefen, konto=None):
         """Die Antwort-CD fuer das Windows-Setup (ANTWORT): wo die Treiber liegen, und welche Pruefungen von Windows 11 es auslassen
         soll (pruefen: Namen unter HKLM\\SYSTEM\\Setup\\LabConfig). Die Treiber-CD bekommt im Setup irgendeinen Buchstaben, darum
         stehen alle in Frage kommenden da, das Setup nimmt, was es findet. Liefert den Pfad fuer QEMU."""
@@ -1570,12 +2045,24 @@ class Turbo:
         befehle = ''.join(f'\n        <RunSynchronousCommand wcm:action="add"><Order>{n}</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f</Path>'
                           '</RunSynchronousCommand>' for n, k in enumerate(pruefen, 1))
         xml, skript, cd = w.p(f'.{i}.antwort.xml'), w.p(f'.{i}.treiber.cmd'), w.p(f'.{i}.antwort.iso')
+        rechner, oobe = '', ''
+        k = konto or {}
+        name = str(k.get('name', '')).strip()
+        if name and re.fullmatch(r'[^"/\\\[\]:;|=,+*?<>@%]{1,20}', name) and name.strip('. '):    # ein lokales Konto, ohne Microsoft-Konto
+            pw = str(k.get('passwort', ''))[:127]
+            kodiert = lambda feld: base64.b64encode((pw + feld).encode('utf-16-le')).decode()   # so verlangt es Windows (wie der System Image Manager)
+            oobe = KONTO.format(name=xml_text(name), passwort=kodiert('Password'),
+                                anmelden=ANMELDEN.format(name=xml_text(name), passwort=kodiert('Password')) if k.get('anmelden') else '')
+        r = str(k.get('rechner', '')).strip()
+        if re.fullmatch(r'[A-Za-z0-9-]{1,15}', r) and not r.isdigit():
+            rechner = RECHNER.format(rechner=r)
         with open(xml, 'w', encoding='utf-8') as f:
-            f.write(ANTWORT.format(pfade=eintraege, pruefung=PRUEFUNG.format(befehle=befehle) if pruefen else ''))
+            f.write(ANTWORT.format(pfade=eintraege, pruefung=PRUEFUNG.format(befehle=befehle) if pruefen else '', rechner=rechner, oobe=oobe))
         with open(skript, 'w', encoding='ascii', newline='') as f:
             f.write(TREIBER_SKRIPT)
         try:
             cd_abbild(cd, [('autounattend.xml', xml), ('glappa-treiber.cmd', skript)])
+            os.chmod(cd, 0o600)                  # darin steht das Passwort des Kontos (kodiert, nicht verschluesselt)
         finally:
             os.remove(xml)
             os.remove(skript)
@@ -1766,7 +2253,8 @@ class Turbo:
     def verschluesselt(self, i):
         try:
             with open(self.wirt.p(f'{i}.qcow2'), 'rb') as f:
-                return struct.unpack('>I', f.read(36)[32:36])[0] != 0
+                kopf = f.read(36)
+                return kopf[:4] == b'QFI\xfb' and struct.unpack('>I', kopf[32:36])[0] != 0   # eine vorhandene Platte kann auch roh sein
         except (OSError, struct.error):
             return False
 
@@ -1808,6 +2296,11 @@ class Turbo:
         self.w()
         vm = self.vms.get(i)
         an = bool(vm) and self.lebt(vm)
+        if self.lv_von(i):                   # aus dem Virtual Machine Manager: Schnappschuesse, Klonen, Groesse macht der
+            if was == 'bilder':
+                return {'bilder': [], 'an': an, 'verschluesselt': False, 'libvirt': True}
+            if was in ('aufnehmen', 'zurueck', 'loeschen', 'klonen', 'groesse', 'ordner'):
+                return {'fehler': 'Das macht bei dieser VM der Virtual Machine Manager.'}
         if was == 'bilder':
             return {'bilder': sorted(self.bilder(i), key=lambda b: b['zeit']), 'an': an, 'verschluesselt': self.verschluesselt(i)}
         if was in ('aufnehmen', 'zurueck', 'loeschen'):
@@ -1920,6 +2413,12 @@ class Turbo:
         for f in ('basis', 'stand', 'efivars'):
             if os.path.exists(w.p(f'{i}.{f}')):
                 shutil.copyfile(w.p(f'{i}.{f}'), w.p(f'{neu}.{f}'))
+        for f in os.listdir(w.p('platten')) if os.path.isdir(w.p('platten')) else []:   # ihre weiteren Platten (vorhandene teilt die Kopie)
+            if f.startswith(f'{i}-') and f.endswith('.qcow2'):
+                if w.wsl or not WIN:
+                    lauf(w.cmd(['cp', '--sparse=always', w.q('platten', f), w.q('platten', neu + f[len(i):])]), timeout=3600)
+                else:
+                    shutil.copyfile(w.p('platten', f), w.p('platten', neu + f[len(i):]))
         if os.path.isdir(w.p(f'{i}.tpm')):      # ihr TPM-Chip kommt mit: sonst fragt BitLocker in der Kopie nach dem Wiederherstellungsschluessel
             if w.wsl:
                 lauf(w.cmd(['cp', '-a', w.q(f'{i}.tpm'), w.q(f'{neu}.tpm')]), timeout=60)
@@ -1972,8 +2471,11 @@ class Turbo:
                 os.remove(w.p(f))
             except OSError:
                 pass
-        if self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto'), 'format': 'png'}), zeit=20) is None and \
-           self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto')}), zeit=20) is None:
+        if vm.get('lv'):                     # QEMU laeuft dort als ein anderer Benutzer: libvirt holt das Bild heraus
+            if not virsh('screenshot', vm['lv'], '--file', w.p(f'.{i}.foto'), zeit=30)[0]:
+                return None
+        elif self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto'), 'format': 'png'}), zeit=20) is None and \
+                self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto')}), zeit=20) is None:
             return None
         try:
             with open(w.p(f'.{i}.foto'), 'rb') as f:
@@ -1994,6 +2496,9 @@ class Turbo:
         if not vm:
             return {'ok': 'war aus'}
         vm['geht'] = True
+        if vm.get('lv'):                     # libvirt: der Ein-Aus-Knopf (oder der Gast-Agent), hart: Stecker ziehen. Kein Stecker nach
+            ok, t = virsh('destroy' if d.get('hart') else 'shutdown', vm['lv'], zeit=60)    # Ablauf einer Frist: Windows-Updates
+            return {'ok': 'aus'} if ok or 'not running' in t else {'fehler': t[:300]}      # beim Herunterfahren brauchen lange
         for t in vm.pop('tueren', {}).values():
             t.zu()
         if d.get('hart') or 'schirme' in vm and not vm['sanft']:  # fluechtig: es gibt nichts zu sichern
@@ -2015,6 +2520,11 @@ class Turbo:
         i = str(d.get('id', ''))
         if not re.fullmatch(r'[a-z0-9]{1,16}', i):
             return {'fehler': 'Falsche Kennung'}
+        self.w()
+        if self.lv_von(i):                   # aus dem Virtual Machine Manager: nur die Karte. Die VM und ihre Platten bleiben dort
+            self.vms.pop(i, None)
+            os.remove(self.wirt.p(f'{i}.karte'))
+            return {'ok': 'weg', 'libvirt': True}
         if i in self.vms:
             if self.lebt(self.vms[i]):
                 return {'fehler': 'läuft noch'}
@@ -2024,6 +2534,9 @@ class Turbo:
 
     def loeschen(self, i):
         self.aufraeumen(i)
+        for f in os.listdir(self.wirt.p('platten')) if os.path.isdir(self.wirt.p('platten')) else []:   # ihre weiteren Platten (nur die hier angelegten)
+            if f.startswith(f'{i}-') and f.endswith('.qcow2'):
+                os.remove(self.wirt.p('platten', f))
         shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
         for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
                   f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
@@ -2072,6 +2585,8 @@ class Turbo:
                 hin(b)
                 rest -= len(b)
         h.close_connection = True
+        if vm and vm.get('lv'):
+            return {'fehler': 'Dateien hineingeben geht bei VMs aus dem Virtual Machine Manager nicht. Nimm einen gemeinsamen Ordner oder das Netz.'}
         if not vm or not (vm.get('post') or vm.get('cd')):
             return {'fehler': 'Dafür muss die VM einmal aus- und wieder eingeschaltet werden.' if vm else 'Die VM ist aus.'}
         try:
@@ -2138,6 +2653,15 @@ class Turbo:
 
     def netz(self, d):
         vm, an = self.vms.get(str(d.get('id', ''))), bool(d.get('an'))
+        if vm and vm.get('lv'):                  # alle Netzwerkkarten der VM, so wie in virt-manager
+            k = lv_kurz(lv_xml(vm['lv'], aktiv=True) or ET.Element('domain'))
+            for n in k['netz']:
+                if n['mac']:
+                    virsh('domif-setlink', vm['lv'], n['mac'], 'up' if an else 'down', zeit=20)
+            if not k['netz']:
+                return {'fehler': 'Diese VM hat keine Netzwerkkarte von QEMU (vielleicht eine durchgereichte).'}
+            vm['netz'] = an
+            return {'ok': an}
         if not vm or self.qmp(vm, ('set_link', {'name': 'netz', 'up': an})) is None:
             return {'fehler': 'Das geht bei dieser VM erst nach dem nächsten Einschalten.' if vm else 'Die VM ist aus.'}
         vm['netz'] = an
@@ -2146,6 +2670,8 @@ class Turbo:
     # ── Im lokalen Netz ──
     def ports(self, d):
         vm = self.vms.get(str(d.get('id', '')))
+        if vm and vm.get('lv'):
+            return {'fehler': 'Ports macht bei dieser VM ihr Netz im Virtual Machine Manager.'}
         if not vm or vm.get('privat'):           # privat surfen: nie
             return {'fehler': 'Die VM ist aus.'}
         soll = {p for p in d.get('ports') or [] if isinstance(p, int) and 0 < p < 65536}
@@ -2166,13 +2692,478 @@ class Turbo:
                     pass
         return {'ip': vm.get('ip', ''), 'ports': {p: t.aussen for p, t in sorted(offen.items())}}
 
+    # ── VMs aus dem Virtual Machine Manager (libvirt, siehe LV_URI) ──
+    def lv_da(self):
+        """Gibt es libvirt, und darf dieser Benutzer ran (Gruppe libvirt)? 30 s gemerkt"""
+        if WIN or sys.platform == 'darwin' or not shutil.which('virsh'):
+            return False
+        t, da = self.__dict__.get('_lv', (0, False))
+        if time.time() - t > 30:
+            da = virsh('uri', zeit=10)[0]
+            self.__dict__['_lv'] = (time.time(), da)
+        return da
+
+    def lv_von(self, i):
+        """Die UUID der libvirt-VM hinter der Karte i, sonst None"""
+        if not self.wirt or not re.fullmatch(r'[a-z0-9]{1,16}', str(i)):
+            return None
+        try:
+            with open(self.wirt.p(f'{i}.karte'), encoding='utf-8') as f:
+                u = (json.load(f).get('libvirt') or {}).get('uuid', '')
+        except (OSError, ValueError, AttributeError):
+            return None
+        return u if LV_UUID.fullmatch(str(u)) else None
+
+    def lv_karten(self):
+        """{UUID: Kennung der Karte} fuer jede uebernommene VM"""
+        return {k['libvirt']['uuid']: i for i, k in self.karten().items() if isinstance(k.get('libvirt'), dict) and k['libvirt'].get('uuid')}
+
+    def lv_aufnehmen(self, i, u):
+        """Eine laufende libvirt-VM in self.vms: ihr VNC (Port von libvirt, nur wenn er auf diesem PC lauscht), Bild, Pinning"""
+        x = lv_xml(u, aktiv=True)
+        k = lv_kurz(x) if x is not None else {}
+        port = None
+        for g in x.findall('devices/graphics') if x is not None else []:
+            if g.get('type') == 'vnc' and (g.get('port') or '').isdigit() and int(g.get('port')) > 0:
+                port = int(g.get('port'))
+        vm = self.vms.get(i)
+        if not vm or vm.get('lv') != u:
+            vm = self.vms[i] = {'lv': u, 'n': -1, 'qmp': None, 'proc': None, 'seit': time.time(), 'ton': False, 'cd': False, 'post': False}
+        vm.update({'name': k.get('name', ''), 'vnc': port, 'vga': 'aus' if k.get('video') in ('none', '', None) else k['video'],
+                   'durch': next(iter(k.get('pci') or []), ''), 'kerne': k.get('cpus', 1), 'mem': k.get('mem', 0),
+                   'pins': sorted([int(v), int(c)] for v, c in (k.get('pins') or {}).items() if v.isdigit() and c.isdigit())})
+        return vm
+
+    def lv_finden(self):
+        """Uebernommene VMs, die gerade laufen, auch die im Virtual Machine Manager gestarteten, kommen in self.vms"""
+        karten = self.lv_karten() if self.wirt and self.lv_da() else {}
+        if not karten:
+            return
+        ok, t = virsh('list', '--uuid', zeit=10)            # nur die laufenden (und angehaltenen)
+        for u in set(t.split()) & set(karten) if ok else ():
+            if karten[u] not in self.vms:
+                self.lv_aufnehmen(karten[u], u)
+
+    def lv_qmp(self, vm, befehle):
+        """Wie qmp(), fuer eine libvirt-VM: was libvirt selbst kann ueber virsh, alles andere als QMP durch libvirt hindurch"""
+        u, out = vm['lv'], None
+        einfach = {'system_powerdown': ('shutdown', u), 'quit': ('destroy', u), 'stop': ('suspend', u), 'cont': ('resume', u), 'system_reset': ('reset', u)}
+        for b in befehle:
+            if b == 'query-status':
+                z = lv_zustand(u)
+                if z is None:
+                    return None
+                out = {'status': 'paused' if z == 'paused' else 'running' if z in LV_AN else 'shutdown'}
+            elif isinstance(b, str) and b in einfach:
+                if b == 'cont' and lv_zustand(u) != 'paused':      # nach einem Reset: sie laeuft schon
+                    out = {}
+                    continue
+                ok, t = virsh(*einfach[b], zeit=60)
+                if not ok and not (b in ('quit', 'system_powerdown') and 'not running' in t):
+                    return None
+                out = {}
+            else:
+                ok, t = virsh('qemu-monitor-command', u, json.dumps({'execute': b} if isinstance(b, str) else {'execute': b[0], 'arguments': b[1]}), zeit=60)
+                try:
+                    r = json.loads(t) if ok else {}
+                except ValueError:
+                    r = {}
+                if 'return' not in r:
+                    return None
+                out = r['return']
+        return out
+
+    def lv_last(self, out):
+        """last() fuer die libvirt-VMs: Prozessor (Anteil ihrer Kerne) und Arbeitsspeicher, von libvirt gemessen"""
+        lv = {vm['name']: (i, vm) for i, vm in self.vms.items() if vm.get('lv') and vm.get('name')}
+        if not lv:
+            return
+        ok, t = virsh('domstats', '--cpu-total', '--balloon', '--vcpu', *lv, zeit=10)
+        for block in t.split("Domain: '")[1:] if ok else []:
+            name, _, rest = block.partition("'")
+            if name not in lv:
+                continue
+            i, vm = lv[name]
+            werte = dict(z.strip().split('=', 1) for z in rest.splitlines() if '=' in z)
+            kerne = int(werte.get('vcpu.current', vm.get('kerne', 1)) or 1)
+            ns, t1 = int(werte.get('cpu.time', 0) or 0), time.time()
+            t0, ns0, cpu = vm.get('last', (0, 0, None))
+            if t1 - t0 > 0.8:
+                cpu = None if not t0 else max(0, min(100, round((ns - ns0) / 1e9 / (t1 - t0) / kerne * 100)))
+                vm['last'] = (t1, ns, cpu)
+            ram = int(werte.get('balloon.rss', 0) or 0) >> 10 or int(werte.get('balloon.current', 0) or 0) >> 10 or vm.get('mem', 0)
+            out[i] = {'cpu': cpu, 'ram': ram, 'kerne': kerne, 'mem': int(werte.get('balloon.maximum', 0) or 0) >> 10 or vm.get('mem', 0),
+                      'seit': int(time.time() - vm['seit'])}
+
+    def lv_start(self, i, u):
+        """Eine uebernommene VM einschalten: libvirt startet sie, mit allem, was im Virtual Machine Manager eingestellt ist"""
+        if not self.lv_da():
+            return {'fehler': 'libvirt antwortet nicht, oder du darfst nicht ran. Läuft libvirtd, und bist du in der Gruppe libvirt '
+                              '(sudo usermod -aG libvirt $USER, dann neu anmelden)?', 'kennung': 'L1'}
+        z = lv_zustand(u)
+        for _ in range(240):                     # faehrt sie gerade herunter, erst das Ende abwarten
+            if z != 'in shutdown':
+                break
+            time.sleep(0.5)
+            z = lv_zustand(u)
+        if z is None:
+            return {'fehler': 'Diese VM gibt es im Virtual Machine Manager nicht mehr. Hier entfernen: ⋮, Entfernen …', 'kennung': 'L3'}
+        if z in LV_AN:
+            vm = self.lv_aufnehmen(i, u)
+            return {'ok': 'läuft schon', 'ton': False, 'bild': bool(vm['vnc']), 'vga': vm['vga'], 'libvirt': True}
+        ok, t = virsh('start', u, zeit=180)      # libvirt loest die durchgereichten Geraete vom PC, das dauert etwas
+        if not ok and 'already active' not in t:
+            return {'fehler': lv_fehler(t), 'kennung': 'L2'}
+        self.vms.pop(i, None)
+        vm = self.lv_aufnehmen(i, u)
+        return {'ok': 'gestartet', 'ton': False, 'bild': bool(vm['vnc']), 'vga': vm['vga'], 'libvirt': True}
+
+    def lv_wirt(self):
+        """Was dieser PC einer libvirt-VM geben kann, fuer die Blaetter Uebernehmen und Bearbeiten"""
+        w = self.wirt
+        ok, netze = virsh('net-list', '--all', '--name', zeit=10)
+        ok2, pools = virsh('pool-list', '--name', zeit=10)
+        return {'pci': pci_geraete(), 'usb': usb_geraete(), 'hugepages': hugepages_frei(), 'kerne': w.kerne, 'ram': w.ram,
+                'netze': netze.split() if ok else [], 'pools': pools.split() if ok2 else [], 'plan': self.kernplan(min(16, w.kerne))[0]}
+
+    def lv_eine(self, u, karten=None):
+        """Eine libvirt-VM fuer die Seite: was in ihr steckt, Zustand, Autostart, wie gross ihre Platten sind"""
+        x = lv_xml(u)
+        if x is None:
+            return None
+        k = lv_kurz(x)
+        k['zustand'] = lv_zustand(u) or ''
+        k['karte'] = (karten if karten is not None else self.lv_karten()).get(u, '')
+        ok, t = virsh('dominfo', u, zeit=10)
+        k['autostart'] = bool(ok and re.search(r'^Autostart:\s+enable', t, re.M))
+        for p in k['platten']:
+            if p['art'] == 'disk' and p['ziel']:
+                ok, t = virsh('domblkinfo', u, p['ziel'], zeit=10)
+                m = ok and re.search(r'Capacity:\s+(\d+)', t)
+                p['mb'] = int(m[1]) >> 20 if m else 0
+                m = ok and re.search(r'Allocation:\s+(\d+)', t)
+                p['belegt'] = int(m[1]) >> 20 if m else 0
+        return k
+
+    def libvirt(self, d):
+        """POST libvirt {was}: liste (alle VMs im Virtual Machine Manager), lesen {id}, uebernehmen {uuid, id, karte, aenderung},
+        aendern {id, aenderung}. Alles ueber virsh, nichts davon braucht root."""
+        w, was = self.w(), d.get('was')
+        if not self.lv_da():
+            return {'fehler': 'libvirt ist auf diesem PC nicht da, oder du darfst nicht ran (Gruppe libvirt).', 'kennung': 'L1'}
+        if was == 'liste':
+            karten, vms = self.lv_karten(), []
+            ok, t = virsh('list', '--all', '--uuid')
+            for u in t.split() if ok else []:
+                k = self.lv_eine(u, karten)
+                if k:
+                    vms.append(k)
+            return {'vms': sorted(vms, key=lambda k: k['name'].lower()), **self.lv_wirt()}
+        if was == 'uebernehmen':
+            u, i = str(d.get('uuid', '')), str(d.get('id', ''))
+            if not LV_UUID.fullmatch(u) or not re.fullmatch(r'[a-z0-9]{1,16}', i) or os.path.exists(w.p(f'{i}.karte')) or os.path.exists(w.p(f'{i}.qcow2')):
+                return {'fehler': 'Falsche Kennung'}
+            if u in self.lv_karten():
+                return {'fehler': 'Diese VM steht schon in deiner Übersicht.', 'id': self.lv_karten()[u]}
+            if isinstance(d.get('aenderung'), dict) and d['aenderung']:
+                r = self.lv_aendern(u, d['aenderung'])
+                if r.get('fehler'):
+                    return r
+            k = self.lv_eine(u)
+            if not k:
+                return {'fehler': 'Diese VM gibt es im Virtual Machine Manager nicht mehr.', 'kennung': 'L3'}
+            vorher = d.get('karte') if isinstance(d.get('karte'), dict) else {}
+            karte = {'name': str(vorher.get('name') or k['titel'] or k['name'])[:30], 'os': 'libvirt', 'logo': 'windows' if k['os'] == 'windows' else str(vorher.get('logo') or 'tux')[:20],
+                     'mem': k['mem'], 'cpus': k['cpus'], 'disk': sum(p.get('mb', 0) for p in k['platten'] if p['art'] == 'disk'),
+                     'libvirt': {'uuid': u, 'name': k['name']}, **({'notiz': str(vorher['notiz'])[:500]} if vorher.get('notiz') else {})}
+            with open(w.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
+                json.dump(karte, f, ensure_ascii=False)
+            if k['zustand'] in LV_AN:
+                self.lv_aufnehmen(i, u)
+            return {'ok': i, 'karte': karte}
+        u = self.lv_von(d.get('id', ''))
+        if not u:
+            return {'fehler': 'Diese VM kommt nicht aus dem Virtual Machine Manager.'}
+        if was == 'lesen':
+            k = self.lv_eine(u)
+            return {'vm': k, **self.lv_wirt()} if k else {'fehler': 'Diese VM gibt es im Virtual Machine Manager nicht mehr.', 'kennung': 'L3'}
+        if was == 'aendern':
+            r = self.lv_aendern(u, d.get('aenderung') if isinstance(d.get('aenderung'), dict) else {})
+            if r.get('ok'):                      # Name, Arbeitsspeicher und Kerne stehen auch auf der Karte
+                try:
+                    with open(w.p(f'{d["id"]}.karte'), encoding='utf-8') as f:
+                        karte = json.load(f)
+                    k = self.lv_eine(u) or {}
+                    karte.update({'mem': k.get('mem', karte.get('mem')), 'cpus': k.get('cpus', karte.get('cpus')),
+                                  'disk': sum(p.get('mb', 0) for p in k.get('platten', []) if p['art'] == 'disk') or karte.get('disk')})
+                    if isinstance(d.get('karte'), dict):
+                        karte.update({n: str(d['karte'][n])[:500 if n == 'notiz' else 30] for n in ('name', 'logo', 'notiz') if n in d['karte']})
+                    with open(w.p(f'{d["id"]}.karte'), 'w', encoding='utf-8') as f:
+                        json.dump(karte, f, ensure_ascii=False)
+                    r['karte'] = karte
+                except (OSError, ValueError):
+                    pass
+            return r
+        return {'fehler': 'Das kennt dieses Hilfsprogramm nicht, starte es neu.'}
+
+    def lv_aendern(self, u, a):
+        """Das XML einer libvirt-VM aendern, wie im Virtual Machine Manager. a: nur, was sich aendern soll:
+        mem (MB), hugepages, cpus, pin (lassen, auto, aus oder eine Liste wie 0-7,16), platten [{ziel, bus, cache}] (die bleiben,
+        die anderen kommen heraus, ihre Dateien bleiben liegen), neu [{gb, bus} oder {datei, bus}], pci [Adressen], usb [vvvv:pppp],
+        video, vnc (Bild fuer diese Seite), ton, netz [MACs, die bleiben], netzneu [{quelle, model}], autostart.
+        Vorher liegt der alte Stand in ~/glappa-vms/libvirt/. Laeuft sie, gilt es ab dem naechsten Einschalten."""
+        w, x = self.wirt, lv_xml(u)
+        if x is None:
+            return {'fehler': 'Diese VM gibt es im Virtual Machine Manager nicht mehr.', 'kennung': 'L3'}
+        alt, k, dev = ET.tostring(x, encoding='unicode'), lv_kurz(x), x.find('devices')
+        if dev is None:
+            dev = ET.SubElement(x, 'devices')
+        ganz = lambda v, lo, hi: max(lo, min(int(v), hi))
+        try:
+            if 'mem' in a:                        # Arbeitsspeicher
+                mb = ganz(a['mem'], 256, w.ram)
+                for tag in ('memory', 'currentMemory'):
+                    e = x.find(tag)
+                    if e is None:
+                        e = ET.SubElement(x, tag)
+                    e.text, e.attrib = str(mb * 1024), {'unit': 'KiB'}
+                mx = x.find('maxMemory')
+                if mx is not None and lv_mb(mx) < mb:
+                    x.remove(mx)
+            if 'hugepages' in a:
+                mbk = x.find('memoryBacking')
+                if a['hugepages']:
+                    if mbk is None:
+                        mbk = ET.SubElement(x, 'memoryBacking')
+                    if mbk.find('hugepages') is None:
+                        ET.SubElement(mbk, 'hugepages')
+                elif mbk is not None:
+                    for h in mbk.findall('hugepages'):
+                        mbk.remove(h)
+                    if not len(mbk) and not mbk.attrib:
+                        x.remove(mbk)
+            if 'cpus' in a or a.get('pin', 'lassen') != 'lassen':
+                self.lv_kerne(x, k, ganz(a.get('cpus', k['cpus']), 1, w.kerne), str(a.get('pin', 'lassen')))
+            if isinstance(a.get('platten'), list) or isinstance(a.get('neu'), list):
+                r = self.lv_platten(x, dev, k, a)
+                if r:
+                    return r
+            if isinstance(a.get('pci'), list):    # PCI-Geraete ganz an die VM (managed: libvirt loest sie beim Start vom PC)
+                soll = [p for p in a['pci'] if isinstance(p, str) and LV_PCI.fullmatch(p)]
+                gesperrt = {g['adresse'] for g in pci_geraete() if g['gesperrt']}
+                if set(soll) & gesperrt - set(k['pci']):
+                    return {'fehler': 'Darauf läuft dieses System, das kann keine VM bekommen: ' + ', '.join(sorted(set(soll) & gesperrt))}
+                for h in dev.findall('hostdev'):
+                    if h.get('type') == 'pci' and pci_adr(h.find('source/address')) not in soll:
+                        dev.remove(h)
+                for p in soll:
+                    if p not in k['pci']:
+                        h = ET.SubElement(dev, 'hostdev', mode='subsystem', type='pci', managed='yes')
+                        dm, b, sf = p.split(':')
+                        ET.SubElement(ET.SubElement(h, 'source'), 'address', domain='0x' + dm, bus='0x' + b, slot='0x' + sf.split('.')[0], function='0x' + sf.split('.')[1])
+            if isinstance(a.get('usb'), list):    # einzelne USB-Geraete, nach Hersteller und Produkt
+                soll = [p for p in a['usb'] if isinstance(p, str) and re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{4}', p)]
+                for h in dev.findall('hostdev'):
+                    if h.get('type') == 'usb':
+                        try:
+                            weg = f'{int(h.find("source/vendor").get("id"), 16):04x}:{int(h.find("source/product").get("id"), 16):04x}' not in soll
+                        except (AttributeError, TypeError, ValueError):
+                            weg = False
+                        if weg:
+                            dev.remove(h)
+                for p in soll:
+                    if p not in k['usb']:
+                        h = ET.SubElement(dev, 'hostdev', mode='subsystem', type='usb', managed='yes')
+                        q = ET.SubElement(h, 'source')
+                        ET.SubElement(q, 'vendor', id='0x' + p[:4])
+                        ET.SubElement(q, 'product', id='0x' + p[5:])
+            if a.get('video') in ('none', 'virtio', 'qxl', 'vga', 'bochs', 'cirrus') and a['video'] != k['video']:
+                for v in dev.findall('video'):
+                    dev.remove(v)
+                ET.SubElement(ET.SubElement(dev, 'video'), 'model', type=a['video'], **({'heads': '1', 'primary': 'yes'} if a['video'] != 'none' else {}))
+            if 'vnc' in a and bool(a['vnc']) != k['vnc']:   # das Bild fuer diese Seite: VNC nur auf diesem PC, die Spice-Anzeige bleibt
+                if a['vnc']:
+                    g = ET.SubElement(dev, 'graphics', type='vnc', port='-1', autoport='yes', listen='127.0.0.1')
+                    ET.SubElement(g, 'listen', type='address', address='127.0.0.1')
+                else:
+                    for g in dev.findall('graphics'):
+                        if g.get('type') == 'vnc':
+                            dev.remove(g)
+            if a.get('ton') in ('none', 'ich9', 'ich6', 'ac97', 'usb') and [a['ton']] != (k['ton'] or ['none']):
+                for s in dev.findall('sound'):
+                    dev.remove(s)
+                if a['ton'] != 'none':
+                    ET.SubElement(dev, 'sound', model=a['ton'])
+            if isinstance(a.get('netz'), list):   # Netzwerkkarten: die genannten bleiben
+                for n in dev.findall('interface'):
+                    mac = n.find('mac')
+                    if mac is None or mac.get('address') not in a['netz']:
+                        dev.remove(n)
+            for n in a.get('netzneu') or [] if isinstance(a.get('netzneu'), list) else []:
+                quelle = str(n.get('quelle') or 'default') if isinstance(n, dict) else 'default'
+                model = n.get('model') if isinstance(n, dict) and n.get('model') in ('virtio', 'e1000e', 'e1000', 'rtl8139') else 'virtio'
+                if not re.fullmatch(r'[\w.-]{1,40}', quelle):
+                    return {'fehler': 'Dieses Netz gibt es nicht.'}
+                i = ET.SubElement(dev, 'interface', type='network')
+                ET.SubElement(i, 'source', network=quelle)
+                ET.SubElement(i, 'model', type=model)
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
+            return {'fehler': f'Das ging so nicht: {e}'}
+        neu = ET.tostring(x, encoding='unicode')
+        if neu != alt:
+            os.makedirs(w.p('libvirt'), exist_ok=True)
+            name = re.sub(r'[^\w.-]', '_', k['name'])[:60]
+            with open(w.p('libvirt', f'{name}-{time.strftime("%Y%m%d-%H%M%S")}.xml'), 'w', encoding='utf-8') as f:
+                f.write(alt)                     # der alte Stand: virsh define DATEI holt ihn zurueck
+            stand = sorted(f for f in os.listdir(w.p('libvirt')) if f.startswith(name + '-2') and f.endswith('.xml'))
+            for f in stand[:-20]:                # die letzten 20 bleiben
+                os.remove(w.p('libvirt', f))
+            datei = w.p('libvirt', f'.{name}.neu.xml')
+            with os.fdopen(os.open(datei, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
+                f.write(neu)
+            try:
+                ok, t = virsh('define', '--validate', datei, zeit=60)
+            finally:
+                os.remove(datei)
+            if not ok:
+                return {'fehler': 'libvirt nimmt das nicht an: ' + t[:400]}
+        if 'autostart' in a and bool(a['autostart']) != bool((self.lv_eine(u) or {}).get('autostart')):
+            ok, t = virsh('autostart', *([] if a['autostart'] else ['--disable']), u, zeit=20)
+            if not ok:
+                return {'fehler': 'Autostart: ' + t[:300]}
+        return {'ok': True, 'an': lv_zustand(u) in LV_AN, 'geaendert': neu != alt}
+
+    def geschwister(self):
+        """{CPU: ihre Geschwister (Hyperthreading) als Tupel}"""
+        r = lauf(self.wirt.cmd(['sh', '-c', f'S="{SYS}"; ' + TOPO_SKRIPT]), timeout=10)
+        out = {}
+        for z in (r.stdout or '').splitlines():
+            n, sib = (z.split(' ') + ['', ''])[:2]
+            if n.isdigit():
+                out[int(n)] = tuple(sorted(self.kernliste(sib, 4096)))
+        return out
+
+    def lv_kerne(self, x, k, n, pin):
+        """Kerne einer libvirt-VM: so viele (vcpu), wie sie liegen (Topologie), und ob sie fest sind (vcpupin, emulatorpin).
+        pin: lassen, auto (kernplan(): ganze Kerne, die schnellsten zuerst, QEMU selbst auf den anderen), aus, oder eine Liste"""
+        w = self.wirt
+        if pin == 'lassen' and n != k['cpus'] and k['pins']:
+            pin = 'auto'                         # die alten festen Kerne passen nicht mehr
+        vc = x.find('vcpu')
+        if vc is None:
+            vc = ET.SubElement(x, 'vcpu', placement='static')
+        vc.text = str(n)
+        vc.attrib.pop('current', None)
+        threads = k['threads'] if k['threads'] > 0 and n % k['threads'] == 0 else 1
+        if pin != 'lassen':
+            ct = x.find('cputune')
+            if ct is None:
+                ct = ET.SubElement(x, 'cputune')
+            for e in ct.findall('vcpupin') + ct.findall('emulatorpin'):
+                ct.remove(e)
+            plan = []
+            if pin == 'auto':
+                plan, threads = self.kernplan(n)
+            elif pin != 'aus':
+                liste = self.kernliste(pin, w.kerne)
+                if not liste:
+                    raise ValueError('Kerne wie 0-7 oder 2,4,6')
+                plan = [liste[j % len(liste)] for j in range(n)]
+                sib = self.geschwister()     # Paare von Geschwistern: dann sieht die VM sie auch so
+                threads = 2 if n % 2 == 0 and all(len(sib.get(plan[j], ())) == 2 and set(sib[plan[j]]) == {plan[j], plan[j + 1]} for j in range(0, n, 2)) else 1
+            for j, c in enumerate(plan):
+                ct.insert(j, ET.Element('vcpupin', vcpu=str(j), cpuset=str(c)))
+            rest = [c for c in range(w.kerne) if c not in plan]
+            if plan and rest:
+                ct.insert(len(plan), ET.Element('emulatorpin', cpuset=bereiche(rest)))
+            if not len(ct) and not ct.attrib:
+                x.remove(ct)
+        cpu = x.find('cpu')
+        if cpu is None:
+            cpu = ET.SubElement(x, 'cpu', mode='host-passthrough', check='none', migratable='off')
+        topo = cpu.find('topology')
+        if topo is None:
+            topo = ET.SubElement(cpu, 'topology')
+        topo.attrib = {'sockets': '1', 'dies': '1', 'cores': str(n // threads), 'threads': str(threads)}
+
+    def lv_platten(self, x, dev, k, a):
+        """Platten einer libvirt-VM: welche bleiben (mit Controller und Cache), welche dazukommen (neu im Pool ihrer ersten Platte
+        oder eine vorhandene Datei). Herausgenommene Dateien bleiben liegen. Liefert None oder eine Antwort mit Fehler."""
+        vor = {'virtio': 'vd', 'sata': 'sd', 'scsi': 'sd', 'usb': 'sd', 'ide': 'hd'}
+        belegt = {p['ziel'] for p in k['platten']}
+        umbenennen = []
+        if isinstance(a.get('platten'), list):
+            soll = {p['ziel']: p for p in a['platten'] if isinstance(p, dict) and isinstance(p.get('ziel'), str)}
+            if not soll and any(p['art'] == 'disk' for p in k['platten']) and not a.get('neu'):
+                return {'fehler': 'Ohne Platte startet sie nicht mehr.'}
+            for p in dev.findall('disk'):
+                t = p.find('target')
+                if p.get('device', 'disk') != 'disk' or t is None:
+                    continue
+                z = t.get('dev')
+                if z not in soll:
+                    dev.remove(p)
+                    belegt.discard(z)
+                    continue
+                s, dr = soll[z], p.find('driver')
+                if s.get('bus') in ('virtio', 'sata') and s['bus'] != t.get('bus'):
+                    t.set('bus', s['bus'])
+                    for ad in p.findall('address'):
+                        p.remove(ad)
+                    umbenennen.append(t)
+                    belegt.discard(z)
+                if 'cache' in s and dr is not None and s['cache'] in ('', 'none', 'writeback', 'writethrough', 'directsync', 'unsafe'):
+                    if s['cache']:
+                        dr.set('cache', s['cache'])
+                    else:
+                        dr.attrib.pop('cache', None)
+                    if dr.get('io') == 'native' and dr.get('cache') not in ('none', 'directsync'):
+                        dr.attrib.pop('io', None)       # natives I/O geht nur ohne den Cache des PCs
+        neu_t = []
+        for n, p in enumerate(a.get('neu') or [] if isinstance(a.get('neu'), list) else []):
+            if not isinstance(p, dict) or n >= 8:
+                continue
+            bus = p.get('bus') if p.get('bus') in ('virtio', 'sata') else 'virtio'
+            if p.get('datei'):                   # eine vorhandene Datei
+                pfad = str(p['datei'])
+                if not pfad.startswith('/') or '..' in pfad.split('/') or not os.path.exists(pfad) or os.path.isdir(pfad):
+                    return {'fehler': f'Die Platte {pfad} gibt es nicht.'}
+                if any(q['datei'] == pfad for q in k['platten']):
+                    return {'fehler': f'{pfad} steckt schon in dieser VM.'}
+                ok, t = virsh('vol-dumpxml', pfad, zeit=10)
+                m = ok and re.search(r"<format type='(\w+)'", t)
+                fmt = m[1] if m else bild_art(pfad)
+            else:                                # eine neue, im Pool, in dem ihre erste Platte liegt
+                gb = max(1, min(int(p.get('gb', 64)), 8192))
+                erste = next((q['datei'] for q in k['platten'] if q['art'] == 'disk' and q['datei'].startswith('/')), '')
+                ok, pool = virsh('vol-pool', erste, zeit=10) if erste else (False, '')
+                pool = pool.strip() if ok and pool.strip() else 'default'
+                ok, vols = virsh('vol-list', pool, zeit=10)
+                da = set(z.split()[0] for z in vols.splitlines() if z.split()) if ok else set()
+                name = next(f'{k["name"]}-{j}.qcow2' for j in range(1, 999) if f'{k["name"]}-{j}.qcow2' not in da)
+                ok, t = virsh('vol-create-as', pool, name, f'{gb}G', '--format', 'qcow2', zeit=180)
+                if not ok:
+                    return {'fehler': f'Die neue Platte ließ sich im Speicher-Pool {pool} nicht anlegen: {t[:300]}'}
+                ok, pfad = virsh('vol-path', '--pool', pool, name, zeit=10)
+                pfad, fmt = pfad.strip(), 'qcow2'
+            e = ET.SubElement(dev, 'disk', type='file', device='disk')
+            ET.SubElement(e, 'driver', name='qemu', type=fmt, discard='unmap')
+            ET.SubElement(e, 'source', file=pfad)
+            neu_t.append(ET.SubElement(e, 'target', bus=bus))
+        for t in umbenennen + neu_t:             # der naechste freie Name: vda, vdb ... / sda, sdb ...
+            v = vor.get(t.get('bus'), 'sd')
+            frei = next(v + c for c in 'abcdefghijklmnopqrstuvwxyz' if v + c not in belegt)
+            t.set('dev', frei)
+            belegt.add(frei)
+        return None
+
     # ── Bildschirm und Draht: WebSocket <-> Anschluss von QEMU (ab: 5900 VNC, 4300 Draht) ──
     def bild(self, ws, i, ab=5900):
         vm = self.vms.get(i)
-        if not vm:
+        if not vm or vm.get('lv') and (ab != 5900 or not vm.get('vnc')):
             return
         try:
-            vnc = socket.create_connection(('127.0.0.1', ab + vm['n']), 5)
+            vnc = socket.create_connection(('127.0.0.1', vm['vnc'] if vm.get('lv') else ab + vm['n']), 5)
         except OSError:
             return
         vnc.settimeout(None)
@@ -2255,12 +3246,15 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz', 'werkzeug'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz', 'werkzeug', 'libvirt', 'platten'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:
             d = {}
-        out = {'ok': TURBO.holen_los(d.get('art'))} if was == 'laden' else getattr(TURBO, was)(d)
+        try:
+            out = {'ok': TURBO.holen_los(d.get('art'))} if was == 'laden' else getattr(TURBO, was)(d)
+        except Exception as e:            # die Seite bekommt einen Fehler statt einer abgerissenen Verbindung
+            out = {'fehler': f'Im Hilfsprogramm ging etwas schief: {type(e).__name__}: {e}'[:400]}
     else:
         h.send_error(404)
         return
