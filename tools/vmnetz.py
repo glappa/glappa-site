@@ -16,7 +16,9 @@ lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche e
 
 Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
 Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
-import base64, hashlib, http.server, ipaddress, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
+import atexit, base64, hashlib, http.client, http.server, ipaddress, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 PORT = 8087
 WIN = sys.platform == 'win32'
@@ -43,12 +45,35 @@ def lan_ip():
         real = [f for f in found if not VPN.search((f[0] + f[1]).lower()) and not VIRTUELL.search((f[0] + f[1]).lower())]
         if real or found:
             return (real or found)[0][2]
+    if sys.platform.startswith('linux') and _standardweg():
+        return _standardweg()[0]
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(('192.0.2.1', 9))      # schickt nichts, fragt nur nach dem Weg
         return s.getsockname()[0]
     except OSError:
         return '127.0.0.1'
+
+
+def _standardweg():
+    """Linux: (eigene Adresse, Router) am Standard-Weg der Haupttabelle, ohne VPN und virtuelle Karten. Ein VPN (etwa
+    mit wg-quick) lenkt das Internet per Regel in seine eigene Tabelle, der Weg zum Router bleibt hier stehen."""
+    import fcntl
+    wege = []
+    try:
+        for z in open('/proc/net/route').read().splitlines()[1:]:
+            t = z.split()
+            if len(t) > 7 and t[1] == t[7] == '00000000' and int(t[3], 16) & 2 and not VPN.search(t[0].lower()) and not VIRTUELL.search(t[0].lower()):
+                wege.append((int(t[6]), t[0], socket.inet_ntoa(struct.pack('<I', int(t[2], 16)))))
+        for _, karte, router in sorted(wege):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                try:            # SIOCGIFADDR: die IPv4-Adresse der Karte
+                    return socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack('256s', karte[:15].encode()))[20:24]), router
+                except OSError:
+                    continue
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 _anschluss = (0, None)
@@ -372,6 +397,364 @@ class Netz:
         for nr in list(self.stroeme):
             self.stroeme.pop(nr).ende()
         print('VM im Netz: getrennt', flush=True)
+
+
+# ── Aus dem Internet: Port-Weiterleitung am Router ──
+# Nur wer es ausdruecklich will (Bearbeiten, Netzwerk): der Router leitet einen Port seiner oeffentlichen Adresse an die Tuer auf
+# diesem PC weiter (vmturbo.py Tuer), die an die VM. Erst UPnP-IGD (SSDP finden, SOAP AddPortMapping), sonst NAT-PMP (RFC 6886).
+# Jede Weiterleitung gilt eine Stunde und wird alle 20 Minuten erneuert: endet dieses Programm unsauber, ist sie bald von selbst
+# weg. Router, die nur unbefristete kennen (UPnP-Fehler 725), stehen in ROUTER_LISTE und werden beim naechsten Start abgebaut.
+# GLAPPA_ROUTER=http://ROUTER:PORT/beschreibung.xml nimmt diesen statt zu suchen (zum Testen, oder wenn SSDP nicht durchkommt).
+DAUER = 3600
+ROUTER_LISTE = os.path.join(os.path.expanduser('~'), '.glappa-router.json')
+IGD = ('urn:schemas-upnp-org:service:WANIPConnection:2', 'urn:schemas-upnp-org:service:WANIPConnection:1',
+       'urn:schemas-upnp-org:service:WANPPPConnection:1')
+NATPMP_FEHLER = {1: 'kennt diese Fassung nicht', 2: 'verbietet es', 3: 'hat gerade selbst kein Netz', 4: 'hat keine Ports mehr frei', 5: 'kann das nicht'}
+
+
+class RouterFehler(Exception):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
+
+
+def router_ip():
+    """Adresse des Routers im lokalen Netz, '' wenn keiner zu finden ist"""
+    try:
+        if WIN:
+            cmd = ("Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | "
+                   "ForEach-Object { $_.InterfaceAlias + '|' + $_.InterfaceDescription + '|' + @($_.IPv4DefaultGateway)[0].NextHop }")
+            out = subprocess.run(['powershell', '-NoProfile', '-Command', cmd], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+            gefunden = [z.split('|') for z in out.splitlines() if z.count('|') == 2]
+            echt = [g for g in gefunden if not VPN.search((g[0] + g[1]).lower()) and not VIRTUELL.search((g[0] + g[1]).lower())]
+            return (echt or gefunden or [['', '', '']])[0][2]
+        if sys.platform.startswith('linux'):
+            return (_standardweg() or ('', ''))[1]
+        m = re.search(r'gateway: (\S+)', subprocess.run(['route', '-n', 'get', 'default'], capture_output=True, text=True).stdout)
+        return m[1] if m else ''
+    except (OSError, IndexError):
+        return ''
+
+
+def ueber_vpn(lan):
+    """Geht der Weg ins Internet durch ein VPN statt ueber den Router? Dann gehen auch die Antworten an jemanden, der von
+    aussen ueber den Router kommt, in den Tunnel, und die Verbindung kommt nie zustande."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('192.0.2.1', 9))
+        return s.getsockname()[0] != lan
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _http(url, body=None, kopf=None, zeit=4):
+    u = urllib.parse.urlsplit(url)
+    c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=zeit)
+    try:
+        c.request('POST' if body is not None else 'GET', (u.path or '/') + ('?' + u.query if u.query else ''), body, kopf or {})
+        r = c.getresponse()
+        return r.status, r.read(256 * 1024)
+    finally:
+        c.close()
+
+
+def _ohne_ns(t):
+    return t.rsplit('}', 1)[-1]
+
+
+def _ssdp(lan, router, warten=2.5):
+    """Wo die Beschreibungen der Router im Netz liegen (LOCATION). Nur Adressen auf dem Geraet, das geantwortet hat."""
+    orte = []
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(lan))
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        s.bind((lan, 0))
+        s.settimeout(0.3)
+        for st in ('urn:schemas-upnp-org:device:InternetGatewayDevice:1', 'urn:schemas-upnp-org:device:InternetGatewayDevice:2', *IGD):
+            frage = f'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: {st}\r\n\r\n'.encode()
+            for ziel in ('239.255.255.250', router):    # manche antworten nur, wenn man sie direkt fragt
+                if ziel:
+                    try:
+                        s.sendto(frage, (ziel, 1900))
+                    except OSError:
+                        pass
+        ende = time.monotonic() + warten
+        while time.monotonic() < ende:
+            try:
+                d, a = s.recvfrom(4096)
+            except socket.timeout:
+                continue
+            m = re.search(rb'(?im)^location:\s*(http://\S+)', d)
+            if m and urllib.parse.urlsplit(m[1].decode('latin-1')).hostname == a[0] and m[1].decode('latin-1') not in orte:
+                orte.append(m[1].decode('latin-1'))
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return orte
+
+
+def _dienste(ort):
+    """Die WAN-Anschluesse in der Beschreibung eines Routers: [(serviceType, controlURL, Name)]"""
+    status, d = _http(ort)
+    if status != 200:
+        return []
+    wurzel = ET.fromstring(d)
+    basis = next((e.text.strip() for e in wurzel.iter() if _ohne_ns(e.tag) == 'URLBase' and (e.text or '').strip()), ort)
+    name = next((e.text.strip() for e in wurzel.iter() if _ohne_ns(e.tag) in ('friendlyName', 'modelName') and (e.text or '').strip()), '')
+    gefunden = []
+    for e in wurzel.iter():
+        if _ohne_ns(e.tag) == 'service':
+            k = {_ohne_ns(x.tag): (x.text or '').strip() for x in e}
+            url = urllib.parse.urljoin(basis, k.get('controlURL', ''))
+            if k.get('serviceType') in IGD and urllib.parse.urlsplit(url).hostname == urllib.parse.urlsplit(ort).hostname:
+                gefunden.append((k['serviceType'], url, name))
+    return sorted(gefunden, key=lambda g: IGD.index(g[0]))
+
+
+def _soap(dienst, url, aktion, **werte):
+    args = ''.join(f'<{k}>{xml_text(str(v))}</{k}>' for k, v in werte.items())
+    body = ('<?xml version="1.0"?>\r\n<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+            f'<s:Body><u:{aktion} xmlns:u="{dienst}">{args}</u:{aktion}></s:Body></s:Envelope>\r\n').encode()
+    status, d = _http(url, body, {'Content-Type': 'text/xml; charset="utf-8"', 'SOAPAction': f'"{dienst}#{aktion}"'})
+    try:
+        w = {_ohne_ns(e.tag): (e.text or '').strip() for e in ET.fromstring(d).iter()} if d.strip() else {}
+    except ET.ParseError:
+        w = {}
+    if status != 200:
+        raise RouterFehler(int(w.get('errorCode') or 0) if (w.get('errorCode') or '').isdigit() else 0, w.get('errorDescription') or f'HTTP {status}')
+    return w
+
+
+def _natpmp(router, paket):
+    """Eine Frage an den Router per NAT-PMP (UDP 5351), mit Wiederholung wie in RFC 6886. Die Antwort oder None"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((router, 5351))
+        warte = 0.25
+        for _ in range(4):
+            s.send(paket)
+            s.settimeout(warte)
+            try:
+                d = s.recv(64)
+                if len(d) >= 8 and d[0] == 0 and d[1] == 128 + paket[1]:
+                    return d
+            except socket.timeout:
+                warte *= 2
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return None
+
+
+def oeffentlich(ip):
+    """Ist das eine Adresse, unter der man aus dem Internet ankommt? Sonst haengt der Router selbst hinter einem NAT"""
+    try:
+        a = ipaddress.ip_address(ip)
+        return not (a.is_private or a in ipaddress.ip_network('100.64.0.0/10') or a.is_unspecified or a.is_reserved)
+    except ValueError:
+        return False
+
+
+class Router:
+    """Der Router dieses Netzes, eine Weiterleitung je aeusserem Port. Eine fuer alle VMs (router unten)."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.weg, self.wann, self.grund = None, -1e9, ''      # weg: {art: upnp|natpmp, ...}
+        self.offen = {}                                       # aussen -> {innen, lan, name, dauer, erneuern, pruefen, fehler}
+        self.faden = None
+
+    def finden(self, neu=False):
+        """Wie man den Router fragt, 5 Minuten gemerkt (gibt es keinen: 30 Sekunden)"""
+        with self.lock:
+            if not neu and time.monotonic() - self.wann < (300 if self.weg else 30):
+                return self.weg
+            lan, gw = lan_ip(), router_ip()
+            weg, self.grund = None, ''
+            orte = [os.environ['GLAPPA_ROUTER']] if os.environ.get('GLAPPA_ROUTER') else _ssdp(lan, gw)
+            for ort in orte:
+                try:
+                    for dienst, url, name in _dienste(ort):
+                        try:
+                            ip = _soap(dienst, url, 'GetExternalIPAddress').get('NewExternalIPAddress', '')
+                        except (RouterFehler, OSError, http.client.HTTPException):
+                            continue
+                        if ip or not weg:          # ein WAN-Anschluss mit Adresse ist der, der gerade verbunden ist
+                            weg = {'art': 'upnp', 'dienst': dienst, 'url': url, 'name': name, 'ip': ip, 'router': urllib.parse.urlsplit(url).hostname}
+                        if ip:
+                            break
+                except (OSError, ET.ParseError, http.client.HTTPException, ValueError):
+                    continue
+                if weg and weg['ip']:
+                    break
+            if not weg and gw and not os.environ.get('GLAPPA_ROUTER'):
+                d = _natpmp(gw, b'\0\0')
+                if d and len(d) >= 12 and struct.unpack('>H', d[2:4])[0] == 0:
+                    weg = {'art': 'natpmp', 'name': '', 'ip': socket.inet_ntoa(d[8:12]), 'router': gw}
+            if not weg:
+                self.grund = ('Der Router antwortet weder auf UPnP noch auf NAT-PMP. Oft ist UPnP in seinen Einstellungen aus, '
+                              'oder ein VPN oder eine Firewall auf diesem PC lässt die Frage nicht ins lokale Netz.')
+            self.weg, self.wann, self.lan = weg, time.monotonic(), lan
+            if weg:
+                self._aufraeumen()
+            return weg
+
+    def lage(self):
+        """Was die Seite zeigt: Router, oeffentliche Adresse, Warnungen, und was man sonst von Hand eintraegt"""
+        w = self.finden()
+        lan = lan_ip()
+        r = {'lan': lan, 'router': (w or {}).get('router') or router_ip(), 'art': (w or {}).get('art', ''), 'name': (w or {}).get('name', ''),
+             'ip': (w or {}).get('ip', ''), 'grund': self.grund, 'vpn': ueber_vpn(lan)}
+        if w and w.get('ip') and not oeffentlich(w['ip']):
+            r['nat'] = True       # der Router hat selbst keine oeffentliche IPv4-Adresse (DS-Lite, CGNAT, Router hinter Router)
+        return r
+
+    def oeffnen(self, innen, aussen, name, pruefen=None):
+        """Port aussen am Router -> Port innen auf diesem PC. Gibt den aeusseren Port zurueck, den der Router wirklich nahm"""
+        with self.lock:
+            w = self.finden()
+            if not w:
+                raise RouterFehler(0, self.grund)
+            lan = lan_ip()
+            alt = self.offen.get(aussen)
+            if alt and alt['innen'] == innen and alt['lan'] == lan and not alt.get('fehler'):
+                alt['pruefen'] = pruefen
+                return aussen
+            if w['art'] == 'upnp':
+                aussen, dauer = self._upnp(w, innen, aussen, lan, name)
+            else:
+                aussen, dauer = self._pmp(w, innen, aussen)
+            self.offen[aussen] = {'innen': innen, 'lan': lan, 'name': name, 'dauer': dauer, 'erneuern': time.monotonic() + (dauer / 3 if dauer else 1e12),
+                                  'pruefen': pruefen, 'fehler': ''}
+            if not dauer:
+                self._liste(aussen, True)
+            if not self.faden:
+                self.faden = threading.Thread(target=self._wache, daemon=True)
+                self.faden.start()
+            return aussen
+
+    def _upnp(self, w, innen, aussen, lan, name, dauer=DAUER):
+        werte = lambda a, d: dict(NewRemoteHost='', NewExternalPort=a, NewProtocol='TCP', NewInternalPort=innen, NewInternalClient=lan,
+                                  NewEnabled=1, NewPortMappingDescription=name[:60], NewLeaseDuration=d)
+        for _ in range(3):
+            try:
+                _soap(w['dienst'], w['url'], 'AddPortMapping', **werte(aussen, dauer))
+                return aussen, dauer
+            except RouterFehler as e:
+                if e.code == 725 and dauer:            # nur unbefristet: dann bauen wir sie selbst ab
+                    dauer = 0
+                elif e.code == 724 and aussen != innen:  # aussen und innen muessen gleich sein
+                    aussen = innen
+                elif e.code == 718:
+                    raise RouterFehler(718, f'Port {aussen} am Router ist schon an ein anderes Gerät weitergeleitet. Nimm einen anderen.')
+                elif e.code in (606, 401, 729):
+                    raise RouterFehler(e.code, 'Der Router lässt das per UPnP nicht zu. Bei der FRITZ!Box: Internet, Freigaben, Portfreigaben, dieses Gerät, '
+                                               '„Selbstständige Portfreigaben für dieses Gerät erlauben“.')
+                elif e.code == 716 or e.code == 727:
+                    raise RouterFehler(e.code, f'Der Router nimmt Port {aussen} nicht, versuch einen über 1024.')
+                else:
+                    raise RouterFehler(e.code, f'Der Router lehnt ab: {e} ({e.code})')
+            except (OSError, http.client.HTTPException) as e:
+                raise RouterFehler(0, f'Der Router antwortet nicht mehr ({e}).')
+        raise RouterFehler(0, 'Der Router lehnt ab.')
+
+    def _pmp(self, w, innen, aussen, dauer=DAUER):
+        d = _natpmp(w['router'], struct.pack('>BBHHHI', 0, 2, 0, innen, aussen, dauer))
+        if not d or len(d) < 16:
+            raise RouterFehler(0, 'Der Router antwortet nicht mehr auf NAT-PMP.')
+        code, _, _, aussen, dauer = struct.unpack('>HIHHI', d[2:16])
+        if code:
+            raise RouterFehler(code, 'Der Router ' + NATPMP_FEHLER.get(code, f'lehnt ab ({code})') + '.')
+        return aussen, dauer
+
+    def schliessen(self, aussen):
+        with self.lock:
+            o = self.offen.pop(aussen, None)
+            w = self.weg
+            if not o or not w:
+                return
+            try:
+                if w['art'] == 'upnp':
+                    _soap(w['dienst'], w['url'], 'DeletePortMapping', NewRemoteHost='', NewExternalPort=aussen, NewProtocol='TCP')
+                else:
+                    _natpmp(w['router'], struct.pack('>BBHHHI', 0, 2, 0, o['innen'], 0, 0))
+                self._liste(aussen, False)
+            except (RouterFehler, OSError, http.client.HTTPException):
+                pass                                # die Frist laeuft ab, unbefristete raeumt der naechste Start ab
+
+    def alle_zu(self):
+        for a in list(self.offen):
+            self.schliessen(a)
+
+    def _wache(self):
+        """Jede Minute: was ablaeuft, erneuern; was nicht mehr darf (pruefen sagt warum), schliessen"""
+        while True:
+            time.sleep(60)
+            for aussen, o in list(self.offen.items()):
+                grund = o['pruefen']() if o.get('pruefen') else ''
+                if grund:
+                    self.schliessen(aussen)
+                    o['fehler'] = grund
+                    continue
+                if time.monotonic() > o['erneuern']:
+                    try:
+                        with self.lock:
+                            w = self.finden()
+                            if w and w['art'] == 'upnp':
+                                self._upnp(w, o['innen'], aussen, o['lan'], o['name'], o['dauer'])
+                            elif w:
+                                self._pmp(w, o['innen'], aussen, o['dauer'])
+                        o['erneuern'], o['fehler'] = time.monotonic() + o['dauer'] / 3, ''
+                    except RouterFehler as e:
+                        o['fehler'], o['erneuern'] = str(e), time.monotonic() + 60
+
+    def _liste(self, aussen, dazu):
+        """Unbefristete Weiterleitungen, die dieses Programm angelegt hat (ROUTER_LISTE)"""
+        try:
+            with open(ROUTER_LISTE) as f:
+                l = set(json.load(f))
+        except (OSError, ValueError):
+            l = set()
+        l = (l | {aussen}) if dazu else (l - {aussen})
+        try:
+            if l:
+                with open(ROUTER_LISTE, 'w') as f:
+                    json.dump(sorted(l), f)
+            elif os.path.exists(ROUTER_LISTE):
+                os.remove(ROUTER_LISTE)
+        except OSError:
+            pass
+
+    def _aufraeumen(self):
+        """Unbefristete von einem frueheren Lauf abbauen, wenn sie noch auf diesen PC zeigen"""
+        try:
+            with open(ROUTER_LISTE) as f:
+                liste = [a for a in json.load(f) if isinstance(a, int) and a not in self.offen]
+        except (OSError, ValueError):
+            return
+        w = self.weg
+        for a in liste:
+            try:
+                e = _soap(w['dienst'], w['url'], 'GetSpecificPortMappingEntry', NewRemoteHost='', NewExternalPort=a, NewProtocol='TCP') if w['art'] == 'upnp' else {}
+                if e.get('NewInternalClient') == self.lan:
+                    _soap(w['dienst'], w['url'], 'DeletePortMapping', NewRemoteHost='', NewExternalPort=a, NewProtocol='TCP')
+                self._liste(a, False)
+            except RouterFehler:
+                self._liste(a, False)          # gibt es nicht mehr
+            except (OSError, http.client.HTTPException):
+                pass
+
+
+def xml_text(t):
+    return t.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+router = Router()
+atexit.register(router.alle_zu)
 
 
 def upgrade(h):

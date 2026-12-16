@@ -547,6 +547,12 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .einrichten .platte code { overflow-wrap: anywhere; font-size: 13px; }
 .einrichten .platte > small { flex: 1 0 100%; }
 .card .einrichten .platte button { padding: 2px 10px; }
+/* SSH-Schluessel (vm.js sshblatt): je Schluessel eine Zeile, wie die Platten im Assistenten */
+.card .vmdaten.ganz { flex: 1 0 100%; box-sizing: border-box; padding-inline: max(0px, calc((100% - 78ch) / 2)); }   /* Knoepfe darunter, nicht daneben */
+.vmdaten .platten { display: flex; flex-direction: column; gap: 6px; }
+.vmdaten .platte { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border-left: 2px solid var(--g5); }
+.vmdaten .platte code { overflow-wrap: anywhere; font-size: 13px; }
+.card .vmdaten .platte button { padding: 2px 10px; }
 /* VMs aus dem Virtual Machine Manager (vm.js uebernehmen, editlibvirt) und vorhandene Platten (plattenwahl) */
 .card .lvliste .lvvm { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; }
 .lvvm > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

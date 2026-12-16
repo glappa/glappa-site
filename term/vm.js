@@ -24,6 +24,7 @@ import { st, load } from "./st.js";
 import { BS, DISK, DIR, UserDisk, openbase, grab, done, wrap, unwrap, newkey, melde } from "./platte.js";
 import { logo, pc, look, guess, bits, sheet as LOGOS } from "./bilder.js";
 import * as turbo from "./turbo.js";
+import * as ssh from "./ssh.js";
 import * as server from "./server.js";
 import { fremd, quelle } from "./ton.js";
 import { oeffnen as schluessel } from "./schluessel.js";
@@ -136,7 +137,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet"];
 const lv = c => c.os === "libvirt";           /* aus dem Virtual Machine Manager: libvirt betreibt sie */
 async function pcfrag() {
 	const i = await turbo.frag();
@@ -711,6 +712,31 @@ async function editfast(c, auf = "Allgemein") {
 	kabel.onchange = async () => { try { await turbo.netz(c.id, kabel.checked); m.netzaus = !kabel.checked; note(kabel.checked ? "Kabel steckt wieder." : "Kabel gezogen: die VM ist ohne Netz."); } catch (e) { note(e.message); kabel.checked = !kabel.checked; } };
 	const ports = Object.assign(make("input", ""), { value: (c.ports || []).join(", "), placeholder: "keine, z. B. 22, 8000", maxLength: 60, ariaLabel: "Im lokalen Netz offene Ports" });
 	const [lanip, ...offen] = (m?.lanline || "").split(" ");
+	/* Aus dem Internet (Weiterleitung am Router, vmturbo.py ports und router): je offenem Port ein Port aussen. Standard aus. */
+	const inet = Object.assign(make("input", ""), { type: "checkbox", checked: !!c.internet && Object.keys(c.internet).length > 0 });
+	const inetbox = make("span", ""), aussenfeld = {}, inetinfo = make("span", "");
+	const portliste = () => ports.value.split(/[^0-9]+/).filter(Boolean).map(Number).filter(p => p > 0 && p < 65536);
+	const inetzeige = () => inetbox.replaceChildren(...(inet.checked ? portliste().flatMap((p, n) => {
+		const f = aussenfeld[p] ||= Object.assign(make("input", "kurz"), { type: "number", min: 1, max: 65535, value: c.internet?.[p] || (p < 1024 ? 40000 + p : p), ariaLabel: `Port außen für Port ${p} der VM` });
+		return [...(n ? [make("br")] : []), "Port ", f, ` aus dem Internet → Port ${p} der VM`];
+	}) : []));
+	inet.onchange = ports.oninput = inetzeige;
+	inetzeige();
+	let lage = m?.inet;                           /* was der Router zuletzt sagte (oeffne) */
+	const inetlage = () => {
+		const ro = lage?.router || {}, tuer = Object.fromEntries(offen.map(x => x.split(":")));
+		const handweise = !ro.art && (ro.grund || Object.values(lage?.internet || {}).some(x => x.fehler && !ro.art));
+		inetinfo.replaceChildren(
+			...(ro.ip ? [make("br"), "Öffentliche Adresse ", make("code", "", ro.ip), klein(` (Router per ${ro.art === "upnp" ? "UPnP" : "NAT-PMP"}${ro.name ? ": " + ro.name : ""})`)] : []),
+			...(ro.nat ? [make("br"), make("span", "msg", "Dein Router hat selbst keine öffentliche IPv4-Adresse (DS-Lite, CGNAT oder ein zweiter Router davor). Aus dem Internet kommt so nichts an.")] : []),
+			...(ro.vpn ? [make("br"), make("span", "msg", "Das Internet dieses PCs geht über ein VPN: Antworten an Besucher von außen nähmen den Weg durch den Tunnel und kämen nicht an. Dafür das VPN aus oder das lokale Netz daran vorbei.")] : []),
+			...Object.entries(lage?.internet || {}).flatMap(([p, x]) => [make("br"), ...(x.fehler ? [make("span", "msg", `Port ${p}: ${x.fehler}`)]
+				: [make("code", "", `${ro.ip || "?"}:${x.aussen}`), klein(` → Port ${p} der VM`)])]),
+			...(handweise ? [make("br"), klein("Kann der Router es nicht selbst, trag es dort von Hand ein (FRITZ!Box: Internet, Freigaben, Portfreigaben), Protokoll TCP:"),
+				...Object.keys(c.internet || {}).flatMap(p => tuer[p] ? [make("br"), make("code", "", `Port ${c.internet[p]} außen → ${lanip}, Port ${tuer[p]}`)] : [])] : []));
+	};
+	inetlage();
+	const routerfragen = button("Router fragen", async () => { inetinfo.replaceChildren(make("br"), klein("Frage den Router …")); lage = { ...lage, router: await turbo.schick("router", { neu: true }) }; inetlage(); }, "leise");
 	/* USB und Ordner */
 	const ordnerpfad = i.ordner + sep + "geteilt" + sep + c.id;
 
@@ -789,7 +815,12 @@ async function editfast(c, auf = "Allgemein") {
 			anon ? ["DNS", "macht Tor, die VM selbst fragt niemanden"] : basis ? ["DNS", "in der VM, verschlüsselt", klein(" (unbound, per TLS an Quad9 und Mullvad)")]
 				: ["Router und DNS", "10.0.2.2 und 10.0.2.3", klein(" (QEMU spielt sie)")],
 			!anon && ["Offene Ports", ports, klein(" von allen Geräten im lokalen Netz zu erreichen, gilt sofort"),
-				...offen.flatMap(p => [make("br"), make("code", "", `${lanip}:${p.split(":")[1]}`), klein(` → Port ${p.split(":")[0]} der VM`)])]),
+				...offen.flatMap(p => [make("br"), make("code", "", `${lanip}:${p.split(":")[1]}`), klein(` → Port ${p.split(":")[0]} der VM`)])],
+			!anon && ["Aus dem Internet", make("label", "haken", inet, " offene Ports auch aus dem Internet erreichbar (Weiterleitung am Router)"), inetbox,
+				make("br"), klein("Dann erreicht sie jeder im Internet, auch Angreifer, die ständig alle Adressen absuchen. Nur, was du wirklich teilen willst. SSH lässt das Hilfsprogramm nur hinaus, wenn es keine Passwörter annimmt (SSH-Schlüssel). Beim Ausschalten der VM ist die Weiterleitung weg. "),
+				routerfragen, inetinfo],
+			!anon && ["SSH-Schlüssel", c.ssh?.length ? `${c.ssh.length} eingetragen` : "keiner", klein(basis ? " (kommen bei jedem Start in die VM, dann geht SSH nur mit ihnen)" : art === "linux" ? " (in die VM bringt sie ein Befehl im Terminal)" : ""),
+				" ", button("Einrichten …", () => sshblatt(c), "leise")]),
 		"USB und Ordner": teil("USB und gemeinsamer Ordner",
 			["USB-Controller", auswahl("usb", [["xhci", "USB 3.0 (xHCI)"], ["ehci", "USB 2.0 (EHCI)"], ["uhci", "USB 1.1 (UHCI)"], ["aus", "keiner (dann eine PS/2-Maus)"]], "USB-Controller"), nachher],
 			["USB-Geräte des PCs", "werden nicht durchgereicht", klein(i.wsl ? " (WSL sieht die USB-Geräte von Windows nicht)" : "")],
@@ -831,7 +862,12 @@ async function editfast(c, auf = "Allgemein") {
 		for (const [k, v] of Object.entries(hw)) if (k !== "pinart" && v !== (k in STD ? STD[k] : { ton: true, ordner: false, seriell: false, mac: "", lan: true }[k])) neu[k] = v;
 		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked, hw: neu, notiz: notiz.value.trim() });
 		if (!basis) c.iso = cdwahl.value || undefined;
-		if (!anon) { c.ports = ports.value.split(/[^0-9]+/).filter(Boolean).map(Number); oeffne(m, c); }
+		if (!anon) {
+			c.ports = portliste();
+			const raus = inet.checked ? Object.fromEntries(c.ports.filter(p => aussenfeld[p]).map(p => [p, Math.round(+aussenfeld[p].value)]).filter(([, a]) => a > 0 && a < 65536)) : {};
+			c.internet = Object.keys(raus).length ? raus : undefined;
+			oeffne(m, c);
+		}
 		keep(c);
 		draw();
 		if (m) note(`Gespeichert. Hardware gilt ab dem nächsten Einschalten von „${c.name}“, Ports und Kabel gleich.`);
@@ -1013,6 +1049,81 @@ function mitwachsenwin(m) {
 				make("dt", "", "4."), make("dd", "", "Windows fragt, ob das Programm Änderungen vornehmen darf: „Ja“. Dass dort „Herausgeber: Unbekannt“ steht, ist bei diesem Paket so.")),
 			make("p", "", make("small", "", "Von Hand: im Explorer das Laufwerk „virtio-win“ öffnen und virtio-win-gt-x64.msi starten."))),
 		button("Zurück", () => show(m ? c.id : null), "leise"));
+}
+/* SSH mit Schluessel statt Passwort (ssh.js): Schluessel erzeugen oder einfuegen, c.ssh merkt die oeffentlichen. Glappa-Linux (64-Bit)
+ * bekommt sie sofort und bei jedem Start ueber den Draht (/etc/glappa/ssh), dropbear nimmt dann kein Passwort mehr. Mint, Ubuntu
+ * und Debian haben keinen Draht: die Seite tippt einen Befehl ins Terminal der VM (ssh.befehl), der sie eintraegt und den
+ * SSH-Server auf nur Schluessel stellt. Der private Schluessel bleibt nirgends liegen, nur in der Datei des Besuchers. */
+function sshblatt(c) {
+	const m = on.get(c.id), basis = !!systems[c.os].basis, linux = profil(c) === "linux" && !basis;
+	const klein = t => make("small", "", t), liste = make("div", "platten"), geheim = make("div", "");
+	const feld = Object.assign(make("textarea", "notiz"), { rows: 3, maxLength: 20000, placeholder: "ssh-ed25519 AAAA… (der öffentliche Schlüssel, eine Zeile je Schlüssel)", ariaLabel: "Öffentliche Schlüssel" });
+	const schluessel = [...(c.ssh || [])];
+	const zeigen = async () => liste.replaceChildren(...(schluessel.length
+		? await Promise.all(schluessel.map(async (k, n) => make("div", "platte", make("code", "", await ssh.fingerabdruck(k)), klein(k.split(" ")[2] || ""),
+			button("Entfernen", () => { schluessel.splice(n, 1); merken(); }, "leise"))))
+		: [klein("Noch keiner: SSH nimmt Passwörter an.")]));
+	const merken = () => {
+		c.ssh = schluessel.slice(0, 20);
+		keep(c);
+		if (basis && m?.draht) ctl(m, ssh.draht(c.ssh));
+		zeigen();
+	};
+	const erzeugen = async () => {
+		if (!await ssh.kann()) return note("Dieser Browser kann noch keine Ed25519-Schlüssel erzeugen (Chrome ab 137, Firefox ab 129, Safari ab 17). Mach einen mit ssh-keygen -t ed25519 und füge den öffentlichen Teil (.pub) ein.");
+		const p = await ssh.paar(c.name), datei = "id_ed25519_" + (ssh.sauber(c.name) || "glappa");
+		schluessel.push(p.oeffentlich);
+		merken();
+		geheim.replaceChildren(make("p", "msg", "Dein privater Schlüssel. Er ist nirgends gespeichert, auch nicht hier: jetzt herunterladen oder kopieren. Wer ihn hat, kommt in die VM."),
+			Object.assign(make("textarea", "notiz"), { rows: 8, readOnly: true, value: p.privat, ariaLabel: "Privater Schlüssel" }),
+			make("p", "", button("Herunterladen", () => save(new Blob([p.privat], { type: "application/octet-stream" }), datei)), " ",
+				button("Kopieren", async () => { try { await navigator.clipboard.writeText(p.privat); note("Kopiert."); } catch { note("Kopieren ging nicht: markieren und Strg+C."); } }, "leise")),
+			make("p", "", klein(`Unter Linux und macOS danach: chmod 600 ${datei}`)));
+	};
+	const einfuegen = () => {
+		const r = ssh.lies(feld.value);
+		for (const k of r.gut) if (!schluessel.some(x => x.split(" ")[1] === k.split(" ")[1])) schluessel.push(k);
+		if (r.schlecht.length) note(`Das ist kein öffentlicher SSH-Schlüssel: ${r.schlecht.join(", ")}`);
+		if (r.gut.length) { feld.value = ""; merken(); }
+	};
+	const [lanip, ...offen] = (m?.lanline || "").split(" ");
+	const p22 = offen.find(x => x.startsWith("22:"))?.split(":")[1];
+	const anmelden = p22 ? [make("p", "", "Anmelden aus dem lokalen Netz: ", make("code", "", `ssh -i ${"id_ed25519_" + (ssh.sauber(c.name) || "glappa")} -p ${p22} BENUTZER@${lanip}`))]
+		: [make("p", "", klein("Damit man von anderen Geräten hineinkommt: Port 22 öffnen (Bearbeiten, Netzwerk, Offene Ports)" + (basis ? " oder in der VM: netz ssh." : ".")))];
+	let wie;
+	if (basis) wie = [make("p", "", klein("Glappa-Linux bekommt die Schlüssel sofort und bei jedem Start. Solange einer eingetragen ist, nimmt SSH (dropbear) kein Passwort an."
+		+ (m?.sshlage ? ` Die VM sagt: ${m.sshlage.split(" ")[0]} Schlüssel, SSH ${m.sshlage.split(" ")[1] === "an" ? "läuft" : "aus"}.` : "")))];
+	else if (linux) {
+		const kb = Object.assign(document.createElement("select"), { ariaLabel: "Tastatur in der VM" });
+		for (const [v, t] of [["de", "Deutsch (QWERTZ)"], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
+		const zeige = () => { show(c.id); if (m.home != null) view(1 << m.home); focus(m.desk || win); };
+		const terminal = () => { const r = m?.rfb; if (!r) return note("Die VM ist aus."); zeige(); turbo.loslassen(r);
+			r.sendKey(0xFFE3, "ControlLeft", true); r.sendKey(0xFFE9, "AltLeft", true); r.sendKey(0x74, "KeyT"); r.sendKey(0xFFE9, "AltLeft", false); r.sendKey(0xFFE3, "ControlLeft", false); };
+		const eintragen = async () => {
+			if (!m?.rfb) return note("Die VM ist aus. Erst einschalten, anmelden und ein Terminal öffnen.");
+			if (!schluessel.length) return note("Erst einen Schlüssel erzeugen oder einfügen.");
+			zeige();
+			await new Promise(r => setTimeout(r, 400));
+			const fehlt = await turbo.tippe(m.rfb, " " + ssh.befehl(schluessel), kb.value, p => status("note", `Tippe in „${c.name}“ … ${p} %`));
+			note(fehlt ? "Einige Zeichen gibt es auf dieser Tastatur nicht. Stimmt die Tastatur der VM?" : "Eingetippt. Die VM fragt jetzt nach deinem Passwort (sudo) und sagt am Ende, ob SSH nur noch Schlüssel annimmt.");
+		};
+		wie = [make("dl", "",
+			make("dt", "", "1."), make("dd", "", "In der VM anmelden und ein Terminal öffnen: ", button("Terminal öffnen", terminal, "leise"), klein(" (Strg+Alt+T)")),
+			make("dt", "", "2."), make("dd", "", "Tastatur der VM: ", kb),
+			make("dt", "", "3."), make("dd", "", button("In die VM eintragen", eintragen), klein(" tippt einen Befehl: trägt die Schlüssel in ~/.ssh/authorized_keys ein, installiert den SSH-Server, wenn er fehlt, und stellt ihn auf nur Schlüssel. Fragt einmal nach deinem Passwort (sudo)."))),
+			make("p", "", klein("Einen Schlüssel wieder herausnehmen: in der VM seine Zeile in ~/.ssh/authorized_keys löschen. Passwörter wieder erlauben: sudo rm /etc/ssh/sshd_config.d/00-glappa.conf"))];
+	}
+	else wie = [make("p", "", klein(profil(c) === "windows"
+		? "Windows trägt die Seite nichts ein. Mit dem OpenSSH-Server von Windows gehören die Schlüssel von Administratoren nach C:\\ProgramData\\ssh\\administrators_authorized_keys, Passwörter schaltet dort PasswordAuthentication no in sshd_config ab."
+		: "Bei diesem System trägt die Seite nichts ein: den öffentlichen Schlüssel in der VM selbst nach ~/.ssh/authorized_keys schreiben."))];
+	zeigen();
+	sheet("SSH-SCHLÜSSEL", `„${c.name}“: Anmeldung per SSH mit Schlüssel statt Passwort. Der öffentliche Teil kommt in die VM, den privaten behältst nur du.`,
+		make("div", "vmdaten ganz",
+			make("h4", "", "Eingetragen"), liste,
+			make("h4", "", "Dazu"), make("p", "", button("Neues Schlüsselpaar erzeugen", erzeugen), klein(" Ed25519, hier im Browser")), geheim,
+			feld, make("p", "", button("Einfügen", einfuegen, "leise"), klein(" einen eigenen öffentlichen Schlüssel, etwa aus ~/.ssh/id_ed25519.pub")),
+			make("h4", "", "In die VM"), ...wie, ...anmelden),
+		button("Zurück", () => editfast(c, "Netzwerk"), "leise"));
 }
 /* Text eintippen: fuer alles, wo die gemeinsame Zwischenablage nicht hinkommt (Installer, Konsole, Windows ohne Treiber) */
 function tippen(m) {
@@ -1932,7 +2043,9 @@ function verdrahte(m) {
 			m.pfadezeit = Date.now();
 			pfade(m);
 			if (!privat(m.c) && !fern(m.c)) oeffne(m);
+			if (Array.isArray(m.c.ssh) && !privat(m.c)) ctl(m, ssh.draht(m.c.ssh));
 		}
+		else if (cmd === "ssh") m.sshlage = rest;   /* /etc/glappa/ssh: wie viele Schluessel, ob dropbear laeuft */
 		else if (cmd === "desk" && m.eins) desks(m, rest);
 		else if (cmd === "lage" && m.eins) { m.desk.lage = rest.split(" "); ausschnitt(m); }
 		else if (cmd === "stat") { m.werte = rest; werte(); }
@@ -1961,11 +2074,14 @@ async function oeffne(m, c = m.c) {
 	c.ports = [...new Set(c.ports)].filter(p => p > 0 && p < 65536).slice(0, 20).sort((a, b) => a - b);
 	if (!c.fluechtig) keep(c);
 	if (!m?.rfb) return;
-	const r = await turbo.schick("ports", { id: c.id, ports: c.ports });
+	const r = await turbo.schick("ports", { id: c.id, name: c.name, ports: c.ports, internet: c.internet });
 	if (on.get(c.id) !== m) return;
-	m.lanline = r.ip ? [r.ip, ...Object.entries(r.ports).map(([p, a]) => p + ":" + a)].join(" ") : "";
+	m.lanline = r.ip ? [r.ip, ...Object.entries(r.ports || {}).map(([p, a]) => p + ":" + a)].join(" ") : "";
+	m.inet = c.internet ? { internet: r.internet || {}, router: r.router } : null;
 	if (m.kann) ctl(m, "lan " + (m.lanline || "-"));
 	if (c.ports.some(p => !r.ports?.[p])) note("Nicht alle Ports ließen sich öffnen.");
+	else if (Object.values(r.internet || {}).some(x => x.fehler))
+		note("Aus dem Internet: " + Object.entries(r.internet).filter(([, x]) => x.fehler).map(([p, x]) => `Port ${p}: ${x.fehler}`).join(" "));
 }
 /* Was die schnellen VMs gerade verbrauchen, von aussen gemessen (turbo.last), alle 3 s und nur, wenn man es sieht: in der
  * Uebersicht bei jeder, in der Leiste oben fuer die auf diesem Desktop, falls ihr System es nicht selbst sagt. */

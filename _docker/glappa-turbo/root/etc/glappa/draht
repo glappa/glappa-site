@@ -6,6 +6,7 @@
 #   stil ...   Farben, Rahmen, Abstaende, Schrift (stil daneben)
 #   lan IP P:A ...  offen im lokalen Netz: Port P hier ist Port A an der Adresse IP des PCs (netz zeigt es)
 #   groesse    das Fenster ist jetzt anders gross: sofort umstellen, nicht erst beim naechsten Nachsehen
+#   ssh B64    die SSH-Schluessel von der Webseite (base64, - fuer keinen): nur noch mit ihnen hinein (ssh daneben)
 p=/dev/virtio-ports/glappa.draht f=/run/glappa/raus b=/run/glappa/rein
 export DISPLAY=:0
 u=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)    # der Benutzer, wie er auch heisst (konto)
@@ -29,6 +30,7 @@ while :; do
 		prog)    su -l "$u" -c "cd; . /etc/glappa/umgebung; exec $rest" >/dev/null 2>&1 & ;;
 		groesse) [[ $rest =~ ^[0-9]{3,4}\ [0-9]{3,4}$ ]] || rest=; /etc/glappa/anpassen jetzt $rest & ;;
 		lan)     offen $rest >/dev/null 2>&1 ;;
+		ssh)     [[ $rest =~ ^[A-Za-z0-9+/=-]+$ ]] && /etc/glappa/ssh setzen "$rest" </dev/null >/dev/null 2>&1 & ;;
 		stil)    /etc/glappa/stil $rest </dev/null >/dev/null 2>&1 ;;
 	esac; done
 	sleep 0.3                                # niemand dran: read ist dann gleich zu Ende

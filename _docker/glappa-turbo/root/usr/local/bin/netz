@@ -2,7 +2,7 @@
 # netz          wie diese VM im lokalen Netz zu erreichen ist
 # netz auf P    Port P fuer das lokale Netz oeffnen        netz zu P    und wieder zu
 # netz teilen   diesen Ordner als Webseite freigeben, Strg+C beendet es
-# netz ssh      Anmeldung per ssh erlauben
+# netz ssh      Anmeldung per ssh erlauben (mit Schluessel von der Webseite nur damit)
 # Von selbst kommt nichts herein. Geoeffnet wird je Port, an drei Stellen: in der Firewall der VM (draht), in QEMU
 # und auf dem PC (vmturbo.py). Die Webseite merkt sich, welche offen sind (Bearbeiten ... zeigt sie auch).
 wo() { sed -n "s/^\([^ ]*\) \(.* \)*$1:\([0-9]*\).*/\1:\3/p" /run/lan 2>/dev/null; }
@@ -22,9 +22,15 @@ case "$1 $2" in
 	darkhttpd . --port 8000 >/dev/null ; sag - 8000 ;;
 "ssh "*)
 	need dropbear || exit 1
-	doas grep -q "^$(id -un):[^!*:]" /etc/shadow || { echo "Erst ein Passwort fuer die Anmeldung:"; doas passwd "$(id -un)" || exit 1; }
-	doas mkdir -p /etc/dropbear; pgrep -x dropbear >/dev/null || doas dropbear -R
-	sag + 22 && a=$(wo 22) && echo "Von jedem Geraet im lokalen Netz:  ssh -p ${a#*:} $(id -un)@${a%:*}     Wieder zu: netz zu 22" ;;
+	if [ -e /var/lib/glappa/ssh-nur-schluessel ]; then          # Schluessel von der Webseite: Passwoerter nimmt dropbear nicht
+		pgrep -x dropbear >/dev/null || doas /etc/glappa/ssh start || exit 1
+		sag + 22 && a=$(wo 22) && echo "Nur mit deinem Schluessel:  ssh -i DATEI -p ${a#*:} $(id -un)@${a%:*}     Wieder zu: netz zu 22"
+	else
+		doas grep -q "^$(id -un):[^!*:]" /etc/shadow || { echo "Erst ein Passwort fuer die Anmeldung:"; doas passwd "$(id -un)" || exit 1; }
+		pgrep -x dropbear >/dev/null || doas /etc/glappa/ssh start || exit 1
+		sag + 22 && a=$(wo 22) && echo "Von jedem Geraet im lokalen Netz:  ssh -p ${a#*:} $(id -un)@${a%:*}     Wieder zu: netz zu 22"
+		echo "Sicherer mit Schluessel statt Passwort: auf der Webseite Bearbeiten, Netzwerk, SSH-Schluessel."
+	fi ;;
 " ")
 	read -r ip ports < /run/lan 2>/dev/null
 	[ "$ports" ] || { echo "Aus dem lokalen Netz kommt nichts in diese VM. Oeffnen: netz teilen, netz ssh oder netz auf PORT"; exit; }

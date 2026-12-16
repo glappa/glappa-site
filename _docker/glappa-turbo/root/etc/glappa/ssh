@@ -1,0 +1,38 @@
+#!/bin/sh
+# Anmeldung per SSH in diese VM (dropbear). Als root:
+#   ssh setzen BASE64   die oeffentlichen Schluessel von der Webseite (Bearbeiten, Netzwerk, SSH-Schluessel), base64 der Zeilen,
+#                       "-" fuer keinen. Sie kommen in ~/.ssh/authorized_keys des Benutzers, zwischen zwei Merkzeilen (was er
+#                       selbst dort hat, bleibt). Solange einer da ist, nimmt dropbear kein Passwort an (-s) und laeuft ab dem
+#                       Start (die Seite schickt die Schluessel bei jedem Start). Antwort an die Seite: ssh ANZAHL an|aus
+#   ssh start           dropbear (neu) starten, mit oder ohne Passwort, wie es gerade gilt (netz ssh)
+# Laufende Sitzungen bleiben beim Neustart, es endet nur der, der lauscht.
+u=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)    # der Benutzer, wie er auch heisst (konto)
+nur=/var/lib/glappa/ssh-nur-schluessel pid=/run/dropbear.pid
+start() {
+	command -v dropbear >/dev/null || apk add -q dropbear >/dev/null 2>&1 || return 1
+	if [ -s $pid ] && kill "$(cat $pid)" 2>/dev/null; then
+		for i in $(seq 30); do kill -0 "$(cat $pid 2>/dev/null)" 2>/dev/null || break; sleep 0.1; done
+	fi
+	mkdir -p /etc/dropbear
+	dropbear -R -w -P $pid $([ -e $nur ] && echo -s)
+}
+case "$1" in
+setzen)
+	mkdir -p /var/lib/glappa
+	t=$(mktemp)
+	[ "$2" = - ] || printf %s "$2" | base64 -d 2>/dev/null | tr -d '\r' | head -c 65536 |
+		grep -E '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^[:cntrl:]]*)?$' |
+		head -n 20 > "$t"
+	n=$(grep -c . "$t")
+	# als der Benutzer schreiben: so folgt root keinem Link, der dort liegt
+	su -l "$u" -s /bin/sh -c '
+		umask 077; mkdir -p ~/.ssh; a=~/.ssh/authorized_keys; neu=$(cat)
+		{ [ -f $a ] && sed "/^# von der Webseite/,/^# Ende von der Webseite/d" $a
+		  [ -z "$neu" ] || printf "# von der Webseite (Bearbeiten, Netzwerk, SSH-Schluessel), dort aendern\n%s\n# Ende von der Webseite\n" "$neu"
+		} > $a.neu && mv -f $a.neu $a' < "$t"
+	rm -f "$t"
+	if [ "$n" -gt 0 ]; then touch $nur; start; else rm -f $nur; pgrep -x dropbear >/dev/null && start; fi
+	echo "ssh $n $(pgrep -x dropbear >/dev/null && echo an || echo aus)" > /run/glappa/raus ;;
+start) start ;;
+*) sed -n '2,7s/^# //p' "$0" ;;
+esac

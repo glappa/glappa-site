@@ -37,7 +37,10 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
                                   jedes andere System bekommt sie als CD ins Laufwerk, dafuer braucht es nichts
   GET  datei?id=&nr=              eine Datei, die die VM mit "runterladen" herausgibt
   POST netz   {"id", "an"}        ihr Netzwerkkabel ziehen und wieder stecken
-  POST ports  {"id", "ports"}     genau diese Ports der VM unter der Adresse dieses PCs im lokalen Netz oeffnen
+  POST ports  {"id", "ports", "internet"}  genau diese Ports der VM unter der Adresse dieses PCs im lokalen Netz oeffnen,
+                                  internet {PORT: AUSSEN}: die auch am Router aus dem Internet (vmnetz.Router, UPnP/NAT-PMP),
+                                  nie ein SSH-Server, der Passwoerter annimmt (ssh_pruefen)
+  POST router {"neu"}             der Router: oeffentliche Adresse, ob er Weiterleitungen kann, und warum nicht
 Liegt eine VM auf einer aelteren Grundplatte als der neuesten, bringt umzug() sie beim Einschalten auf deren
 Stand (etc/glappa/umzug darin). Ihre Platte baut weiter auf der alten auf, ID.stand merkt sich den neuen.
 Platten (qcow2) und ISOs liegen in ~/glappa-vms, unter Windows mit WSL dort in WSL. Grundplatten liegen
@@ -714,6 +717,7 @@ class Tuer:
     """Ein offener Port im lokalen Netz: was dort ankommt, geht weiter an QEMU (hostfwd, nur auf 127.0.0.1)"""
     def __init__(self, ip, port, innen, lebt):
         self.innen, self.lebt, self.sock = innen, lebt, None
+        self.router = self.router_soll = None        # Port am Router, der hierher weiterleitet (aus dem Internet), und der gewuenschte
         for aussen in (port, port + 10000, 0):       # belegt: 22 liegt dann auf 10022, wie bei den VMs im Browser
             t = socket.socket()
             try:
@@ -767,6 +771,46 @@ class Tuer:
 
     def zu(self):
         self.sock.close()
+        self.ins_internet(None)
+
+    def ins_internet(self, aussen, name='', pruefen=None):
+        """Am Router Port aussen hierher weiterleiten (None: keine Weiterleitung mehr). Liefert den Port, den der Router nahm"""
+        import vmnetz
+        if self.router and (aussen != self.router_soll or self.router not in vmnetz.router.offen):
+            vmnetz.router.schliessen(self.router)
+            self.router = self.router_soll = None
+        if aussen and not self.router:
+            self.router = vmnetz.router.oeffnen(self.aussen, aussen, name, pruefen)
+            self.router_soll = aussen
+        return self.router
+
+
+def ssh_pruefen(port):
+    """Wartet auf 127.0.0.1:port ein SSH-Server, der Passwoerter annimmt? Dann der Grund, sonst ''. Gefragt wird wie ssh -v:
+    Anmeldung 'none' (der Benutzer muss dafuer nicht einmal geben), die Antwort nennt die Wege, die der Server noch zulaesst."""
+    try:
+        with socket.create_connection(('127.0.0.1', port), 3) as s:
+            s.settimeout(3)
+            kopf = s.recv(64)
+    except OSError:
+        return ''                                 # still: kein SSH-Server (der meldet sich sofort), sonst die naechste Pruefung
+    if not kopf.startswith(b'SSH-'):
+        return ''
+    if not shutil.which('ssh'):
+        return 'Ob SSH in der VM nur Schlüssel annimmt, prüft das Hilfsprogramm mit ssh. Das fehlt auf diesem PC (sudo apt install openssh-client).'
+    try:
+        r = subprocess.run(['ssh', '-F', os.devnull, '-p', str(port), '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=none',
+                            '-o', 'StrictHostKeyChecking=no', '-o', f'UserKnownHostsFile={os.devnull}', '-o', 'ConnectTimeout=5',
+                            'glappa-pruefung@127.0.0.1', 'true'], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+                           **({'creationflags': subprocess.CREATE_NO_WINDOW} if WIN else {}))
+    except (OSError, subprocess.TimeoutExpired):
+        return 'SSH in der VM antwortet nicht. Aus dem Internet erst, wenn sich prüfen lässt, dass sie nur Schlüssel annimmt.'
+    m = re.search(r'Permission denied \(([^)]*)\)', r.stderr)
+    if not m:
+        return 'SSH in der VM antwortet nicht wie erwartet. Aus dem Internet erst, wenn sich prüfen lässt, dass sie nur Schlüssel annimmt.'
+    if {'password', 'keyboard-interactive'} & set(m[1].split(',')):
+        return 'SSH in der VM nimmt noch Passwörter an. Erst SSH-Schlüssel einrichten (Bearbeiten, Netzwerk), dann geht es ins Internet.'
+    return ''
 
 
 # ── VMs aus dem Virtual Machine Manager (libvirt) ──
@@ -2690,7 +2734,38 @@ class Turbo:
                     offen[p] = Tuer(vm['ip'], p, innen, lambda: self.lebt(vm))
                 except OSError:
                     pass
-        return {'ip': vm.get('ip', ''), 'ports': {p: t.aussen for p, t in sorted(offen.items())}}
+        # Aus dem Internet (nur ausdruecklich, je Port): der Router leitet seinen Port AUSSEN an die Tuer weiter. Ein SSH-Server mit
+        # Passwort kommt nie hinaus; der Router fragt jede Minute nach (pruefen) und schliesst, sobald es nicht mehr passt.
+        internet, raus = {}, {}
+        for k, a in (d.get('internet') or {}).items() if isinstance(d.get('internet'), dict) else ():
+            if str(k).isdigit() and int(k) in offen and isinstance(a, int) and 0 < a < 65536:
+                internet[int(k)] = a
+        name = re.sub(r'[^\w.-]+', '-', str(d.get('name') or d.get('id', '')))[:30]       # steht am Router bei der Weiterleitung
+        for p, t in sorted(offen.items()):
+            if p not in internet:
+                t.ins_internet(None)
+                continue
+            pruefen = lambda t=t: 'Die VM ist aus.' if not self.lebt(vm) or t.sock.fileno() < 0 else ssh_pruefen(t.innen)
+            grund = pruefen()
+            try:
+                if grund:
+                    t.ins_internet(None)
+                    raus[p] = {'fehler': grund}
+                else:
+                    raus[p] = {'aussen': t.ins_internet(internet[p], f'glappa {name} {p}', pruefen)}
+            except vmnetz.RouterFehler as e:
+                raus[p] = {'fehler': str(e)}
+        out = {'ip': vm.get('ip', ''), 'ports': {p: t.aussen for p, t in sorted(offen.items())}}
+        if internet:
+            out.update(internet=raus, router=vmnetz.router.lage())
+        return out
+
+    def router(self, d):
+        """Wie der Router aus dem Internet weiterleiten kann (vmnetz.Router.lage), neu: nicht das Gemerkte"""
+        import vmnetz
+        if d.get('neu'):
+            vmnetz.router.finden(neu=True)
+        return vmnetz.router.lage()
 
     # ── VMs aus dem Virtual Machine Manager (libvirt, siehe LV_URI) ──
     def lv_da(self):
@@ -3246,7 +3321,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'netz', 'werkzeug', 'libvirt', 'platten'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'werkzeug', 'libvirt', 'platten'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

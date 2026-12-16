@@ -70,13 +70,17 @@ Wir sind nicht Anbieter oder Verbreiter dieser Inhalte. Für die Server-VM gilt 
   <li>Das anonyme Linux mit dem Tor Browser darf nur rechtmäßig benutzt werden. Anonymität ist kein Freibrief.</li>
   <li>Für Betriebssysteme und Programme in den VMs brauchst du die nötigen Lizenzen, etwa eine gültige Windows-Lizenz. Linux Mint,
       Ubuntu und Debian lädt das Hilfsprogramm direkt von deren offiziellen Servern; es gelten deren Bedingungen.</li>
-  <li>Öffnest du Ports einer VM im lokalen Netz, bist du für das verantwortlich, was darüber erreichbar ist.</li>
+  <li>Öffnest du Ports einer VM im lokalen Netz oder über eine Weiterleitung am Router im Internet, bist du für das verantwortlich,
+      was darüber erreichbar ist, und für die Sicherheit der Dienste in der VM. Aus dem Internet wird jede offene Stelle ständig
+      abgesucht und angegriffen.</li>
   <li>Verursachst du durch eine rechtswidrige Nutzung, die du zu vertreten hast, Ansprüche Dritter gegen uns, stellst du uns davon frei.</li>
 </ul>
 
 <h2>6. Das Hilfsprogramm auf deinem Rechner</h2>
 <p>Das Hilfsprogramm startest du selbst, auf deinem Rechner und auf eigene Verantwortung. Es nimmt nur Befehle von den Glappa-Seiten an,
-lauscht nur auf <code>127.0.0.1</code> und öffnet Ports im lokalen Netz nur, wenn du es im Terminal einstellst. Es lädt Betriebssysteme
+lauscht nur auf <code>127.0.0.1</code> und öffnet Ports im lokalen Netz nur, wenn du es im Terminal einstellst. Eine Weiterleitung
+am Router (UPnP oder NAT-PMP) richtet es nur ein, wenn du „Aus dem Internet“ ausdrücklich einschaltest, und baut sie beim Ausschalten
+der VM wieder ab. Es lädt Betriebssysteme
 aus offiziellen Quellen und prüft sie mit deren Prüfsummen. <code>--einrichten</code> trägt bei deinem Benutzer einen Link
 (<code>glappa-hilfe://</code>) und einen Autostart ein; <code>--entfernen</code> nimmt beides wieder heraus.</p>
 

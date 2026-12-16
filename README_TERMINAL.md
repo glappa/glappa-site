@@ -345,6 +345,27 @@ Glappa-Linux (64-Bit) gehen auch `netz teilen`, `netz ssh`, `netz auf PORT` und 
 Port an drei Stellen: in der Firewall der VM (`offen` in `/etc/glappa/draht`), in QEMU (`hostfwd`, nur 127.0.0.1) und auf der
 Adresse des PCs im Heimnetz (`Tuer` in `vmturbo.py`). Ist die VM aus, ist alles wieder zu.
 
+**SSH mit Schluessel** (Bearbeiten, Netzwerk, SSH-Schluessel, `sshblatt()` in `vm.js`, `term/ssh.js`): Ein Schluesselpaar
+entsteht im Browser (WebCrypto, Ed25519, privater Teil im Format von OpenSSH), oder man fuegt eigene oeffentliche Schluessel ein.
+Der private Schluessel geht nur als Datei oder in die Zwischenablage, gespeichert wird er nirgends; die Karte merkt sich nur die
+oeffentlichen (`c.ssh`). Glappa-Linux (64-Bit) bekommt sie sofort und bei jedem Start ueber den Draht (`ssh BASE64`,
+`/etc/glappa/ssh`): sie stehen dann zwischen zwei Merkzeilen in `~/.ssh/authorized_keys` (eigene Zeilen dort bleiben), und
+dropbear laeuft mit `-s`, nimmt also kein Passwort an, solange einer eingetragen ist (Antwort `ssh ANZAHL an|aus`). Sind alle weg,
+gilt wieder das Passwort. Mint, Ubuntu und Debian haben keinen Draht: die Seite tippt einen Befehl ins Terminal der VM
+(`ssh.befehl()`), der die Schluessel eintraegt, den SSH-Server bei Bedarf installiert und mit
+`/etc/ssh/sshd_config.d/00-glappa.conf` auf nur Schluessel stellt (`PasswordAuthentication no`, `AuthenticationMethods publickey`);
+er fragt einmal nach dem Passwort fuer sudo und sagt am Ende, was `sshd -T` meldet. Windows und andere: von Hand.
+
+**Aus dem Internet** (wahlweise, Standard aus): Unter Bearbeiten, Netzwerk, „Aus dem Internet“ bekommt jeder offene Port einen
+Port aussen am Router (`c.internet`, `POST ports` mit `internet`). Das Hilfsprogramm sucht den Router per UPnP-IGD (SSDP, dann
+`AddPortMapping`) oder NAT-PMP (`Router` in `vmnetz.py`, eine Stunde gueltig, alle 20 Minuten erneuert; Router, die nur
+unbefristete kennen, raeumt der naechste Start ab, `~/.glappa-router.json`) und leitet ihn an die `Tuer` auf dem PC weiter. Die Seite
+zeigt die oeffentliche Adresse und warnt, wenn der Router selbst keine hat (DS-Lite, CGNAT) oder das Internet des PCs ueber ein VPN
+geht. Kann der Router es nicht, steht dort, was man von Hand eintraegt (TCP, Port aussen an die Adresse des PCs, Port der Tuer).
+Ein SSH-Server, der Passwoerter annimmt, kommt nie hinaus (`ssh_pruefen()`: Anmeldung `none` mit `ssh` vom PC, der Server nennt
+seine Wege); der Router fragt jede Minute nach und schliesst, sobald es nicht mehr passt, ebenso, wenn die VM aus ist.
+`GLAPPA_ROUTER=http://ROUTER:PORT/beschreibung.xml` nimmt diesen Router, statt zu suchen.
+
 **Glappa-Linux (64-Bit)** (ganz oben bei den schnellen): unser eigenes System in 64 Bit, gebaut aus
 `_docker/glappa-turbo/` (`build.sh`, Alpine x86_64). Es kommt nicht als ISO, sondern als Grundplatte
 (`~/glappa-vms/basis/glappa64-FASSUNG/`, qcow2 plus Kernel und initramfs); jede VM bekommt darueber
