@@ -59,7 +59,8 @@ WIN = sys.platform == 'win32'
 # 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden  4 Windows 10/11 (TPM, Secure Boot,
 # Treiber-CD), Pinning unter Windows  5 Windows mit virtio-vga und Grafiktreiber beim Setup  6 VMs aus dem Virtual Machine Manager,
 # weitere und vorhandene Platten, Windows-Konto  7 SSH-Pruefung und Weiterleitung am Router, aktualisiert sich selbst
-WERKZEUGE = 7
+# 8 verwackelter Takt der anonymen VM (ZITTERN)
+WERKZEUGE = 8
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
