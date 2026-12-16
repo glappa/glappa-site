@@ -565,6 +565,10 @@ Deutsch spricht, sonst Englisch. Gemerkt in `glappaSprache`, umgestellt wird sof
 - Im Code stehen die Texte auf Deutsch, `term/sprache.js` schlaegt sie mit `t("...")` oder `` t`...${x}...` `` im
   Woerterbuch `term/en.js` nach. Neue Texte dort nachtragen: was fehlt, steht nach dem Umschalten in der Konsole unter
   `glappaFehlt`.
+- Die VM-Uebersicht (`vm.js`, `turbo.js`) importiert `t` als `T`, weil dort viele lokale Werte `t` heissen; ihr Teil des
+  Woerterbuchs steht in `term/en-vm.js` (von `en.js` eingebunden). Namen, die als Schluessel dienen (Bereiche der
+  Bearbeiten-Blaetter, Zustaende, Geraete-Arten), bleiben im Code deutsch und werden erst beim Zeigen uebersetzt. Systeme
+  (Name, Text, Merkmale) uebersetzen Getter, auch gleich nach dem Umschalten. Meldungen des Hilfsprogramms bleiben deutsch.
 - Der Helfer hat auf Englisch eine eigene Tabelle und eine englische Rolle fuer die KI (`term/helfer-en.js`).
 - Die Programme im Menue (Alt+P) heissen auf Englisch anders (`vm-overview`, `helper`, `appearance` ...), die deutschen
   Namen gehen dort weiter.

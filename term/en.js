@@ -1,5 +1,7 @@
 /* en.js - das Woerterbuch fuer sprache.js: deutscher Text, wie er im Code steht -> englisch. {0}, {1} ... sind die Werte.
  * Fehlt etwas, steht es nach dem Umschalten auf Englisch in der Konsole unter glappaFehlt. */
+import VM from "./en-vm.js";   /* VM-Uebersicht (vm.js, turbo.js) */
+
 export default {
 	/* ── terminal.html: Tastenzeile fuers Handy ── */
 	"Strg+C": "Ctrl+C",
@@ -252,4 +254,5 @@ export default {
 		"For that a small program has to run on your PC, a web page alone isn't allowed to:\n\n1. Download vmnetz.py and vmturbo.py: github.com/glappa/glappa-site, folder tools\n2. Start it: python vmnetz.py\n3. Turn the VM off and on again\n\nWith QEMU on the PC you then also get the fast VMs (New VM).",
 	"Gilt ab dem nächsten Einschalten der VM (Menü: vm-aus, dann Alt+1).": "Applies from the next time the VM starts (menu: vm-off, then Alt+1).",
 	"{0} lädt nicht": "{0} doesn't load",
+	...VM,
 };

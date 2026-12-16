@@ -2,6 +2,7 @@
  * Besuchers, mit KVM, WHPX oder HVF, echten Kernen und viel Arbeitsspeicher. Das erledigt
  * tools/vmturbo.py, ein Teil von tools/vmnetz.py (beim lokalen Testen steckt es in terminal-lokal.py).
  * Hier: fragen, was der PC kann, Betriebssystem holen, starten, stoppen, Bildschirm per noVNC. */
+import { t as T } from "./sprache.js";   /* T: hier heissen lokale Werte t */
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 /* Wo das Hilfsprogramm lauscht. Von selbst auf diesem PC. Eine andere Adresse (nur http://localhost:PORT, mehr darf eine Seite
  * aus dem Internet nicht) ist ein SSH-Tunnel zu einem anderen Rechner, etwa einer Linux-Maschine fuer VMs mit Grafikkarte:
@@ -65,7 +66,7 @@ export const beenden = () => schick("beenden", {});
 /* War es auf diesem PC schon einmal bereit (mit QEMU)? Dann { befehl }, wie man es startet, sonst null */
 export const war = () => JSON.parse(localStorage.getItem("glappaTurbo") || "null");
 export const schick = (was, daten) => fetch(base + was, { method: "POST", body: JSON.stringify(daten), headers: { "Content-Type": "text/plain" } })
-	.then(r => r.json()).catch(() => ({ fehler: "Das Hilfsprogramm antwortet nicht." }));
+	.then(r => r.json()).catch(() => ({ fehler: T("Das Hilfsprogramm antwortet nicht.") }));
 
 /* Geht auch noch, waehrend die Seite schon verschwindet */
 export const beende = id => navigator.sendBeacon(base + "stopp", JSON.stringify({ id, hart: true }));
@@ -75,7 +76,7 @@ export const kerne = i => Math.max(2, Math.min(16, Math.floor(i.kerne / 2)));
 export const speicher = i => Math.max(2048, Math.min(8192, Math.floor(i.ram / 4 / 1024) * 1024));
 /* Was sich einstellen laesst */
 export const RAM = i => [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536].filter(v => v <= i.ram - 1024);
-export const BESCHLEUNIGT = { kvm: "KVM", whpx: "Windows-Hypervisor (WHPX)", hvf: "Hypervisor.framework (HVF)", tcg: "ohne, nur nachgemacht (langsam)" };
+export const BESCHLEUNIGT = { kvm: "KVM", get whpx() { return T("Windows-Hypervisor (WHPX)"); }, hvf: "Hypervisor.framework (HVF)", get tcg() { return T("ohne, nur nachgemacht (langsam)"); } };
 
 /* Das Betriebssystem auf den PC holen, falls es dort noch fehlt. art: mint, ubuntu, debian.
  * sag(text) bekommt den Fortschritt. Gibt den Dateinamen. */
@@ -85,9 +86,9 @@ export async function hole(art, sag, gone) {
 		const i = await frag();
 		const z = i?.laden?.[art];
 		if (!i || gone()) return null;
-		if (z?.fehler) throw new Error("Laden ging nicht: " + z.fehler);
+		if (z?.fehler) throw new Error(T("Laden ging nicht: ") + z.fehler);
 		if (z?.fertig) return z.fertig;
-		if (z && z.ganz) sag(`${Math.round(z.teil / z.ganz * 100)} % (${(z.teil / 1e9).toFixed(1)} von ${(z.ganz / 1e9).toFixed(1)} GB)`);
+		if (z && z.ganz) sag(T`${Math.round(z.teil / z.ganz * 100)} % (${(z.teil / 1e9).toFixed(1)} von ${(z.ganz / 1e9).toFixed(1)} GB)`);
 		else sag("…");
 		await new Promise(r => setTimeout(r, 1000));
 	}
@@ -99,7 +100,7 @@ export function hochladen(file, sag) {
 		x.open("POST", base + "iso?name=" + encodeURIComponent(file.name));
 		x.upload.onprogress = e => e.lengthComputable && sag(Math.round(e.loaded / e.total * 100) + " %");
 		x.onload = () => { try { const r = JSON.parse(x.responseText); r.ok ? ok(r.ok) : bad(new Error(r.fehler)); } catch (e) { bad(e); } };
-		x.onerror = () => bad(new Error("Das Hilfsprogramm antwortet nicht."));
+		x.onerror = () => bad(new Error(T("Das Hilfsprogramm antwortet nicht.")));
 		x.send(new Blob([file], { type: "text/plain" }));
 	});
 }
@@ -110,8 +111,8 @@ export function gib(id, file, nr, von, sag) {
 		const x = new XMLHttpRequest(), aus = fehler => ok({ fehler });
 		x.open("POST", base + "datei?" + new URLSearchParams({ id, name: file.name, nr, von }));
 		x.upload.onprogress = e => e.lengthComputable && sag(Math.round(e.loaded / e.total * 100));
-		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { aus("Das Hilfsprogramm kennt das noch nicht, starte es neu."); } };
-		x.onerror = () => aus("Die Datei kam nicht an.");
+		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { aus(T("Das Hilfsprogramm kennt das noch nicht, starte es neu.")); } };
+		x.onerror = () => aus(T("Die Datei kam nicht an."));
 		x.send(new Blob([file], { type: "text/plain" }));
 	});
 }
@@ -126,11 +127,11 @@ export async function foto(id, r) {
 	const b = await fetch(base + "foto?" + new URLSearchParams({ id }), { cache: "no-store" }).then(x => x.ok ? x.blob() : null).catch(() => null);
 	if (b) return b;
 	const unten = r?._canvas, oben = unten?.nextElementSibling;
-	if (!unten?.width) throw new Error("Die VM gibt gerade kein Bild her.");
+	if (!unten?.width) throw new Error(T("Die VM gibt gerade kein Bild her."));
 	const c = Object.assign(document.createElement("canvas"), { width: unten.width, height: unten.height }), x = c.getContext("2d");
 	x.drawImage(unten, 0, 0);
 	if (oben?.classList.contains("video") && !oben.hidden) x.drawImage(oben, 0, 0);
-	return new Promise((ok, bad) => c.toBlob(p => p ? ok(p) : bad(new Error("Das Bild ließ sich nicht speichern.")), "image/png"));
+	return new Promise((ok, bad) => c.toBlob(p => p ? ok(p) : bad(new Error(T("Das Bild ließ sich nicht speichern."))), "image/png"));
 }
 /* Text in die VM tippen, Taste fuer Taste, wie mit einer echten Tastatur: geht ueberall, auch ohne gemeinsame Zwischenablage
  * (Installer, Konsole, BIOS, Windows). QEMU bekommt die Tasten als Scancodes (code), also muss klar sein, welche Tastatur
