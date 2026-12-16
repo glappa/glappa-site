@@ -3343,13 +3343,12 @@ leer.fill = () => {
 	const now = i + " " + (!all.length ? "keine" : !m ? "nichts" : m.c.id + (m.locked ? " zu" : m.error ? " kaputt" : privat(m.c) ? (m.desk?.hatte || m.torda ? " nichts" : " tor")
 		: !m.ready && m.os !== "eigenes" ? " startet"
 		: m.starting ? " gleich " + m.starting : m.why ? " fehler" : !ours(m) ? " ohne" : " nichts"));
-	leer.classList.toggle("nichts", now.endsWith("nichts"));
+	leer.classList.toggle("nichts", now.endsWith("nichts") || !all.length);   /* noch keine VM: nur der Hintergrund, das Menue gibt es per Rechtsklick */
 	leer.classList.toggle("keine", !all.length);
 	if (leer.dataset.now === now) { if (m && m.locked && document.activeElement === document.body) leer.querySelector("input")?.focus(); return; }
 	leer.dataset.now = now;
 	const put = (head, text, ...more) => fill(leer, head, text, ...more);
-	if (now.endsWith("nichts")) leer.replaceChildren();
-	else if (!all.length) put(T("HIER IST PLATZ"), T("Rechtsklick auf den Hintergrund öffnet das Menü: Terminals, VMs, Farben und Hintergründe."), button(T("VM aussuchen"), apps["vm-neu"]));
+	if (now.endsWith("nichts") || !all.length) leer.replaceChildren();
 	else if (m.locked) {
 		put(T("🔒 VERSCHLOSSEN"), T`„${m.c.name}“ ist verschlüsselt. Ihr Bildschirm geht erst an, wenn du sie aufschließt.`, lockform(T("Aufschließen"), p => openup(m, p)));
 		leer.querySelector("input").focus();
