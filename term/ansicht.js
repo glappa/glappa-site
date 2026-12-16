@@ -6,7 +6,7 @@
  * herum ist ihr Bild ausgeschnitten (vm.js, ausschnitt), ein Video dahinter kostet die VM also nichts.
  * Das Bild oder Video bleibt in diesem Browser (IndexedDB "glappa-ansicht"), der Rest in localStorage.
  * Hier stehen auch die Sprache (sprache.js) und die Laufschriften der Seite (script.js, window.glappaLaufschrift). */
-import { apps, aussehen, font, hierher, manage, ondesk, setfont, settitle, status, unmanage } from "./wm.js";
+import { apps, aussehen, font, hierher, manage, mitwert, ondesk, setfont, settitle, status, unmanage } from "./wm.js";
 import { colors } from "./farben.js";
 import { SPRACHEN, setzsprache, sprache, t, wort } from "./sprache.js";
 
@@ -222,6 +222,25 @@ function bauen() {
 	settitle(c, t("Aussehen"));
 }
 apps["aussehen"] = oeffnen;
+/* Deckkraft direkt aus dem Menue (Alt+P): "deckkraft 80", oder umgekehrt "transparenz 20" (dasselbe). Ohne Zahl geht
+ * "Aussehen" auf, der Schieber hat dann den Fokus (Pfeiltasten). */
+function deck(wert, umgekehrt) {
+	let n = parseFloat(String(wert ?? "").replace(",", "."));
+	if (isNaN(n)) {
+		oeffnen();
+		requestAnimationFrame(() => { const s = fenster?.box.querySelector('[data-k="deck"]'); s?.scrollIntoView({ block: "center" }); s?.focus({ preventScroll: true }); });
+		return melde(t("Auch direkt: Alt+P und „deckkraft 80“"));
+	}
+	if (n > 0 && n < 1) n *= 100;                /* 0.8 */
+	if (umgekehrt) n = 100 - n;
+	const d = Math.round(Math.min(100, Math.max(40, n)));
+	setz({ deck: d });
+	const text = umgekehrt ? t("Transparenz {0} %", 100 - d) : t("Deckkraft {0} %", d);
+	melde(d === Math.round(n) ? text : text + " " + (n < 40 === !!umgekehrt ? t("(mehr geht nicht)") : t("(weniger geht nicht)")));
+}
+apps["deckkraft"] = w => deck(w);
+apps["transparenz"] = w => deck(w, true);
+mitwert.add("deckkraft").add("transparenz");
 addEventListener("glappalaufschrift", () => fenster?.zeig());
 addEventListener("glappasprache", () => {
 	if (!fenster) return;

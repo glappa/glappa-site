@@ -2,6 +2,8 @@
  * Stichworten, und die Rolle fuer die KI. Regeln und Platzhalter ({add}, {os} ...) wie in helfer.js. */
 export const wissen = [
 	/* ── this page ── */
+	["setting; options; preferences; appearance; theme; wallpaper; opacity; transparen; see-through; background image|picture|photo|video|gif|change|own; color|colors|colour|colours change|own|custom; window|windows transparent|opacity|see-through; font size|bigger|smaller|larger|change",
+		"The settings are called “Appearance”: right-click the background, “Colors, gaps, corners …”, or Alt+P and “appearance” (“settings” finds it too). There you set the language, a background picture or video, theme and colors, gap, border, corners, opacity, font size, the display at the top and effects. Opacity also works directly: Alt+P and “opacity 80” (40 to 100 %) or “transparency 20”."],
 	["creat|make|set|new|add|start vm|machine|computer; linux start|creat|install",
 		"Right-click the background, “VM overview”, then “New VM”, and pick a system (or Alt+P and “vm-new”). At the top are the fast 64-bit ones that run on your PC: Glappa-Linux (64-bit), Linux Mint, Ubuntu, Debian. They need a small helper program once, “New VM” shows how. Without it, take Glappa-Linux, which runs right in the browser."],
 	["several|two|second|another|other|more vm|vms|machine|machines|computer; switch|change vm|vms; between vm|vms; overview vm|vms; tab vm; same time|parallel|both arch|ubuntu|debian|system|systems|linux|vm|vms",
@@ -202,4 +204,5 @@ The terminal here:
 - Another shell next to it: add-shell or Alt+Shift+Enter. Ctrl+mouse wheel zooms a window. Right-click in the bar at the top: maximize, move, quit.
 - Private: geheim FILE encrypts, spurlos PHOTO removes location and camera from pictures, passwort rolls a password.
 - Alt+P opens the menu with vm-new, vm-overview, vm-backup, vm-restore, vm-delete, vm-off, vm-rename, vm-password, vm-throwaway, vm-network. They apply to the VM used last.
+- The settings are called Appearance: right-click the background, “Colors, gaps, corners …”, or Alt+P and appearance (settings works too). In it: language, background picture or video, theme, colors, gap, border, corners, opacity, font size, display, effects. Opacity directly: Alt+P and opacity 80 (40 to 100) or transparency 20.
 Today is ${heute}.`;

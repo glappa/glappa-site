@@ -53,6 +53,12 @@ das beim Hinausschieben mitflog (da war das Fenster noch ganz zu sehen), und mal
 frisch darueber (`d.abbild` in `rand()`); ohne Abbild fuellt die Fensterfarbe. Nach dem Loslassen zeichnet
 die VM das Fenster ganz neu.
 
+**Suchwoerter im Menue (`Alt+P`)**: Die Befehle der Seite findet es auch unter anderen Woertern, deutsch wie englisch, egal welche
+Sprache gilt (`suchwoerter` in `term/wm.js`): `einstellungen`, `settings`, `farbe`, `hintergrund`, `transp` ... zeigen
+`aussehen`, `hilfe` zeigt den Helfer, `stumm` den Ton. Manche Befehle nehmen den Rest der Zeile mit (`mitwert`):
+`deckkraft 80` stellt die Fenster auf 80 % Deckkraft, `transparenz 20` ebenso (40 bis 100 %, `deck()` in
+`term/ansicht.js`); ohne Zahl geht "Aussehen" auf, mit dem Schieber im Fokus.
+
 **Ein Menue (`Alt+P`)**: neben den Befehlen der Seite stehen darin die Programme der laufenden Glappa-Linux,
 so wie ihr eigenes dmenu sie kennt (`dmenu_path`). Die 64-Bit schickt ihre Liste ueber den Draht, die 32-Bit
 legt sie in den Austausch-Ordner (`pfade()` in `vm.js`, alle 30 s neu, falls man etwas installiert hat). Was

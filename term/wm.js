@@ -6,7 +6,7 @@
  * benutzt zuerst). Angepasst wird wie bei dwm im Quelltext, gleich hier oben.
  */
 import { TITEL, rahmen, kante, klebt, platz } from "./rahmen.js";
-import { ort, t, wort } from "./sprache.js";
+import { beide, ort, t, wort } from "./sprache.js";
 const ALT = 1, SHIFT = 2, CTRL = 4;
 
 const tags = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -87,6 +87,25 @@ const WERTE = { CPU: "cpu", RAM: "ram", "↓": "netz", "Σ": "summe", Platte: "p
 const zeile = document.getElementById("anzeige");
 export const aussehen = { luecke: 0, ecken: 0, anzeige: "oben", datum: true, uhr: true };   /* fuellt ansicht.js, danach kommt das Ereignis "wmstil" */
 export const apps = {};                       /* Name -> Funktion, das Menue zeigt sie alle */
+/* Weitere Woerter, unter denen das Menue ein Programm auch findet: wer "einstellungen" oder "transp" tippt, sieht
+ * "aussehen" und "transparenz". Deutsch und Englisch gemischt, es gilt jede Sprache, egal welche eingestellt ist
+ * (die Namen selbst auch, siehe beide() in sprache.js). Klein geschrieben. */
+const suchwoerter = {
+	"aussehen": ["einstellungen", "settings", "optionen", "options", "preferences", "konfiguration", "config", "setup",
+		"anpassen", "customize", "personalisieren", "personalize", "design", "thema", "theme", "farbe", "farben", "color", "colour",
+		"hintergrund", "background", "wallpaper", "bild", "stil", "style", "look", "schrift", "font", "sprache", "language",
+		"deutsch", "english", "rahmen", "border", "ecken", "corners", "abstand", "gap", "neon", "leuchten", "glow", "effekte",
+		"effects", "röhre", "crt", "uhr", "clock", "anzeige", "leiste", "transparenz", "deckkraft", "durchsichtig"],
+	"deckkraft": ["durchsichtig", "see-through", "alpha", "deckend", "opak", "opaque", "glas", "glass"],
+	"transparenz": ["transparent", "transparency", "durchsichtig", "see-through", "durchscheinend", "glas", "glass"],
+	"helfer": ["hilfe", "help", "frage", "fragen", "question", "ki", "ai", "chat", "assistent", "assistant", "anleitung", "faq"],
+	"ton": ["stumm", "mute", "unmute", "laut", "lautstärke", "volume", "audio", "lautlos"],
+	"vm-neu": ["neue", "erstellen", "anlegen", "create", "installieren", "install", "iso", "windows", "ubuntu", "mint", "debian"],
+	"vm-übersicht": ["vms", "maschinen", "machines", "rechner", "computer", "liste", "list"],
+	"privat surfen": ["tor", "anonym", "anonymous", "inkognito", "incognito"],
+};
+/* Wer hier steht, bekommt den Rest der Zeile mit: "deckkraft 80" ruft apps.deckkraft("80") */
+export const mitwert = new Set();
 /* Dazu die Programme der VM, auf deren Desktop man ist (vm.js fuellt das): ein Menue fuer beides */
 export const programme = { liste: () => [], start: () => {} };
 export let sel = null;
@@ -766,7 +785,9 @@ function dmenu() {
 	const draw = () => {
 		const q = menu.value.trim().toLowerCase().split(" ")[0];
 		const alle = [...name.keys(), ...programme.liste().filter(p => !apps[p] && !name.has(p))];
-		items = alle.filter(a => a.startsWith(q)).concat(alle.filter(a => a.indexOf(q) > 0)).slice(0, 400);
+		/* Erst die Namen, dann die Suchwoerter: je erst, was so anfaengt, dann, was es nur enthaelt */
+		const auch = vorn => !q ? [] : [...name].filter(([, a]) => [...beide(a), ...suchwoerter[a] || []].some(w => vorn ? w.startsWith(q) : q.length > 2 && w.indexOf(q) > 0)).map(([n]) => n);
+		items = [...new Set([...alle.filter(a => a.startsWith(q)), ...auch(true), ...alle.filter(a => a.indexOf(q) > 0), ...auch(false)])].slice(0, 400);
 		at = Math.max(0, Math.min(at, items.length - 1));
 		list.textContent = "";
 		items.forEach((a, i) => el("item" + (i === at ? " on" : "") + (name.has(a) ? "" : " vm"), a, list));
@@ -774,11 +795,14 @@ function dmenu() {
 	};
 	const close = run => {
 		if (!menu) return;
+		const rest = menu.value.trim().split(/\s+/).slice(1).join(" ");   /* "deckkraft 80": die 80 */
 		menu = null;
 		bar.hidden = hidden;
 		arrange();
 		focus(sel);
-		if (run) name.has(run) ? spawn(name.get(run)) : apps[run] ? spawn(run) : programme.start(run);
+		const a = name.get(run) || (apps[run] ? run : null);
+		if (a) spawn(a, mitwert.has(a) && rest ? rest : undefined);
+		else if (run) programme.start(run);
 	};
 	bar.hidden = false;
 	leeren();

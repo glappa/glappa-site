@@ -27,6 +27,8 @@ import * as EN from "./helfer-en.js";
  * {add} {del} {suche} {update} {cron} {os} werden zu apk oder apt, je nach System der VM. */
 const wissenDE = bereite([
 	/* ── diese Seite ── */
+	["einstellung; optionen; settings; aussehen; design; thema; wallpaper; hintergrundbild; deckkraft; transparen; durchsichtig; hintergrund bild|foto|video|gif|ändern|änder|wechsel|eigen|eigenes; farbe|farben ändern|änder|wechsel|anpass|eigen|eigene; fenster durchsichtig|transparent|deckkraft; schrift|schriftgröße größer|kleiner|größe|ändern|änder",
+		"Die Einstellungen heißen „Aussehen“: Rechtsklick auf den Hintergrund, „Farben, Abstände, Ecken …“, oder Alt+P und „aussehen“ („einstellungen“ oder „settings“ findet es auch). Dort stellst du Sprache, Hintergrundbild oder Video, Thema und Farben, Abstand, Rahmen, Ecken, Deckkraft, Schriftgröße, die Anzeige oben und Effekte ein. Die Deckkraft geht auch direkt: Alt+P und „deckkraft 80“ (40 bis 100 %) oder „transparenz 20“."],
 	["erstell|anleg|einricht|neu|neue|start vm|maschine|rechner; linux start|erstell",
 		"Rechtsklick auf den Hintergrund, „VM-Übersicht“, dann „Neue VM“, und such dir ein System aus (oder Alt+P und „vm-neu“). Oben stehen die schnellen mit 64 Bit, die auf deinem PC laufen: Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian. Dafür braucht es einmal ein kleines Programm, „Neue VM“ zeigt, wie. Ohne das nimmst du Glappa-Linux, das läuft gleich im Browser."],
 	["mehrere|zwei|zweite|weitere|andere vm|vms|maschine|maschinen|rechner; vm wechs|umschalt|switch; zwischen vm|vms; übersicht vm|vms; reiter; tab vm; gleichzeitig|parallel|zugleich|beide arch|ubuntu|debian|system|systeme|linux|vm|vms",
@@ -302,6 +304,7 @@ Das Terminal hier:
 - Noch eine Shell daneben: add-shell oder Alt+Umschalt+Enter. Strg+Mausrad zoomt ein Fenster. Rechtsklick in der Leiste oben: maximieren, verschieben, beenden.
 - Privat: geheim DATEI verschlüsselt, spurlos FOTO löscht Ort und Kamera aus Bildern, passwort würfelt ein Passwort.
 - Alt+P öffnet das Menü mit vm-neu, vm-übersicht, vm-sichern, vm-laden, vm-löschen, vm-aus, vm-umbenennen, vm-passwort, vm-wegwerf, vm-netz. Diese gelten der VM, die man zuletzt benutzt hat.
+- Die Einstellungen heißen Aussehen: Rechtsklick auf den Hintergrund, „Farben, Abstände, Ecken …“, oder Alt+P und aussehen (auch einstellungen oder settings). Darin: Sprache, Hintergrundbild oder Video, Thema, Farben, Abstand, Rahmen, Ecken, Deckkraft, Schriftgröße, Anzeige, Effekte. Deckkraft direkt: Alt+P und deckkraft 80 (40 bis 100) oder transparenz 20.
 Heute ist ${heute()}.`);
 
 /* Die Frage, dazu was die Tabelle weiss */

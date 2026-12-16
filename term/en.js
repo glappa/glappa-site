@@ -8,8 +8,8 @@ export default {
 	"Pfeil links": "Arrow left", "Pfeil hoch": "Arrow up", "Pfeil runter": "Arrow down", "Pfeil rechts": "Arrow right",
 
 	/* ── Namen der Programme im Menue (Alt+P) ── */
-	"als-app": "install-app", "aussehen": "appearance", "helfer": "helper", "ki-löschen": "ai-remove",
-	"privat surfen": "private browsing", "server-abmelden": "server-logout", "server-ton": "server-sound", "ton": "sound",
+	"als-app": "install-app", "aussehen": "appearance", "deckkraft": "opacity", "helfer": "helper", "ki-löschen": "ai-remove",
+	"privat surfen": "private browsing", "server-abmelden": "server-logout", "server-ton": "server-sound", "ton": "sound", "transparenz": "transparency",
 	"vm-als-pc": "vm-as-pc", "vm-laden": "vm-restore", "vm-netz": "vm-network", "vm-neu": "vm-new", "vm-übersicht": "vm-overview",
 	"vm-wegwerf": "vm-throwaway", "vm-aus": "vm-off", "vm-bearbeiten": "vm-edit", "vm-cd-raus": "vm-cd-eject", "vm-einfrieren": "vm-freeze",
 	"vm-foto": "vm-screenshot", "vm-klonen": "vm-clone", "vm-löschen": "vm-delete", "vm-passwort": "vm-password",
@@ -111,6 +111,9 @@ export default {
 	"Terminal-Schrift": "Terminal text", "Grund": "Base",
 	"Fenster": "Windows",
 	"Abstand": "Gap", "Rahmen": "Border", "Runde Ecken": "Round corners", "Deckkraft": "Opacity", "Schriftgröße": "Font size",
+	"Auch direkt: Alt+P und „deckkraft 80“": "Also directly: Alt+P and “opacity 80”",
+	"Deckkraft {0} %": "Opacity {0} %", "Transparenz {0} %": "Transparency {0} %",
+	"(mehr geht nicht)": "(that's the most)", "(weniger geht nicht)": "(that's the least)",
 	"Wo": "Where",
 	"Oben in der Leiste": "Top, in the bar", "Unten links": "Bottom left", "Unten rechts": "Bottom right", "Aus": "Off",
 	"Symbole statt Zahlen in der Leiste": "Icons instead of numbers in the bar",

@@ -27,6 +27,8 @@ export function t(text, ...werte) {
 }
 /* Ein einzelnes Wort ohne Werte, etwa der Name eines Programms im Menue: gibt es keine Uebersetzung, bleibt es so */
 export const wort = w => sprache === "en" && EN[w] || w;
+/* Ein Name in beiden Sprachen, fuer die Suche im Menue (Alt+P): "aussehen" findet man auch als "appearance" */
+export const beide = w => EN[w] ? [w, EN[w]] : [w];
 
 /* Was in terminal.html selbst steht: die Tastenzeile fuers Handy */
 function seite() {
