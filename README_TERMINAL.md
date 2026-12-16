@@ -511,10 +511,13 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - Grenzen: Der Internet-Anbieter sieht, DASS jemand Tor benutzt, nicht wofuer. Wer sich irgendwo mit Namen
   anmeldet, ist dort bekannt. Jede Sitzung waehlt neue Einstiegsrechner (wie Tails). Der Arbeitsspeicher
   der VM koennte unter Windows in die Auslagerungsdatei von WSL geraten.
-- Manche Seiten sperren Tor: login.live.com (Outlook.com) antwortet den meisten Ausgaengen mit einem leeren
-  "400 Bad Request" (gemessen 2026-12: 5 von 6 Wegen, direkt immer 200). Das liegt nicht an der VM. Abhilfe ist
-  Strg+Umschalt+L im Tor Browser ("Neuer Tor-Kanal fuer diese Seite"), notfalls mehrmals; der Helfer kennt das.
-  Feste Ausgaenge (`ExitNodes`) setzen wir nicht, die machten die VM erkennbar.
+- Manche Seiten sperren Tor: login.live.com (Outlook.com, jedes Microsoft-Konto) antwortet fast jedem Ausgang mit
+  einem leeren "400 Bad Request", auch auf `https://login.live.com/` selbst (gemessen 2026-12-16: 2 von 41 Wegen
+  kamen durch, direkt immer 200/302; login.microsoftonline.com geht ueber Tor). Das liegt nicht an der VM, und
+  Strg+Umschalt+L ("Neuer Tor-Kanal fuer diese Seite") hilft dort kaum. Fuer Outlook also einen normalen Browser
+  nehmen: wer sich mit seinem Konto anmeldet, ist der Seite ohnehin bekannt. Bei Seiten, die nur manche Ausgaenge
+  sperren, hilft Strg+Umschalt+L; der Helfer kennt beides. Feste Ausgaenge (`ExitNodes`) setzen wir nicht, die
+  machten die VM erkennbar; automatisch neue Wege durchprobieren auch nicht (bei 1 von 20 dauerte das Minuten).
 
 Ohne Hilfsprogramm zeigt „Neue VM“, wie man es einrichtet (was schon da ist, hat einen Haken), die VMs im Browser gehen weiter.
 Unter WSL muss der Benutzer einmal in die Gruppe `kvm` (`wsl -u root usermod -aG kvm <name>`),
