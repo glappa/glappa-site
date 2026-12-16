@@ -1993,7 +1993,7 @@ async function startserver(m) {
  * einem Desktop. Haengt das dwm darin am Draht (Glappa-Linux (64-Bit)), zaehlen stattdessen seine Fenster:
  * jedes hat oben sein Schild und laesst sich auf einen anderen Desktop ziehen. */
 function makefast(m) {
-	const d = m.desk = { name: "vm-desktop", title: m.c.name, m, el: m.el, box: m.el, grab: false, selbst: true, list: [], active: 0, now: 0, want: null,
+	const d = m.desk = { name: "vm-desktop", title: m.c.name, vm: m.c, m, el: m.el, box: m.el, grab: false, selbst: true, list: [], active: 0, now: 0, want: null,
 		refit() {},
 		strgw() { const r = m.rfb; if (!r) return; r.sendKey(0xFFE3, "ControlLeft", true); r.sendKey(0x77, "KeyW"); r.sendKey(0xFFE3, "ControlLeft", false); },
 		kill: () => stop(m),
@@ -2070,6 +2070,7 @@ function verdrahte(m) {
 	m.draht = wirt(m.c).draht(m.c.id, (cmd, rest) => {
 		if (!da()) return m.draht.zu();
 		if (cmd === "bereit") {
+			m.desk.plan = "";                     /* ihr dwm hat vielleicht neu angefangen und weiss den Platz fuer ein neues Fenster nicht mehr */
 			/* rest: wie viele Tags das dwm hat. Bei neun ist seine 1 die 1 hier, aeltere fangen bei der 2 an */
 			if (!m.eins) { m.eins = true; m.ab = +rest === 9 ? 0 : 1; if (m.home < m.ab) { m.home = Math.log2(freetag(m.ab)); beschrifte(); } fenster(m, m.ab + (+rest || 8) - 1); m.x = true; m.isx(); }
 			const i = Math.log2(seen() & -seen()) - m.ab;
@@ -2204,7 +2205,7 @@ function ausschnitt(m) {
 		const ganz = mitTitel(f), text = f.warte ? T("Tor Browser öffnet sich …") : d.list.find(w => w.id === f.id)?.title || "";
 		r.el.style.zIndex = 2;
 		r.el.classList.toggle("warte", !!f.warte);
-		r.leg(f, { titel: f.titel, aktiv: f.art === "*", text, rund });
+		r.leg(f, { titel: f.titel, aktiv: f.art === "*", text, rund, vm: m.c });
 		/* Nur, was nicht unter einem hoeheren Fenster liegt */
 		const oben = zeig.slice(k + 1).map(mitTitel), teile = reste(ganz, oben);
 		r.el.style.clipPath = teile.length === 1 && teile[0] === ganz ? "" : `path("M0 0${teile.map(t => `M${t.x - ganz.x} ${t.y - ganz.y}h${t.w}v${t.h}h${-t.w}z`).join("")}")`;
@@ -2216,8 +2217,14 @@ function ausschnitt(m) {
 		const bogen = (dx, dy) => e ? `a${e} ${e} 0 0 1 ${dx} ${dy}` : "", o = titel ? 0 : e;   /* unter der Titelleiste eckig */
 		return `M${x + o} ${y}h${w - 2 * o}${o ? bogen(e, e) : ""}v${h - e - o}${bogen(-e, e)}h${2 * e - w}${bogen(-e, -e)}v${e + o - h}${o ? bogen(e, -e) : ""}z`;
 	}).join("")}")`;
+	vorplanen(m);
 	m.rfb?.video?.lege();
 }
+/* Stellt die VM ihre Groesse gerade noch um? Dann passen ihre Punkte noch nicht zu denen hier: Ihr Bild steht kleiner in der Mitte,
+ * oder es ist noch auf die Groesse ihres Fensters beim Booten verkleinert, obwohl es schon so viele Punkte hat wie der Desktop
+ * (dann waeren alle Fenster dort gelandet, wo sie mit dem falschen Massstab hinkommen, das erste etwa ueber den Rand hinaus).
+ * Die im Browser zeigt ihr Bild mit der Lupe (Strg+Mausrad) auch vergroessert, das zaehlt nicht. */
+const umstellen = (m, W) => { const d = m.desk; return m.emu ? +d.lage[0] !== W && Math.abs(d.lage[0] * d.s - W) > 16 : Math.abs(d.lage[0] * d.s - W) > 4; };
 /* Frei hinsetzen, r in Punkten dieser Seite. vm: dasselbe in ihren */
 function setze(m, id, { x, y, w, h }) {
 	const { s, dx, dy } = m.desk, vm = [x - dx, y - dy, w, h].map(x => Math.round(x / s));
@@ -2244,7 +2251,7 @@ function nachziehen(m) {
 function hinsetzen(m, f) {
 	const d = m.desk, W = d.el.clientWidth, H = d.el.clientHeight, neu = d.einzeln?.delete(f.id);
 	if (f.echt) return;                       /* man zieht gerade selbst an seiner Groesse */
-	if (!d.gemeldet || +d.lage[0] !== W && Math.abs(d.lage[0] * d.s - W) > (m.emu ? 16 : 4)) return;   /* die VM stellt ihre Groesse gerade noch um */
+	if (!d.gemeldet || umstellen(m, W)) return;   /* die VM stellt ihre Groesse gerade noch um */
 	if (f.art === "+" || !m.legt || !neu && !f.titel) return;
 	/* Der Tor Browser nimmt sich beim Start selbst eine Groesse, und der Bildschirm der anonymen stellt sich danach oft
 	 * noch kleiner: Ist er groesser als der Bildschirm, passt er wieder hinein (hoechstens jede Sekunde, falls er sich wehrt).
@@ -2263,7 +2270,7 @@ function hinsetzen(m, f) {
 		d.reinwarte = setTimeout(() => ausschnitt(m), frei - t + 20);
 		return;
 	}
-	const weg = f.titel && rein(f, W, H);
+	const weg = f.titel && greifbar(f, W, H);
 	if (!neu && d.gesetzt.has(f.id)) {
 		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;   /* hoechstens jede Sekunde, falls die VM es anders will */
 		if (weg && t > frei) { d.reinzeit[f.id] = t + 1000; setze(m, f.id, weg); }
@@ -2271,18 +2278,62 @@ function hinsetzen(m, f) {
 		return;
 	}
 	d.gesetzt.add(f.id);
-	if (d.art !== 1 && !neu) return weg && setze(m, f.id, weg);
+	/* Zum ersten Mal hier: ganz auf den Bildschirm, samt Titelleiste. Nur nach unten schieben, bis man die Leiste greifen kann
+	 * (rein), liess es unten hinausragen, und die letzte Zeile eines Terminals war halb weg. */
+	if (d.art !== 1 && !neu) { const r = drin(f, W, H); return Math.abs(r.y - f.y) + Math.abs(r.x - f.x) + Math.abs(r.h - f.h) + Math.abs(r.w - f.w) > 2 && setze(m, f.id, r); }
 	/* Das erste Fenster nach dem Booten bleibt, wo ihr Fenster beim Booten war, nichts verrutscht */
 	const erst = d.art === 1 && f.titel && d.erst;
 	if (erst) d.erst = null;
-	const n = erst ? 0 : d.treppe = ((d.treppe ?? -1) + 1) % 7, w = Math.round(Math.min(W - 40, Math.max(420, W * 0.6))), h = Math.round(Math.min(H - TITEL - 30, Math.max(260, H * 0.55)));
-	const alt = d.merk.get(f.id), frei = { x: Math.min(24 + n * 38, W - w - 6), y: Math.min(TITEL + 20 + n * 38, H - h - 6), w, h };
+	const n = erst ? 0 : d.treppe = ((d.treppe ?? -1) + 1) % 7, frei = stufe(n, W, H), alt = d.merk.get(f.id);
+	d.plan = "";                              /* das naechste neue bekommt einen neuen Platz (vorplanen) */
 	/* Ganz gross fangen an: der Tor Browser (nur dann passt die Groesse hinein, die Webseiten bei den meisten sehen,
 	 * privatgroesse), und jedes Fenster, solange man die der VM gross haben will (grossmerken): War ihr Fenster beim Booten
 	 * gross, bleibt alles gross, was danach aufgeht. Zurueck geht es auf den Platz beim Booten oder die Treppe. */
-	if (!alt && (tor || d.art === 1 && f.titel && m.ganzgross)) { d.vor.set(f.id, erst || frei); bleibtgross(m, f.id, m.ganzgross && f.titel); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
-	if (erst) return setze(m, f.id, rein(erst, W, H) || erst);
-	setze(m, f.id, alt && !rein(alt, W, H) ? alt : frei);
+	if (!alt && (tor || d.art === 1 && f.titel && m.ganzgross)) { d.vor.set(f.id, erst || frei); bleibtgross(m, f.id, m.ganzgross && f.titel); return hin(m, f, platz("oben", W, H, aussehen.luecke)); }
+	if (erst) return hin(m, f, drin(erst, W, H));
+	hin(m, f, alt && !rein(alt, W, H) ? alt : frei);
+}
+/* Die Titelleiste wieder greifbar machen (rein). Muss es dafuer nach unten und passte es vorher ganz auf den Bildschirm (etwa
+ * ganz oben, weil es gekachelt war, als die Seite sich neu verbunden hat), wird es um so viel kuerzer, statt unten hinauszuragen */
+function greifbar(f, W, H) {
+	const r = rein(f, W, H);
+	if (r && r.y > f.y && f.y + f.h <= H + 2) r.h = Math.min(r.h, H - r.y);
+	return r;
+}
+/* Ganz auf den Bildschirm W x H, die Titelleiste darueber mitgerechnet: so gross wie hineinpasst, und nichts ragt hinaus */
+function drin(r, W, H) {
+	const w = Math.min(r.w, W), h = Math.min(r.h, H - TITEL);
+	return { x: Math.max(0, Math.min(r.x, W - w)), y: Math.max(TITEL, Math.min(r.y, H - h)), w, h };
+}
+/* Die Treppe, auf der neue Fenster aufgehen: Stufe n (0 bis 6), Fenster gut halb so gross wie der Bildschirm */
+function stufe(n, W, H) {
+	const w = Math.round(Math.min(W - 40, Math.max(420, W * 0.6))), h = Math.round(Math.min(H - TITEL - 30, Math.max(260, H * 0.55)));
+	return { x: Math.min(24 + n * 38, W - w - 6), y: Math.min(TITEL + 20 + n * 38, H - h - 6), w, h };
+}
+/* Ein neues Fenster an seinen Platz. Steht es schon dort, weil das dwm ihn vorher wusste (vorplanen), bleibt es so: dwm hat
+ * seine Groesse hoechstens auf ganze Zeichen des Terminals abgerundet, nachsetzen braechte nur einen kleinen Ruck. */
+function hin(m, f, r) {
+	const dw = r.w - f.w, dh = r.h - f.h;
+	if (Math.abs(f.x - r.x) < 3 && Math.abs(f.y - r.y) < 3 && dw > -3 && dw < 40 && dh > -3 && dh < 40) return m.desk.merk.set(f.id, { x: f.x, y: f.y, w: f.w, h: f.h, vm: f.vm });
+	setze(m, f.id, r);
+}
+/* Wohin das naechste neue Fenster kommt, weiss das dwm in der VM schon vorher (wm platz, aussehen.h). Es geht gleich dort und
+ * in dieser Groesse auf, statt erst in seiner eigenen und einen Moment spaeter dort, wo die Seite es hinsetzt (hinsetzen). Ein
+ * Terminal (st) startet seine Shell erst, wenn sein Fenster zu sehen ist: so hat sie von Anfang an die richtige Breite, und
+ * nichts springt. Gilt nur fuer das naechste Fenster, das kein Dialog ist. Beim Kacheln gibt es keinen Platz (sie gehen
+ * gleich in ihrer Kachel auf), ausser man will das naechste schwebend ("Neues Terminal, schwebend", m.einzeln). Ein aelteres
+ * dwm kennt den Befehl nicht und laesst ihn liegen. */
+function vorplanen(m) {
+	const d = m.desk, W = d.el.clientWidth, H = d.el.clientHeight;
+	if (!m.legt || !d.gemeldet || !d.s || !d.alle || umstellen(m, W)) return;
+	const r = d.art !== 1 ? m.einzeln && stufe(((d.treppe ?? -1) + 1) % 7, W, H) : d.erst ? drin(d.erst, W, H)
+		: m.ganzgross ? platz("oben", W, H, aussehen.luecke) : stufe(((d.treppe ?? -1) + 1) % 7, W, H);
+	const zeile = "wm platz 0 0 " + (r ? [r.x - d.dx, r.y - d.dy, r.w, r.h].map(x => Math.round(x / d.s)).join(" ") : "-");
+	/* Neu sagen, sobald ein Fenster dazukam oder ging: vielleicht hat eins den Platz gerade verbraucht */
+	const schluessel = r ? zeile + " " + d.alle.map(f => f.id).filter(Boolean).join(",") : zeile;
+	if (d.plan === schluessel) return;
+	d.plan = schluessel;
+	ctl(m, zeile);
 }
 /* Rahmen eines VM-Fensters. Beim Ziehen fliegt ein Abbild davon mit der Maus, so folgt es ohne Verzoegerung.
  * Das echte liegt so lange neben dem Bildschirm, damit man sieht, was unter ihm war, und kommt beim Loslassen
@@ -2334,7 +2385,7 @@ function rand(m, id) {
 			ausschnitt(m);
 		},
 		live(p, art) {
-			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke });
+			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke, vm: m.c });
 			if (art === "zug") return;
 			d.gross.p = p;
 			ausschnitt(m);
@@ -2356,7 +2407,7 @@ function rand(m, id) {
 			if (rand === "oben") grossmerken(m, true);
 			else if (klebt(q, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben") grossmerken(m, false);
 			bleibtgross(m, id, rand === "oben");
-			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke });
+			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke, vm: m.c });
 			/* Landet es teilweise draussen, merken wir uns sein ganzes Abbild fuers Zurueckholen (siehe start) */
 			const k = c(), g = v => Math.round(v / d.s), vx = g(p.x - d.dx), vy = g(p.y - d.dy);
 			if (bild && k && (vx < 0 || vy < 0 || vx + g(p.w) > k.width || vy + g(p.h) > k.height)) d.abbild?.set(id, bild);
@@ -3168,7 +3219,7 @@ function makedesk(m) {
 	el.tabIndex = -1;
 	const last = 8;                           /* sein dwm hat neun Tags, das sind die Desktops hier */
 	m.ab = 0;
-	const d = m.desk = { name: "vm-desktop", title: m.c.name, m, el, box, grab: true, list: [], active: 0, now: 0, want: null,
+	const d = m.desk = { name: "vm-desktop", title: m.c.name, vm: m.c, m, el, box, grab: true, list: [], active: 0, now: 0, want: null,
 		focus() { setcur(m.c); el.focus(); m.emu?.keyboard_set_enabled(true); },
 		/* Alt, Strg und Umschalt loslassen, sonst klemmen sie nach Alt+Ziffer in der VM */
 		blur() { if (on.get(m.c.id) === m && m.emu) { m.emu.keyboard_send_scancodes([0xB8, 0x9D, 0xAA, 0xB6]); m.emu.keyboard_set_enabled(false); } },
@@ -3230,7 +3281,7 @@ function fenster(m, last) {
 	/* Rechtsklick auf den Hintergrund: Programme dieser VM */
 	if (m.kann) d.start = () => {
 		const i = () => Math.log2(seen() & -seen()), p = (name, cmd) => [name, () => prog(m, name, cmd, i())];
-		return kiosk(m.c) ? [] : fern(m.c) ? [p("LibreWolf", "web"), p(T("Dateien"), "terminal -e nnn")] : privat(m.c) ? [p(T("Neues Terminal"), "terminal"), p("Tor Browser", "tor-browser"), p(T("Dateien"), "terminal -e nnn")] : [[T("Neues Terminal, schwebend"), () => { m.einzeln = true; prog(m, "Terminal", "terminal", i()); }], p("Firefox", "web"), p(T("Dateien"), "terminal -e nnn")];   /* Programme der VM stehen im Menue Alt+P mit drin */
+		return kiosk(m.c) ? [] : fern(m.c) ? [p("LibreWolf", "web"), p(T("Dateien"), "terminal -e nnn")] : privat(m.c) ? [p(T("Neues Terminal"), "terminal"), p("Tor Browser", "tor-browser"), p(T("Dateien"), "terminal -e nnn")] : [[T("Neues Terminal, schwebend"), () => { m.einzeln = true; vorplanen(m); prog(m, "Terminal", "terminal", i()); }], p("Firefox", "web"), p(T("Dateien"), "terminal -e nnn")];   /* Programme der VM stehen im Menue Alt+P mit drin */
 	};
 	if (m.kann) folgt(m);                     /* die im Browser meldet sich erst, wenn ihr dwm laeuft (desks) */
 	d.pick = id => ctl(m, "wm fokus 0 " + id);

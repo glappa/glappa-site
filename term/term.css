@@ -57,6 +57,13 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .fr.zieht > .fr-titel { cursor: grabbing; }
 .fr.warte > .fr-titel, .fr.warte > .fr-griff { pointer-events: none; }   /* nur ein Platzhalter, bis das naechste Fenster da ist (vm.js ausschnitt) */
 .fr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
+/* In welcher VM ein Fenster laeuft (rahmen.js leg vm): ihr Logo und Name vor dem Titel, wie ein kleines Schild */
+.fr-vm { flex: 0 1 auto; display: flex; align-items: center; gap: 5px; min-width: 18px; max-width: 45%; margin-right: 8px; padding-right: 8px; overflow: hidden; color: var(--neon-cyan); font-size: 12px; letter-spacing: 0.02em; border-right: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.fr-vm[hidden] { display: none; }
+.fr-vm.nur { margin-right: 6px; padding-right: 0; border-right: 0; }
+.fr-vm .logo { --s: 14px; }
+.fr-vmname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fr:not(.an) .fr-vm, .win.frei:not(.sel) .fr-vm { color: inherit; opacity: 0.85; }
 .fr-titel button { flex: none; display: grid; place-items: center; width: 26px; height: 18px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.1s, background 0.1s; }
 .fr-titel svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .fr-titel:hover button, .fr.zieht .fr-titel button { opacity: 0.75; }
@@ -145,6 +152,8 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .blase .wert { color: var(--neon-cyan); }
 #bar .name.mini { opacity: 0.6; font-style: italic; }
 #bar .name { cursor: grab; touch-action: none; border-right: 1px solid var(--g5); flex: 1 1 110px; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+#bar .name .logo { --s: 14px; margin: 0 6px 0 0; vertical-align: -2px; pointer-events: none; }   /* die VM des Fensters (wm.js); Klicks gehen ans Schild */
+#bar .name.on .logo { background-color: #000; box-shadow: 0 0 0 1px #000; }
 #bar input { flex: 0 0 180px; min-width: 0; padding: 0 9px; border: 0; outline: 0; font: inherit; color: #fff; background: #222; }
 #bar .items { flex: 1; min-width: 0; padding: 0; overflow: hidden; }
 #bar .item { display: inline-block; cursor: pointer; }

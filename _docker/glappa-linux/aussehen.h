@@ -155,6 +155,31 @@ stil(const char *s)
 	drawbars();
 }
 
+/* Wohin das naechste neue Fenster kommt (platz 0 0 X Y BREITE HOEHE samt Rahmen, "platz 0 0 -" vergisst es). Die Seite sagt
+ * es vorher (term/vm.js vorplanen), dann geht es gleich dort und in dieser Groesse auf, statt erst in seiner eigenen und
+ * einen Moment spaeter dort, wo die Seite es hinsetzt. st startet seine Shell erst, wenn sein Fenster zu sehen ist: so hat
+ * sie von Anfang an die richtige Breite. Dialoge (transient), Fenster fester Groesse und Vollbild bekommen ihn nicht.
+ * Eingebaut in manage() (einbau.sh), kurz bevor es zum ersten Mal hingesetzt wird. */
+static struct { int x, y, b, h, da; } naechst;
+static void
+vormerken(const char *s)
+{
+	naechst.da = sscanf(s, "%*s %*u %*u %d %d %d %d", &naechst.x, &naechst.y, &naechst.b, &naechst.h) == 4 && naechst.b > 0 && naechst.h > 0;
+}
+static void
+vorgemerkt(Client *c, Window trans)
+{
+	if (!naechst.da || trans != None || c->isfixed || c->isfullscreen)
+		return;
+	naechst.da = 0;
+	c->x = naechst.x;
+	c->y = naechst.y;
+	c->w = MAX(naechst.b - 2 * c->bw, 40);
+	c->h = MAX(naechst.h - 2 * c->bw, 24);
+	if (c->mon->lt[c->mon->sellt]->arrange)   /* beim Kacheln schwebt es dann, wie nach setz */
+		c->isfloating = 1;
+}
+
 /* Ein Fenster frei hinsetzen: X Y BREITE HOEHE samt Rahmen. War es gekachelt, schwebt es ab jetzt. */
 static void
 setz(Client *c, const char *s)

@@ -4,7 +4,8 @@
 set -e
 cd /src
 wget -q https://dl.suckless.org/dwm/dwm-6.6.tar.gz https://dl.suckless.org/st/st-0.9.3.tar.gz https://dl.suckless.org/tools/dmenu-5.4.tar.gz \
-    https://st.suckless.org/patches/scrollback/st-scrollback-0.9.2.diff https://st.suckless.org/patches/scrollback/st-scrollback-mouse-20220127-2c5edf2.diff
+    https://st.suckless.org/patches/scrollback/st-scrollback-0.9.2.diff https://st.suckless.org/patches/scrollback/st-scrollback-reflow-0.9.2.diff \
+    https://st.suckless.org/patches/scrollback/st-scrollback-mouse-20220127-2c5edf2.diff
 for f in *.tar.gz; do tar xzf "$f"; done
 
 # dwm ohne eigene Leiste: die sitzt auf der Webseite, es gibt nur einen Fenstermanager (desktops.h).
@@ -28,7 +29,14 @@ sed -i -e 's/"monospace:size=10"/"DejaVu Sans Mono:pixelsize=15"/g' \
 sed -i -e '/XK_Return, spawn, *{.v = termcmd } },/r /src/tasten.h' -e 's/^static const char \*termcmd\[\].*/static const char *termcmd[]  = { "terminal", NULL };/' config.h
 sh /src/einbau.sh /src /run/glappa/raus /run/glappa/rein; grep -q '"8", "9" };' config.h
 [ "$(grep -c 'SHCMD("web")\|SHCMD("anonym")\|SHCMD("foto' config.h)" = 4 ]
-cd /src/st-0.9.3; for p in ../st-scrollback-0.9.2.diff ../st-scrollback-mouse-20220127-2c5edf2.diff; do patch -p1 -s < "$p"; done
+# st bricht beim Groesserziehen und Verkleinern neu um (scrollback-reflow), auch im Zurueckblaettern. Ohne das schnitt es
+# jede Zeile ab, sobald sein Fenster einmal schmaler war (Firefox daneben gekachelt, gezogen), und holte sie nie zurueck.
+# Der Patch ist fuer 0.9.2: vorher die drei Stellen, an denen 0.9.3 nur Kommentare und ein "> 1" geaendert hat, zurueck.
+cd /src/st-0.9.3; patch -p1 -s < ../st-scrollback-0.9.2.diff
+sed -i -e 's|^\t\t\tcase 47: /\* swap screen buffer \*/$|\t\t\tcase 47: /* swap screen */|' -e 's|^\t\t\tcase 1047: /\* swap screen buffer \*/$|\t\t\tcase 1047:|' \
+    -e 's|^\t\t\tcase 1048: /\* save/restore cursor (like DECSC/DECRC) \*/$|\t\t\tcase 1048:|' -e '/^\t\tcase 1: \/\* above \*\/$/{n;s/^\t\t\tif (term.c.y > 0)$/\t\t\tif (term.c.y > 1)/}' st.c
+for p in ../st-scrollback-reflow-0.9.2.diff ../st-scrollback-mouse-20220127-2c5edf2.diff; do patch -p1 -s < "$p"; done
+grep -q 'treflow' st.c
 cp config.def.h config.h
 sed -i '/^static MouseShortcut mshortcuts\[\] = {/a\\t{ ControlMask, Button4, zoom, {.f = +1} },\n\t{ ControlMask, Button5, zoom, {.f = -1} },' config.h
 sed -i 's|^\t\tcase 52: /\* manipulate selection data \*/$|\t\tcase 7770:\n\t\t\tif (narg > 1)\n\t\t\t\txschrift(atoi(strescseq.args[1]));\n\t\t\treturn;\n&|' st.c; grep -q 'xschrift(atoi' st.c

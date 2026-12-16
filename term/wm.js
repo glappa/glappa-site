@@ -7,6 +7,7 @@
  */
 import { TITEL, rahmen, kante, klebt, platz } from "./rahmen.js";
 import { beide, ort, t, wort } from "./sprache.js";
+import { logo } from "./bilder.js";
 const ALT = 1, SHIFT = 2, CTRL = 4;
 
 const tags = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -233,7 +234,7 @@ function raender() {
 				zu: () => (c.weg || c.kill)(), menue: e => context({ c, title: c.title }, e) }, () => aussehen.luecke);
 			screen.append(c.fr.el);
 		}
-		c.fr.leg({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight }, { titel: true, aktiv: c === sel, text: c.title });
+		c.fr.leg({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight }, { titel: true, aktiv: c === sel, text: c.title, vm: c.vm });
 		c.fr.el.style.zIndex = c.el.style.zIndex;
 	}
 }
@@ -387,7 +388,12 @@ function drawbar() {
 	/* Jedes Fenster dieses Desktops bekommt sein Schild: Klick holt es nach vorn,
 	 * Rechtsklick oeffnet das Menue, und man kann es auf einen anderen Desktop ziehen. */
 	chips = now & now - 1 ? clients.filter(hier).map(c => ({ c, title: c.title, active: true, mini: c.mini })) : windows(i);
-	chips.forEach((w, k) => el("name" + (w.mini ? " mini" : w.c === sel && w.active ? " on" : ""), (w.mini ? "▁ " : w.floating ? "□ " : "") + w.title, bar).dataset.k = k);
+	/* Gehoert es zu einer VM (c.vm), steht ihr Logo davor, und beim Drueberfahren ihr Name */
+	chips.forEach((w, k) => {
+		const s = el("name" + (w.mini ? " mini" : w.c === sel && w.active ? " on" : ""), (w.mini ? "▁ " : w.floating ? "□ " : "") + w.title, bar);
+		s.dataset.k = k;
+		if (w.c.vm) { s.prepend(logo(w.c.vm)); s.title = w.c.vm.name === w.title ? w.title : t`${w.title} · läuft in „${w.c.vm.name}“`; }
+	});
 	if (!chips.length) el("name", "", bar);
 	/* Hinweise und Werte der VM, dahinter Datum und Uhrzeit als eigene Teile: ein Klick darauf oeffnet ihre Einstellungen */
 	const { uhr: jetzt, werte, netz, ...rest } = texts, oben = aussehen.anzeige === "oben";

@@ -53,6 +53,23 @@ das beim Hinausschieben mitflog (da war das Fenster noch ganz zu sehen), und mal
 frisch darueber (`d.abbild` in `rand()`); ohne Abbild fuellt die Fensterfarbe. Nach dem Loslassen zeichnet
 die VM das Fenster ganz neu.
 
+**Fenster gehen gleich richtig auf** (VMs, deren dwm hier mitmacht): Wohin das naechste neue Fenster kommt, sagt die Seite
+dem dwm schon vorher (`vorplanen()` in `vm.js`, Befehl `platz` in `_docker/glappa-linux/aussehen.h`, eingebaut in `manage()`
+per `einbau.sh`). Es erscheint sofort dort und in seiner Groesse, statt erst oben links in seiner eigenen und einen Moment
+spaeter woanders; ein Terminal (st) startet seine Shell erst, wenn sein Fenster zu sehen ist, und hat so gleich die richtige
+Breite. Steht es schon dort, setzt die Seite nicht noch einmal nach (`hin()`). Zum ersten Mal hingesetzt kommt ein Fenster
+ganz auf den Bildschirm (`drin()`), und solange das Bild der VM noch im falschen Massstab steht (gerade eingeschaltet, ihr
+Bildschirm stellt sich noch um), setzt die Seite gar nichts (`umstellen()`): vorher landete das erste Terminal so ein Stueck
+unter dem unteren Rand. Muss ein Fenster nach unten, damit man seine Titelleiste greifen kann, wird es dafuer kuerzer
+(`greifbar()`). st bricht beim Groesserziehen und Verkleinern neu um, auch was im Zurueckblaettern liegt (Patch
+`scrollback-reflow` in `_docker/glappa-turbo/suckless.sh`); vorher schnitt es jede Zeile ab, sobald sein Fenster einmal
+schmaler war (Firefox daneben gekachelt, kleiner gezogen), und der Rest blieb schwarz. Beides steckt in der Server-VM und in
+Glappa-Linux (64-Bit) ab der naechsten Grundplatte; aeltere dwm lassen `platz` einfach liegen.
+
+**Welche VM:** In der Titelleiste jedes Fensters aus einer VM stehen links ihr Logo und ihr Name (`leg(..., { vm })` in
+`rahmen.js`), oben im Schild des Fensters ihr Logo, beim Drueberfahren auch der Name (`c.vm` in `wm.js`). Heisst das Fenster
+wie die VM (ihr ganzer Bildschirm als ein Fenster), steht nur das Logo da.
+
 **Suchwoerter im Menue (`Alt+P`)**: Die Befehle der Seite findet es auch unter anderen Woertern, deutsch wie englisch, egal welche
 Sprache gilt (`suchwoerter` in `term/wm.js`): `einstellungen`, `settings`, `farbe`, `hintergrund`, `transp` ... zeigen
 `aussehen`, `hilfe` zeigt den Helfer, `stumm` den Ton. Manche Befehle nehmen den Rest der Zeile mit (`mitwert`):
@@ -397,7 +414,7 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Netz stehen auch oben. Der Draht dazwischen ist ein virtio-Anschluss: `/etc/glappa/draht` in der VM,
   `vmturbo.py` (`/netz/turbo/draht`), `fenster()` in `term/vm.js`. VMs ohne diesen Draht (Mint, eigene
   ISOs, aeltere Grundplatten) sind als Ganzes ein Fenster und lassen sich genauso verschieben.
-- st mit Zurueckblaettern (Umschalt+Bild auf/ab, Mausrad) und Zoom (Strg+Mausrad), dmenu. Alt+w Firefox,
+- st mit Zurueckblaettern (Umschalt+Bild auf/ab, Mausrad), Zoom (Strg+Mausrad) und Umbruch beim Groessenwechsel, dmenu. Alt+w Firefox,
   Alt+Umschalt+w Firefox ueber Tor, Alt+e nnn, Druck Bildschirmfoto (Alt+Druck Ausschnitt). `glappa` zeigt alles.
 - Das Bild folgt dem Fenster: noVNC meldet die Groesse, QEMU gibt sie der Grafikkarte als beste
   Aufloesung, `/etc/glappa/anpassen` stellt sie ein (Xfce in Mint und Debian tut das nicht selbst).

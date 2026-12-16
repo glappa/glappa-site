@@ -91,6 +91,9 @@ export default {
 	"Einrasten (kacheln) · Alt+↓": "Snap in (tile) · Alt+↓",
 	"Minimieren, das Schild oben holt es zurück · Alt+Umschalt+N": "Minimize, its label at the top brings it back · Alt+Shift+N",
 	"Groß und zurück · Alt+↑": "Big and back · Alt+↑",
+	/* In welcher VM ein Fenster laeuft (Titelleiste, Schild oben) */
+	"Läuft in „{0}“": "Running in “{0}”",
+	"{0} · läuft in „{1}“": "{0} · running in “{1}”",
 
 	/* ── ansicht.js: Aussehen ── */
 	"Aussehen": "Appearance",

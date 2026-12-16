@@ -8,8 +8,11 @@
  *   o.live(r, art)       unterwegs                         o.ende(r, art, rand)   losgelassen; r null: fiel auf die Leiste
  *   o.gross()            Doppelklick und Knopf             o.zu(), o.rast(), o.klein()   Knoepfe, gibt es nur, wenn gegeben
  *   o.vorher()           Groesse vor dem Andocken, falls angedockt        o.menue(e)   Rechtsklick
- *   o.vorn()             auf die Leiste gedrueckt: nach vorn holen */
+ *   o.vorn()             auf die Leiste gedrueckt: nach vorn holen
+ * Gehoert das Fenster zu einer VM, steht links in der Leiste ihr Logo und ihr Name (leg, vm): so sieht man auf einen Blick,
+ * in welcher VM ein Terminal oder Browser laeuft. Heisst das Fenster schon wie die VM, nur das Logo. */
 import { t } from "./sprache.js";
+import { logo } from "./bilder.js";
 
 export const TITEL = 24;
 const ANDOCKEN = 14, ECKE = 90, KLEIN = [220, 90], GREIFBAR = 80, el = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
@@ -62,8 +65,9 @@ export function platz(rand, W, H, g) {
 	return rand.length === 2 ? { x, y: rand[1] === "u" ? 2 * g + 2 * TITEL + h : g + TITEL, w, h } : { x, y: TITEL + g, w, h: H - TITEL - 2 * g };
 }
 export function rahmen(o, luecke = () => 0) {
-	const box = el("fr"), leiste = el("fr-titel"), name = el("fr-name");
-	leiste.append(name);
+	const box = el("fr"), leiste = el("fr-titel"), marke = el("fr-vm"), name = el("fr-name");
+	marke.hidden = true;
+	leiste.append(marke, name);
 	if (o.rast) leiste.append(knopf("rast", t("Einrasten (kacheln) · Alt+↓"), o.rast));
 	if (o.klein) leiste.append(knopf("klein", t("Minimieren, das Schild oben holt es zurück · Alt+Umschalt+N"), o.klein));
 	leiste.append(knopf("gross", t("Groß und zurück · Alt+↑"), o.gross));
@@ -130,12 +134,20 @@ export function rahmen(o, luecke = () => 0) {
 	}
 	return {
 		el: box,
-		/* titel: mit Leiste. aktiv, text. rund: auch einen Rahmen zeichnen (dwm kann nur eckige) */
-		leg(r, { titel, aktiv, text, rund }) {
-			const t = titel ? TITEL : 0;
+		/* titel: mit Leiste. aktiv, text. rund: auch einen Rahmen zeichnen (dwm kann nur eckige). vm: die VM, in der es laeuft */
+		leg(r, { titel, aktiv, text, rund, vm }) {
+			const hoch = titel ? TITEL : 0;
 			/* verschoben per transform: das macht die Grafikkarte, ohne alles neu zu setzen */
-			Object.assign(box.style, { transform: `translate(${r.x}px, ${r.y - t}px)`, width: r.w + "px", height: r.h + t + "px" });
+			Object.assign(box.style, { transform: `translate(${r.x}px, ${r.y - hoch}px)`, width: r.w + "px", height: r.h + hoch + "px" });
 			if (name.textContent !== text) name.textContent = text;
+			const nur = vm && vm.name === text, schild = vm ? [vm.name, vm.logo, vm.os, vm.bild, nur].join("\n") : "";
+			if (marke.dataset.v !== schild) {
+				marke.dataset.v = schild;
+				marke.hidden = !vm;
+				marke.classList.toggle("nur", !!nur);
+				marke.replaceChildren(...vm ? [logo(vm), ...nur ? [] : [el("fr-vmname", vm.name)]] : []);
+				marke.title = vm ? t`Läuft in „${vm.name}“` : "";
+			}
 			box.classList.toggle("an", !!aktiv);
 			box.classList.toggle("mit", !!titel);
 			box.classList.toggle("rund", !!rund);

@@ -10,6 +10,7 @@
  *   nach N FENSTER   auf Tag N legen (dort gekachelt)     fokus 0 FENSTER   nach vorn holen
  *   zu 0 FENSTER     freundlich schliessen                kill 0 FENSTER    Verbindung kappen
  *   setz 0 FENSTER X Y B H   frei hinsetzen               rast 0 FENSTER    wieder in die Kacheln
+ *   platz 0 0 X Y B H        so geht das naechste neue Fenster auf (aussehen.h vorgemerkt), "platz 0 0 -" vergisst es
  *   mini 0 FENSTER   minimieren: es liegt auf keinem Tag mehr, fokus und nach holen es wieder
  *   voll 0 FENSTER   schweben an/aus                      lay N            Anordnung: kacheln, frei, eins
  *   melde 0          alles noch einmal sagen (die Seite hat sich neu verbunden)
@@ -80,6 +81,12 @@ command(const char *s)
 		report(m);
 		return;
 	}
+#ifdef DRAHT_STIL
+	if (!strcmp(w, "platz")) {
+		vormerken(s);
+		return;
+	}
+#endif
 	if (!(c = win ? wintoclient(win) : m->sel))
 		return;
 #ifdef DRAHT_STIL
