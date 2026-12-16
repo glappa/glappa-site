@@ -224,6 +224,95 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
   });
 })();
 
+// ---------- Laufschriften ausblenden (Rechtsklick auf eine) ----------
+// Ein kleines Menue mit zwei Haken: oben und unten zeigen. Gilt auf allen Seiten (localStorage).
+// Eine ausgeblendete bleibt als duenner Streifen stehen, dort holt ein Rechtsklick sie zurueck.
+// Der Platz, den sie im Body freihielt, wird um ihre Hoehe kleiner.
+(function () {
+  const KEY = 'glappaLaufschrift', STREIFEN = 6;
+  const leisten = { oben: document.querySelector('.marquee--top'), unten: document.querySelector('.marquee--bottom') };
+  if (!leisten.oben && !leisten.unten) return;
+  let aus = {};
+  try { aus = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { aus = {}; }
+
+  const stil = document.createElement('style');
+  stil.textContent = `
+    .marquee.mq-aus { padding: 0; height: ${STREIFEN}px; opacity: .5; cursor: context-menu; }
+    .marquee.mq-aus span { visibility: hidden; }
+    html.mq-aus-oben body.wmfull #wm { top: ${STREIFEN}px; }
+    html.mq-aus-unten body.wmfull #wm { bottom: ${STREIFEN}px; }
+    .mq-menue { position: fixed; z-index: 10000; min-width: 210px; padding: 8px 12px; background: #000;
+      border: 2px solid var(--neon-pink, #ff00ff); box-shadow: 0 0 14px var(--neon-pink, #ff00ff);
+      color: var(--neon-cyan, #00ffff); font-family: inherit; font-size: 14px; font-weight: bold; line-height: 1.7; }
+    .mq-menue b { display: block; color: var(--neon-yellow, #ffff00); letter-spacing: 1px; }
+    .mq-menue label { display: block; cursor: pointer; white-space: nowrap; }
+    .mq-menue input { accent-color: var(--neon-pink, #ff00ff); margin-right: 8px; }`;
+  document.head.appendChild(stil);
+
+  // Body-Abstand der Seite (ohne unser Zutun) merken, je Seite
+  const rand = { oben: 'paddingTop', unten: 'paddingBottom' };
+  function anwenden() {
+    for (const s of ['oben', 'unten']) {
+      const el = leisten[s];
+      if (!el) continue;
+      const weg = !!aus[s];
+      document.body.style[rand[s]] = '';
+      el.classList.remove('mq-aus');
+      const p = parseFloat(getComputedStyle(document.body)[rand[s]]) || 0, h = el.offsetHeight;
+      el.classList.toggle('mq-aus', weg);
+      document.documentElement.classList.toggle('mq-aus-' + s, weg);
+      el.title = weg ? 'Rechtsklick: Laufschrift wieder einblenden' : '';
+      if (weg) document.body.style[rand[s]] = Math.max(0, p - h + STREIFEN) + 'px';
+    }
+    window.dispatchEvent(new Event('resize'));   // Seiten, die ihre Groesse ausrechnen, sollen es merken
+  }
+
+  let menue = null;
+  function zu() {
+    if (!menue) return;
+    menue.remove();
+    menue = null;
+    removeEventListener('pointerdown', ausserhalb, true);
+    removeEventListener('keydown', taste, true);
+  }
+  const ausserhalb = e => { if (menue && !menue.contains(e.target)) zu(); };
+  const taste = e => { if (e.key === 'Escape') zu(); };
+  function oeffne(x, y) {
+    zu();
+    menue = document.createElement('div');
+    menue.className = 'mq-menue';
+    menue.setAttribute('role', 'menu');
+    const titel = document.createElement('b');
+    titel.textContent = 'Laufschrift';
+    menue.appendChild(titel);
+    for (const [s, text] of [['oben', 'oben zeigen'], ['unten', 'unten zeigen']]) {
+      if (!leisten[s]) continue;
+      const l = document.createElement('label'), h = document.createElement('input');
+      h.type = 'checkbox';
+      h.checked = !aus[s];
+      h.onchange = () => {
+        aus[s] = !h.checked;
+        try { localStorage.setItem(KEY, JSON.stringify(aus)); } catch (e) { /* privat: gilt nur auf dieser Seite */ }
+        anwenden();
+      };
+      l.append(h, text);
+      menue.appendChild(l);
+    }
+    document.body.appendChild(menue);
+    const r = menue.getBoundingClientRect();
+    menue.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
+    menue.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
+    menue.querySelector('input')?.focus();
+    addEventListener('pointerdown', ausserhalb, true);
+    addEventListener('keydown', taste, true);
+  }
+  for (const el of Object.values(leisten)) {
+    if (!el) continue;
+    el.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); oeffne(e.clientX, e.clientY); });
+  }
+  if (aus.oben || aus.unten) anwenden();
+})();
+
 // ---------- Glitzer/Trippy-Trail am Cursor ----------
 (function () {
   const chars  = ['✨','⭐','✧','★','✦','✸','·','💫'];
