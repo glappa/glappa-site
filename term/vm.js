@@ -344,7 +344,7 @@ function menu(c) {
 		...(m && t && m.rfb ? [["Werkzeuge"],
 			[m.eis ? "Auftauen" : "Einfrieren", () => frieren(m)],
 			["Text eintippen …", () => tippen(m)],
-			...(!systems[c.os].basis && !privat(c) ? [["Bildschirm mitwachsen lassen …", () => mitwachsen(m)]] : []),
+			...(!systems[c.os].basis && !privat(c) && profil(c) !== "kompatibel" ? [["Bildschirm mitwachsen lassen …", () => mitwachsen(m)]] : []),
 			...(privat(c) ? [] : [["Bildschirmfoto", () => fotografieren(m)], ["Strg+Alt+Entf senden", () => werkzeug(m, "cad", "Strg+Alt+Entf ist angekommen.")],
 				["Neu starten (Reset)", () => confirm(`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", "Neu gestartet.")]]),
 			["Sofort ausschalten", () => confirm(`„${c.name}“ sofort ausschalten, wie Stecker ziehen? Was nicht gespeichert ist, ist weg.`) && (m.hart = true, halt(m))]] : []),
@@ -505,7 +505,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 4;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
+const WERKZEUGE = 5;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	const recht = i ? "granted" : await turbo.erlaubt();
@@ -610,7 +610,7 @@ async function editfast(c, auf = "Allgemein") {
 	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", fenster = art === "windows", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
 	const wi = i.windows || {};                   /* was eine Windows-VM auf diesem PC bekommt (vmturbo.py windows) */
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
-	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat || fenster ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
+	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
 		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat || fenster ? "ort" : "utc", boot: "platte", firmware: fenster ? "uefi" : "bios", cache: "writeback", hz: 0, pin: "", durch: "", tpm: true };
 	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", lan: true, ...(c.hw || {}) };
 	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
@@ -655,7 +655,7 @@ async function editfast(c, auf = "Allgemein") {
 	const gpukann = !anon && (i.schnell || i.ladbar?.qemu);
 	const gpu = Object.assign(make("input", ""), { type: "checkbox", checked: c.gpu !== false, disabled: !gpukann });
 	const gpuzeile = make("label", "haken", gpu, " Die Grafikkarte dieses PCs zeichnet mit (OpenGL)");
-	const vgawahl = auswahl("vga", [["virtio", fenster ? "virtio-vga: passt sich dem Fenster an, braucht den Treiber von der Treiber-CD" : "virtio-vga: schnell, passt sich dem Fenster an"], ["std", "VGA (Standard): für Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"],
+	const vgawahl = auswahl("vga", [["virtio", fenster ? "virtio-vga: passt sich dem Fenster an, der Treiber kommt beim Setup mit" : "virtio-vga: schnell, passt sich dem Fenster an"], ["std", fenster ? "VGA (Standard): Windows bleibt bei 1280 × 800" : "VGA (Standard): für alte Windows und alles ohne virtio"], ["cirrus", "Cirrus Logic: sehr alt, Windows 95 und 98"], ["vmware", "VMware SVGA II"],
 		["aus", "keine: das Bild kommt nur am Anschluss der durchgereichten Karte", !hw.durch]], "Grafikkarte",
 		() => { gpu.disabled = !gpukann || hw.vga !== "virtio"; });
 	gpu.disabled = !gpukann || hw.vga !== "virtio";
@@ -933,6 +933,7 @@ async function waechterbefehl() {
 	return ` echo ${btoa(b)} | base64 -d | gunzip | sh\n`;   /* mit Leerzeichen vorn: bleibt nicht in der Befehlsliste der Shell */
 }
 function mitwachsen(m) {
+	if (profil(m.c) === "windows") return mitwachsenwin(m);
 	const c = m.c, kb = Object.assign(document.createElement("select"), { ariaLabel: "Tastatur in der VM" });
 	for (const [v, t] of [["de", "Deutsch (QWERTZ)"], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
 	const zeige = () => { show(c.id); if (m.home != null) view(1 << m.home); focus(m.desk || win); };
@@ -953,6 +954,45 @@ function mitwachsen(m) {
 			make("dt", "", "2."), make("dd", "", "Tastatur der VM: ", kb),
 			make("dt", "", "3."), make("dd", "", button("Einrichten", los), make("small", "", " tippt einen Befehl ins Terminal und drückt Enter"))),
 			make("p", "", make("small", "", "Abschalten in der VM: rm ~/.config/autostart/glappa-bildschirm.desktop"))),
+		button("Zurück", () => show(m ? c.id : null), "leise"));
+}
+/* Windows 10/11 fuehrt die Aufloesung selbst nach, sobald der Grafiktreiber von der Treiber-CD da ist: viogpudo fuer virtio-vga und sein
+ * Dienst VioGpuSrv, der jede neue Groesse von QEMU (turbo.js melden) einstellt, den installiert das Paket nur mit ADDLOCAL=ALL.
+ * Neue Windows-VMs bekommen beides schon beim Setup (vmturbo.py ANTWORT, TREIBER_SKRIPT). Ein Windows, das vorher installiert
+ * wurde, holt es hier nach: die Seite oeffnet in der VM "Ausfuehren" (Windows+R) und tippt den Befehl, der das Treiberpaket von
+ * der CD installiert. Windows fragt einmal nach (Administrator).
+ * Welche Grafikkarte sie jetzt hat, sagt das Hilfsprogramm (laufen.vga, leer: weiss es nicht), welche sie bekommt, c.hw.vga. */
+const WINTREIBER = "cmd /c for %d in (D E F G H I J K L M N) do @if exist %d:\\virtio-win-gt-x64.msi msiexec /i %d:\\virtio-win-gt-x64.msi ADDLOCAL=ALL /passive /norestart";
+const winvga = c => ({ soll: c.hw?.vga || "virtio", ist: turbo.jetzt?.laufen?.[c.id]?.vga || "" });
+function mitwachsenwin(m) {
+	const c = m.c, { soll, ist } = winvga(c), kb = Object.assign(document.createElement("select"), { ariaLabel: "Tastatur in der VM" });
+	for (const [v, t] of [["de", "Deutsch (QWERTZ)"], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
+	const zeige = () => { show(c.id); if (m.home != null) view(1 << m.home); focus(m.desk || win); };
+	const los = async () => {
+		const r = m.rfb;
+		if (!r) return;
+		zeige();
+		await new Promise(ok => setTimeout(ok, 400));
+		turbo.loslassen(r);
+		r.sendKey(0xFFEB, "MetaLeft", true); r.sendKey(0x72, "KeyR"); r.sendKey(0xFFEB, "MetaLeft", false);   /* Ausfuehren */
+		await new Promise(ok => setTimeout(ok, 1200));
+		const fehlt = await turbo.tippe(r, WINTREIBER + "\n", kb.value, p => status("note", `Tippe in „${c.name}“ … ${p} %`));
+		note(fehlt ? "Einige Zeichen gibt es auf dieser Tastatur nicht. Stimmt die Tastatur der VM?"
+			: ist && ist !== "virtio" ? `Getippt. Windows fragt gleich nach: „Ja“. Danach „${c.name}“ einmal ausschalten und wieder einschalten, dann bekommt sie virtio-vga.`
+			: `Getippt. Windows fragt gleich nach: „Ja“. Das Bild wird kurz schwarz, danach folgt es dem Fenster.`);
+		for (const t of [20, 45, 90]) setTimeout(() => m.rfb?.passend?.(), t * 1000);   /* die jetzige Groesse nochmal melden, sobald der Treiber da ist */
+	};
+	const anzeige = button("Anzeige einstellen", () => editfast(c, "Anzeige"), "leise");
+	sheet("BILDSCHIRM MITWACHSEN LASSEN", `Windows passt sein Bild dem Fenster an, sobald der Grafiktreiber von der Treiber-CD installiert ist. Neue Windows-VMs bekommen ihn schon beim Setup, hier holst du ihn nach. Einmal genügt.`,
+		make("div", "vmdaten",
+			...(soll !== "virtio" ? [make("p", "msg", "Unter Bearbeiten, Anzeige, ist eine andere Grafikkarte als virtio-vga eingestellt. Mit ihr bleibt Windows bei einer festen Größe. ", anzeige)]
+				: ist && ist !== "virtio" ? [make("p", "msg", `„${c.name}“ läuft noch mit der Grafikkarte von früher (VGA). Den Treiber kannst du schon installieren, mitwachsen tut das Bild nach dem nächsten Einschalten.`)] : []),
+			make("dl", "",
+				make("dt", "", "1."), make("dd", "", "In Windows anmelden, bis der Desktop da ist."),
+				make("dt", "", "2."), make("dd", "", "Tastatur der VM: ", kb),
+				make("dt", "", "3."), make("dd", "", button("Treiber installieren", los), make("small", "", " öffnet „Ausführen“ (Windows+R), tippt den Befehl und drückt Enter")),
+				make("dt", "", "4."), make("dd", "", "Windows fragt, ob das Programm Änderungen vornehmen darf: „Ja“. Dass dort „Herausgeber: Unbekannt“ steht, ist bei diesem Paket so.")),
+			make("p", "", make("small", "", "Von Hand: im Explorer das Laufwerk „virtio-win“ öffnen und virtio-win-gt-x64.msi starten."))),
 		button("Zurück", () => show(m ? c.id : null), "leise"));
 }
 /* Text eintippen: fuer alles, wo die gemeinsame Zwischenablage nicht hinkommt (Installer, Konsole, Windows ohne Treiber) */
@@ -1381,6 +1421,7 @@ async function startturbo(m) {
 	if (gone()) return;
 	const fehler = await diagnose(info);
 	if (fehler && fehler.k !== "H3") throw hilfefehler(fehler);
+	m.setup = profil(c) === "windows" && !info.laufen[c.id] && !(info.platten?.[c.id] > 64);   /* Windows mit Antwort-CD: der Grafiktreiber kommt im Setup */
 	if (sys.basis && !info.basen?.[sys.basis]) {
 		if (!info.ladbar?.[sys.basis]) throw new Error(`${sys.name} liegt noch nicht auf deinem PC, und dein Hilfsprogramm kann es nicht laden. Hol dir die neue Fassung (Neue VM, dort steht, wie es geht).`);
 		if (!await turbo.hole(sys.basis, p => card(m, `Lade ${sys.name} auf deinen PC, nur dieses eine Mal … ${p}`), gone)) return;
@@ -1539,10 +1580,18 @@ function pcmodus(c) {
 		["Ausschalten", () => { raus(); stop(m); }],
 	], () => { m.pc = false; passt(); });
 	passt();
-	/* Manche Desktops (Xfce) stellen sich nicht auf eine neue Groesse um, waehrend sie laufen. Beim Einschalten nimmt sie jeder. */
+	/* Manche Desktops (Xfce) stellen sich nicht auf eine neue Groesse um, waehrend sie laufen. Beim Einschalten nimmt sie jeder.
+	 * Windows nicht: es braucht virtio-vga und den Grafiktreiber (mitwachsenwin), im Setup kommt er von selbst. */
 	if (m.rfb && eigen) setTimeout(() => {
 		const r = m.rfb, [w, h] = schirmgroesse(m, m.el.clientWidth, m.el.clientHeight);
-		if (m.pc && r && Math.abs(r._fbWidth - w) > 16) hinweis(`„${c.name}“ bleibt bei ${r._fbWidth} × ${r._fbHeight}. Schalte sie aus und mit „Als PC starten“ wieder ein, dann nimmt sie ${w} × ${h}.`);
+		if (!m.pc || !r || Math.abs(r._fbWidth - w) <= 16) return;
+		const bleibt = `„${c.name}“ bleibt bei ${r._fbWidth} × ${r._fbHeight}.`, { soll, ist } = winvga(c);
+		if (profil(c) !== "windows") return hinweis(`${bleibt} Schalte sie aus und mit „Als PC starten“ wieder ein, dann nimmt sie ${w} × ${h}.`);
+		if (soll === "aus") return;
+		hinweis(soll !== "virtio" ? `${bleibt} Mit dieser Grafikkarte bleibt Windows so. Unter Bearbeiten, Anzeige, virtio-vga wählen, dann folgt es dem Fenster.`
+			: ist && ist !== "virtio" ? `${bleibt} Sie läuft noch mit VGA: schalte sie aus und wieder ein, dann bekommt sie virtio-vga. Fehlt in Windows der Treiber: ⋮, Werkzeuge, „Bildschirm mitwachsen lassen“.`
+			: m.setup ? `${bleibt} Windows richtet sich noch ein: am Ende des Setups kommt der Grafiktreiber von selbst, danach nimmt sie ${w} × ${h}.`
+			: `${bleibt} In Windows fehlt noch der Grafiktreiber: ⋮, Werkzeuge, „Bildschirm mitwachsen lassen“ installiert ihn.`);
 	}, 5000);
 }
 apps["vm-als-pc"] = () => { const c = cur(); if (c) pcmodus(c); else show(null); };
@@ -2056,6 +2105,7 @@ function windows() {
 			["TPM 2.0", w.tpm ? "ja, ein eigener Chip je VM" : w.swtpm ? "QEMU kann keins anschließen, Windows 11 überspringt die Prüfung" : i.system === "windows" ? "geht mit QEMU unter Windows nicht, Windows 11 überspringt die Prüfung" : "fehlt (sudo apt install swtpm), bis dahin überspringt Windows 11 die Prüfung"],
 			["Secure Boot", w.sicher ? (w.schluessel ? "ja, mit den Schlüsseln von Microsoft" : "ja") : i.accel === "kvm" ? "fehlt (sudo apt install ovmf), bis dahin überspringt Windows 11 die Prüfung" : "geht nur mit KVM, Windows 11 überspringt die Prüfung"],
 			["Treiber", w.treiber ? "virtio-win liegt bereit" : `virtio-win kommt beim ersten Start, einmal ${i.ladbar?.virtio || 840} MB`],
+			["Bild", "so groß wie das Fenster, im Vollbild wie der Monitor: der Grafiktreiber kommt beim Setup mit"],
 			["Grafikkarte", i.wsl || i.system === "windows" ? "durchreichen geht nur, wo Linux selbst auf dem Rechner läuft" : "durchreichen: beim Einrichten oder später unter Bearbeiten"],
 			["CPU-Pinning", "ja, feste Kerne, die schnellsten zuerst"]].flatMap(([k, v]) => [make("dt", "", k), make("dd", "", v)])),
 		make("div", "knoepfe", button(da.length ? "Anderes ISO aussuchen …" : "ISO aussuchen …", () => f.click()), button("Zurück", choose, "leise")));

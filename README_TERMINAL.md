@@ -242,10 +242,19 @@ unter „Eigenes System“ landet auch hier (aeltere wie XP/7 nicht, `ALTWIN`). 
 - virtio fuer Platte und Netz. Die Treiber kommen als CD: **virtio-win** (`TREIBER`, feste Fassung mit selbst gemessener SHA-256,
   Fedora veroeffentlicht fuer das ISO keine), geladen nach `~/glappa-vms/treiber/` vor dem ersten Start (`turbo.hole("virtio")`).
   Beim Installieren liegt dazu eine **Antwort-CD** im Laufwerk (`antwort_cd()`, `ANTWORT`): sie sagt dem Setup nur, wo die Treiber
-  liegen (jeder Laufwerksbuchstabe, den die CD bekommen koennte), und installiert in `specialize` Netz, Ballon & Co. mit `pnputil`.
+  liegen (jeder Laufwerksbuchstabe, den die CD bekommen koennte), und installiert in `specialize` Netz, Ballon & Co. und den
+  Grafiktreiber (`viogpudo`) mit `pnputil`. Dazu legt sie `glappa-treiber.cmd` (`TREIBER_SKRIPT`) als `SetupComplete.cmd` ab: am Ende
+  des Setups, vor der ersten Anmeldung, installiert es still das ganze Treiberpaket von der Treiber-CD (`virtio-win-gt-x64.msi`), mit
+  dem Dienst `VioGpuSrv`, der die Aufloesung jeder neuen Fenstergroesse nachfuehrt (Protokoll: `C:\Windows\Temp\glappa-treiber.log`).
+  Den Dienst gibt es nur mit `ADDLOCAL=ALL`: ohne laesst das Paket sein Feature `FE_viogpudo_service` aus.
   Sprache, Edition, Schluessel, Platte und Konto fragt das Setup wie immer. Der leere Produktschluessel mit `WillShowUI=Always` muss
   drin sein, sonst bricht das Setup mit „<ProductKey> kann nicht gelesen werden“ ab. Gemessen (Dezember 2026, Win11 23H2): Setup
   sieht die virtio-Platte sofort.
+- **Bild:** virtio-vga (wie `<video><model type='virtio'/>`). Mit VGA bliebe Windows bei der Aufloesung der Firmware (1280 x 800),
+  mit dem Grafiktreiber folgt es dem Fenster und im Vollbild dem Monitor. Ein Windows, das schon vorher installiert war, holt den
+  Treiber ueber `⋮`, Werkzeuge, „Bildschirm mitwachsen lassen“ nach (`mitwachsenwin()`): die Seite oeffnet „Ausfuehren“ (Windows+R)
+  und tippt `msiexec` fuer das Treiberpaket, Windows fragt einmal nach. Welche Karte eine laufende VM hat, meldet das Hilfsprogramm
+  (`laufen.vga`), so sagt die Seite auch, wenn sie dafuer einmal aus- und wieder eingeschaltet werden muss.
 - Die Windows-CD fragt „Press any key to boot from CD“ nur ein paar Sekunden: solange die Platte leer ist, drueckt das Hilfsprogramm
   in den ersten 15 s selbst F12 (`anstossen()`), das tut sonst nirgends etwas.
 - Grafikkarte durchreichen und Pinning gehen schon beim Einrichten (Abschnitt Leistung), mit dem Freigabe-Befehl fuer eine freie
@@ -475,7 +484,9 @@ Server-VM behalten im Vollbild die Leiste der Seite, ihr dwm braucht sie.
 - Maus oben an den Rand: Leiste mit Ton, Strg+Alt+Entf, Ausschalten und "Zurueck ins Fenster". Zurueck geht auch mit
   `Strg+Alt+G` oder Esc gedrueckt halten.
 - Am besten gleich so einschalten: dann startet das System in der richtigen Groesse. Gnome, KDE und Cinnamon stellen sich
-  auch spaeter um, Xfce nicht.
+  auch spaeter um, Xfce nicht. Windows stellt sich um, sobald sein Grafiktreiber da ist (Abschnitt Windows 10 und 11); bleibt es
+  kleiner, sagt ein Hinweis, woran es liegt.
+- Im Vollbild hat kein Fenster einen Rahmen: der Rahmen der Fensteransicht bliebe sonst stehen und laege als Linie ueber dem Bild.
 
 ## Symbole in der Leiste
 

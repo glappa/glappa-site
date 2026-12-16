@@ -67,7 +67,9 @@ HYPERV = ('hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-syni
 # vorher keiner kennt, darum jeder in Frage kommende. Ohne die Treiber saehe das Setup die Platte nicht. Der leere Produktschluessel
 # mit WillShowUI=Always muss sein: Gibt es eine Antwortdatei ohne ihn, bricht das Setup mit "<ProductKey> kann nicht gelesen werden"
 # ab, so zeigt es die Seite fuer den Schluessel wie sonst auch. PRUEFUNG: ohne TPM 2.0 oder Secure Boot (Windows als Wirt, kein
-# swtpm) ueberspringt Windows 11 diese Pruefung, wie mit Rufus.
+# swtpm) ueberspringt Windows 11 diese Pruefung, wie mit Rufus. In specialize installiert pnputil die Treiber von der Treiber-CD,
+# auch den Grafiktreiber (viogpudo): schon die erste Anmeldung ist so gross wie das Fenster. Danach legt es TREIBER_SKRIPT als
+# SetupComplete.cmd ab, das am Ende des Setups das ganze Treiberpaket installiert, mit dem Dienst, der die Aufloesung nachfuehrt.
 ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
@@ -93,12 +95,28 @@ ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
   <settings pass="specialize">
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <RunSynchronous>
-        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>cmd /c for %d in (C D E F G H I J K) do @for %n in (NetKVM Balloon vioserial viorng vioinput pvpanic qemufwcfg) do @for %v in (w10 w11) do @if exist %d:\\%n\\%v\\amd64 pnputil /add-driver %d:\\%n\\%v\\amd64\\*.inf /install</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>cmd /c for %d in (C D E F G H I J K) do @for %n in (NetKVM Balloon vioserial viorng vioinput pvpanic qemufwcfg viogpudo) do @for %v in (w10 w11) do @if exist %d:\\%n\\%v\\amd64 pnputil /add-driver %d:\\%n\\%v\\amd64\\*.inf /install</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c mkdir %WINDIR%\\Setup\\Scripts 2&gt;nul &amp; for %d in (C D E F G H I J K) do @if exist %d:\\glappa-treiber.cmd copy /y %d:\\glappa-treiber.cmd %WINDIR%\\Setup\\Scripts\\SetupComplete.cmd</Path></RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>
 </unattend>
 '''
+# Liegt mit auf der Antwort-CD und wird zu SetupComplete.cmd: das startet Windows einmal am Ende des Setups, vor der ersten Anmeldung,
+# als SYSTEM. Es installiert das Treiberpaket von der Treiber-CD still (dasselbe wie virtio-win-guest-tools.exe ohne den Gast-Agenten):
+# alle virtio-Treiber, den Ballon-Dienst und den Grafiktreiber mit seinem Dienst (VioGpuSrv, vgpusrv.exe), der die Aufloesung der
+# Groesse des Fensters nachfuehrt. Den Dienst installiert das Paket nur mit ADDLOCAL=ALL (Feature FE_viogpudo_service ist sonst aus,
+# gemessen mit 0.1.302). Bei einem OEM-Produktschluessel laesst Windows SetupComplete.cmd aus, dann bleibt die Treiber-CD im Laufwerk.
+TREIBER_SKRIPT = '''@echo off
+rem Glappa: die Treiber von der virtio-win-CD, einmal am Ende des Setups
+for %%d in (C D E F G H I J K L M) do (
+  if exist %%d:\\virtio-win-gt-x64.msi (
+    msiexec /i %%d:\\virtio-win-gt-x64.msi /qn /norestart ADDLOCAL=ALL /l*v %WINDIR%\\Temp\\glappa-treiber.log
+    goto fertig
+  )
+)
+:fertig
+'''.replace('\n', '\r\n')
 PRUEFUNG = '''
       <RunSynchronous>{befehle}
       </RunSynchronous>'''
@@ -785,7 +803,8 @@ class Turbo:
         for z in (r.stdout or '').splitlines():
             m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
-                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z}
+                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
+                                       'vga': 'virtio' if 'virtio-vga' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else ''}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
                     self.zaehlen(vm, m[1])
                 if 'id=netz' in z:                  # der Filter genauso. VMs von vor der Abschottung bekommen ihn im Betrieb
@@ -966,13 +985,14 @@ class Turbo:
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
-                               'pins': vm.get('pins', []), 'durch': vm.get('durch', '')} for i, vm in self.vms.items()},
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', '')} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
-                'werkzeuge': 4,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
+                'werkzeuge': 5,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
                 **self.start_art(),                    # 4 Windows 10/11 (Profil windows: TPM, Secure Boot, Treiber-CD), Pinning unter Windows
+                                                       # 5 Windows mit virtio-vga, Grafiktreiber und Treiberpaket schon beim Setup
                 'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
@@ -1211,7 +1231,8 @@ class Turbo:
             eigen = self.eigenes()
             # Die Hardware, wie man sie im Blatt "Bearbeiten" einstellt (d['hw']). Was fehlt, kommt vom Profil: neue Linux
             # virtio (am schnellsten), Windows 10/11 virtio mit Treiber-CD, aeltere Windows-VMs SATA, eine Intel-Netzkarte und VGA wie
-            # ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE.
+            # ein gewoehnlicher PC, 32 Bit ein alter PC mit IDE. Windows 10/11 bekommt virtio-vga: mit VGA bliebe es bei der Aufloesung
+            # der Firmware (1280 x 800), mit dem Grafiktreiber von der Treiber-CD (Antwort-CD) folgt es dem Fenster.
             hw, kompat, win = (d['hw'] if isinstance(d.get('hw'), dict) else {}), d.get('profil') == 'kompatibel', d.get('profil') == 'windows' and not v and not weg
             wf = self.win_faehig() if win else {}
             def wahl(name, erlaubt, vorgabe):
@@ -1219,7 +1240,7 @@ class Turbo:
             chip = 'q35' if v or weg or win else wahl('chip', ('q35', 'pc'), 'pc' if alt else 'q35')
             bus = 'virtio' if v or weg else wahl('bus', ('virtio', 'sata', 'ide'), 'ide' if alt else 'sata' if kompat else 'virtio')
             # ohne Bild ('aus') nur mit durchgereichter Karte: dann kommt es nur an ihrem Anschluss, wie <video none> bei libvirt
-            vga = 'virtio' if v or weg else wahl('vga', ('virtio', 'std', 'cirrus', 'vmware', *(['aus'] if hw.get('durch') else [])), 'std' if alt or kompat or win else 'virtio')
+            vga = 'virtio' if v or weg else wahl('vga', ('virtio', 'std', 'cirrus', 'vmware', *(['aus'] if hw.get('durch') else [])), 'std' if alt or kompat else 'virtio')
             nic = 'virtio' if weg else wahl('nic', ('virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3', 'aus'), 'rtl8139' if alt else 'e1000' if kompat else 'virtio')
             usb = wahl('usb', ('xhci', 'ehci', 'uhci', 'aus'), 'uhci' if alt else 'xhci')
             maus = 'ps2' if usb == 'aus' else wahl('maus', ('tablet', 'ps2'), 'tablet')
@@ -1366,7 +1387,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch}
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga}
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)
                 self.zaehlen(self.vms[i], i)
@@ -1548,13 +1569,16 @@ class Turbo:
         eintraege = ''.join(f'\n        <PathAndCredentials wcm:action="add" wcm:keyValue="{n}"><Path>{p}</Path></PathAndCredentials>' for n, p in enumerate(pfade, 1))
         befehle = ''.join(f'\n        <RunSynchronousCommand wcm:action="add"><Order>{n}</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f</Path>'
                           '</RunSynchronousCommand>' for n, k in enumerate(pruefen, 1))
-        xml, cd = w.p(f'.{i}.antwort.xml'), w.p(f'.{i}.antwort.iso')
+        xml, skript, cd = w.p(f'.{i}.antwort.xml'), w.p(f'.{i}.treiber.cmd'), w.p(f'.{i}.antwort.iso')
         with open(xml, 'w', encoding='utf-8') as f:
             f.write(ANTWORT.format(pfade=eintraege, pruefung=PRUEFUNG.format(befehle=befehle) if pruefen else ''))
+        with open(skript, 'w', encoding='ascii', newline='') as f:
+            f.write(TREIBER_SKRIPT)
         try:
-            cd_abbild(cd, [('autounattend.xml', xml)])
+            cd_abbild(cd, [('autounattend.xml', xml), ('glappa-treiber.cmd', skript)])
         finally:
             os.remove(xml)
+            os.remove(skript)
         return w.q(f'.{i}.antwort.iso')
 
     def anstossen(self, vm):

@@ -186,8 +186,9 @@ export function focus(c) {
 }
 
 /* Schwebt ein Fenster dieser Seite, bekommt es Titelleiste und Griffe (rahmen.js). Eine VM, deren dwm hier
- * mitmacht, hat das je Fenster selbst (vm.js). */
-const schwebt = c => visible(c) && !c.durchsichtig && (c.floating || !layout()[1]);
+ * mitmacht, hat das je Fenster selbst (vm.js). Als PC (alspc) hat keins einen Rahmen: der bliebe sonst dort stehen,
+ * wo das Fenster vorher war, und laege als leuchtende Linie quer ueber dem Bild. */
+const schwebt = c => visible(c) && !c.durchsichtig && (c.floating || !layout()[1]) && !pc?.c;
 function raender() {
 	for (const c of clients) {
 		if (!schwebt(c)) { c.fr?.weg(); c.fr = null; continue; }
@@ -220,7 +221,8 @@ function arrange() {
 	if (pc?.c) {                              /* eine VM als PC: nur sie, und sie bekommt alles */
 		for (const c of clients) c.el.hidden = c !== pc.c;
 		leer.hidden = true;
-		return resize(pc.c, 0, 0, screen.clientWidth, screen.clientHeight);
+		resize(pc.c, 0, 0, screen.clientWidth, screen.clientHeight);
+		return raender();
 	}
 	for (const c of clients) c.el.hidden = !visible(c);
 	if (layout()[1]) layout()[1]();
