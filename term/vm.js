@@ -578,7 +578,7 @@ function hilfebox(d, weiter) {
 const hilfefehler = d => Object.assign(new Error(`Fehler ${d.k}: ${d.titel}`), { hilfe: d });
 
 /* ── Nutzungsbedingungen: einmal zustimmen, bevor man VMs benutzt. Neue Fassung: nochmal ── */
-const BEDINGUNGEN = "2026-12-15";
+const BEDINGUNGEN = "2026-12-16";
 const zugestimmt = () => localStorage.getItem("glappaVmBedingungen") === BEDINGUNGEN;
 function zustimmen(weiter) {
 	const haken = Object.assign(make("input", ""), { type: "checkbox" }), punkt = t => make("li", "", t);
@@ -591,7 +591,7 @@ function zustimmen(weiter) {
 	sheet("NUTZUNGSBEDINGUNGEN", "Bevor du VMs benutzt, das Wichtigste in Kürze:",
 		make("ul", "bedingungen",
 			punkt("Kostenlos und ohne Gewähr: Es gibt keine Garantie, dass alles funktioniert oder immer verfügbar ist."),
-			punkt("Deine VMs und alles darin gehören dir, und du bist dafür verantwortlich. Mach Sicherungen: Geht eine VM kaputt oder werden Daten gelöscht, haften wir nur bei Vorsatz und grober Fahrlässigkeit."),
+			punkt("Deine VMs und alles darin gehören dir, und du bist dafür verantwortlich. Benutzung auf eigenes Risiko, mach Sicherungen: Für kaputte VMs und verlorene Daten haften wir nicht, außer wo das Gesetz es zwingend vorschreibt (Vorsatz, grobe Fahrlässigkeit)."),
 			punkt("Nur rechtmäßig benutzen. Für Betriebssysteme und Programme in den VMs brauchst du die nötigen Lizenzen (etwa für Windows)."),
 			punkt("Das Hilfsprogramm läuft auf deinem PC. Einstellungen wie Grafikkarte durchreichen, CPU-Pinning oder das Freigabe-Skript ändern dein System: auf eigenes Risiko."),
 			punkt("Deine VMs liegen nur auf deinem PC, nicht bei uns.")),
