@@ -856,7 +856,7 @@ async function editfast(c, auf = "Allgemein") {
 				make("br"), klein(basis ? T("Glappa-Linux schreibt dann seine Konsole hinein, gut zur Fehlersuche.") : T("Was das System auf COM1 (ttyS0) ausgibt, etwa mit console=ttyS0.")), nachher] : ["COM1", T("keine")]),
 		Schnappschüsse: bleibt ? [make("h4", "", T("Schnappschüsse")), make("div", "bilder", klein(T("Frage das Hilfsprogramm …")))] : teil(T("Schnappschüsse"), ["", T("Diese VM behält nichts, also gibt es auch keine Schnappschüsse.")]),
 		Speicherort: teil(T("Speicherort"),
-			[T("Wo"), T("auf deinem PC, auf keinem Server")],
+			[T("Wo"), T("nur auf deinem PC")],
 			!c.fluechtig && [T("Platte"), make("code", "", i.ordner + sep + c.id + ".qcow2")],
 			c.iso && ["CD", make("code", "", i.ordner + sep + "iso" + sep + c.iso)],
 			hw.firmware === "uefi" && ["UEFI-Variablen", make("code", "", i.ordner + sep + c.id + ".efivars")],
@@ -1232,7 +1232,7 @@ async function edit(c) {
 			mac && [T("MAC-Adresse"), mac],
 			lanip && [T("Im lokalen Netz"), lanip, ...(ports.length ? [klein(T(" Ports: ") + ports.map(p => p.replace(":", " → ")).join(", "))] : [])]),
 		...teil(T("Speicherort"),
-			[T("Wo"), fluechtig ? T("nirgends, nur im Arbeitsspeicher dieses Tabs") : T("im Browser auf diesem Gerät, auf keinem Server")],
+			[T("Wo"), fluechtig ? T("nirgends, nur im Arbeitsspeicher dieses Tabs") : T("nur im Browser auf diesem Gerät")],
 			!fluechtig && [T("Datenbank"), T`IndexedDB „glappa-vm${c.id && "-" + c.id}“ von ${location.origin}`],
 			!fluechtig && [T("Ordner"), make("code", "", ordner()), klein(T(" (üblicher Ort, <Profil> ist dein Browser-Profil)"))],
 			!q && !own && [T("System-Abbild"), T("Cache „glappa-vm“, alle Glappa-VMs teilen es")],
@@ -1311,7 +1311,7 @@ function choose() {
 	wahl.append(imbrowser, make("footer", "", T("Hast du eine gesicherte VM? "), button(T("Sicherung laden …"), restore, "leise")));
 	zeige(turbo.jetzt);
 	warten(wahl, zeige);
-	sheet(T("NEUE VM"), T("Such dir ein System aus. Alles bleibt auf deinem Rechner, auf keinem Server."), wahl);
+	sheet(T("NEUE VM"), T("Such dir ein System aus. Alles bleibt auf deinem Rechner."), wahl);
 }
 /* Solange dieses Blatt zu sehen ist, alle 2 s nach dem Hilfsprogramm sehen: startet man es, geht es von selbst weiter */
 async function warten(box, fn) {
