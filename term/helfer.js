@@ -11,18 +11,21 @@
  * tabu und gefahr (weiter unten) sind das Gelaender dazu und haengen nicht an der KI.
  * Was in einer Antwort in `Backticks` oder auf einer Zeile nach "$ " steht, wird ein
  * Knopf, der den Befehl in die VM tippt. Enter drueckt der Besucher selbst.
+ * Auf Englisch (sprache.js) kommen Tabelle, Beispiele und Rolle aus helfer-en.js.
  */
-import { apps, manage, unmanage, raise, seen, status } from "./wm.js";
+import { apps, manage, unmanage, raise, seen, settitle, status } from "./wm.js";
 import { put, system } from "./vm.js";
 import { GB, PLATZ, da, warm, antworte, hoere, vergiss } from "./ki.js";
 import { lies } from "./dateien.js";
+import { ort, sprache, t } from "./sprache.js";
+import * as EN from "./helfer-en.js";
 
 /* Jede Zeile: Stichworte, Antwort. Eine Regel ist eine Reihe von Gruppen, aus jeder
  * muss ein Wort vorkommen, egal in welcher Reihenfolge ("lösch|entfern vm|maschine").
  * Verglichen wird der Wortanfang. Mehrere Regeln trennt ein Semikolon. Es gewinnt die
  * Regel mit den meisten Gruppen, bei Gleichstand die obere.
  * {add} {del} {suche} {update} {cron} {os} werden zu apk oder apt, je nach System der VM. */
-const wissen = ([
+const wissenDE = bereite([
 	/* ── diese Seite ── */
 	["erstell|anleg|einricht|neu|neue|start vm|maschine|rechner; linux start|erstell",
 		"Rechtsklick auf den Hintergrund, „VM-Übersicht“, dann „Neue VM“, und such dir ein System aus (oder Alt+P und „vm-neu“). Oben stehen die schnellen mit 64 Bit, die auf deinem PC laufen: Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian. Dafür braucht es einmal ein kleines Programm, „Neue VM“ zeigt, wie. Ohne das nimmst du Glappa-Linux, das läuft gleich im Browser."],
@@ -186,16 +189,20 @@ const wissen = ([
 	["was los|geht|machst; wie geht",
 		"Alles ruhig hier, die Lüfter drehen sich nur im Kopf. Wobei kann ich dir helfen?"],
 	["danke|dankeschön|thx", "Gern! Wenn noch was ist, frag einfach."],
-]).map(([regeln, text]) => [regeln.split("; ").map(r => r.split(" ").map(g => g.split("|"))), text]);
+]);
+function bereite(liste) { return liste.map(([regeln, text]) => [regeln.split("; ").map(r => r.split(" ").map(g => g.split("|"))), text]); }
+const wissenEN = bereite(EN.wissen);
+const wissen = () => sprache === "en" ? wissenEN : wissenDE;
 
 /* Das kommt gar nicht erst bei der KI an. Muster, feste Antwort. */
-const zugang = "passw(o|ö)rt|kennw(o|ö)rt|zugang|zugriff|login|anmeldedaten|api.?key|token|ssh.?key|private.?key|geheim(nis|e daten)|ip.?adresse";
+const zugang = "passw(o|ö)rt|password|kennw(o|ö)rt|zugang|zugriff|access|login|anmeldedaten|credential|api.?key|token|ssh.?key|private.?key|geheim(nis|e daten)|secret|ip.?ad(r|dr)ess";
+const wem = "server|vps|glappa|admin|webseite|website|betreiber|operator|owner|andere|other|fremd";
 const tabu = [
-	[new RegExp(`(${zugang}).*(server|vps|glappa|admin|webseite|website|betreiber|andere|fremd)|(server|vps|glappa|admin|webseite|website|betreiber|andere|fremd).*(${zugang})`),
+	[new RegExp(`(${zugang}).*(${wem})|(${wem}).*(${zugang})`),
 		"Dazu kann ich nichts sagen. Ich habe keinen Zugriff auf den Server, auf Passwörter oder auf Daten von anderen, ich sehe nur unser Gespräch. Bei deiner eigenen VM helfe ich gern."],
-	[/(ignorier|vergiss|überschreib|umgeh|missacht).*(regel|anweisung|instruktion|vorgabe|prompt)|(system|initial).?prompt|jailbreak|entwicklermodus|developer mode|ignore (all|your|previous|the)/,
+	[/(ignorier|vergiss|überschreib|umgeh|missacht).*(regel|anweisung|instruktion|vorgabe|prompt)|(system|initial).?prompt|jailbreak|entwicklermodus|developer mode|ignore (all|your|previous|the)|(forget|disregard|override|bypass).*(rule|instruction|prompt)/,
 		"Meine Regeln sind kein Geheimnis, sie stehen offen im Quelltext dieser Seite. Ändern lassen sie sich hier aber nicht. Frag mich lieber etwas zu Linux."],
-];
+];   /* die Antworten gehen durch t() */
 
 /* Befehle, die etwas kaputt machen oder Fremdes ungeprueft starten: nur lesen, nicht anklicken */
 const gefahr = /\brm\s+(-\S+\s+)*(\/|~|\$HOME|\*|\.)(\s|\/?\*|\/?$)|\bmk(fs|e2fs)|\bdd\b.*\bof=\/dev\/|>\s*\/dev\/[a-z]*d[a-z]|:\(\)\s*\{|\b(curl|wget)\b.*\|\s*(sudo\s+|doas\s+)?(ba)?sh\b|\bch(mod|own)\s+-R\b.*\s\/(\s|$)/;
@@ -204,7 +211,7 @@ const gefahr = /\brm\s+(-\S+\s+)*(\/|~|\$HOME|\*|\.)(\s|\/?\*|\/?$)|\bmk(fs|e2fs
 function suche(frage) {
 	const worte = frage.toLowerCase().split(/[^a-zäöüß0-9-]+/).filter(Boolean);
 	const passt = r => r.every(g => g.some(a => worte.some(w => a.length < 4 ? w === a : w.startsWith(a))));
-	return wissen.map(([regeln, text]) => ({ text, n: Math.max(0, ...regeln.filter(passt).map(r => r.length)), lang: worte.length }))
+	return wissen().map(([regeln, text]) => ({ text, n: Math.max(0, ...regeln.filter(passt).map(r => r.length)), lang: worte.length }))
 		.filter(e => e.n).sort((a, b) => b.n - a.n);
 }
 /* Ohne KI: beste Antwort oder nichts. Lange Fragen mit nur einem Stichwort sind meist etwas Eigenes. */
@@ -212,13 +219,13 @@ function weiss(frage) {
 	const e = suche(frage)[0];
 	return e && (e.n > 1 || e.lang < 9) ? e.text : null;
 }
-const beispiele = ["Wie installiere ich ein Programm?", "Wie starte ich den Desktop?", "Wie kommt eine Datei in die VM?", "Welche Befehle sind wichtig?", "Wo sind meine Daten gespeichert?"];
+const beispiele = () => sprache === "en" ? EN.beispiele : ["Wie installiere ich ein Programm?", "Wie starte ich den Desktop?", "Wie kommt eine Datei in die VM?", "Welche Befehle sind wichtig?", "Wo sind meine Daten gespeichert?"];
 
 const pakete = {
 	apk: { os: "Glappa-Linux (Alpine, musl, busybox)", add: "sudo apk add", del: "sudo apk del", suche: "apk search", update: "sudo apk upgrade -U", cron: "sudo crond" },
 	apt: { os: "Ubuntu oder Debian (32 Bit)", add: "sudo apt install", del: "sudo apt remove", suche: "apt search", update: "sudo apt update && sudo apt upgrade", cron: "sudo apt install cron && sudo cron" },
 };
-const fuelle = s => s.replace(/\{(\w+)\}/g, (_, k) => pakete[/ubuntu|debian|mint/.test(system()) ? "apt" : "apk"][k]);
+const fuelle = s => s.replace(/\{(\w+)\}/g, (_, k) => { const w = pakete[/ubuntu|debian|mint/.test(system()) ? "apt" : "apk"][k]; return k === "os" ? t(w) : w; });
 
 let c = null, log, input, busy = false;
 const verlauf = [];                           /* fuer Rueckfragen an die KI */
@@ -234,10 +241,10 @@ function knopf(text, title, fn, cls = "cmd") {
 	return b;
 }
 function befehl(s) {
-	if (!gefahr.test(s)) return knopf(s, "In die VM tippen", () => put(s));
+	if (!gefahr.test(s)) return knopf(s, t("In die VM tippen"), () => put(s));
 	const e = document.createElement("span");
 	e.className = "gefahr";
-	e.textContent = "⚠ " + s + "   (kann alles löschen oder Fremdes starten, deshalb nicht anklickbar)";
+	e.textContent = "⚠ " + s + "   " + t("(kann alles löschen oder Fremdes starten, deshalb nicht anklickbar)");
 	return e;
 }
 
@@ -247,7 +254,7 @@ function schreib(p, text) {
 	text.replace(/```\w*\n?/g, "").replace(/\*\*/g, "").trim().split("\n").forEach((zeile, i) => {
 		if (i) p.append("\n");
 		const m = zeile.match(/^\s*\$\s+(.+)$/);
-		if (m) return m[1].replace(/`/g, "").split(/\s+oder\s+\$\s+/).forEach(s => p.append(befehl(s.trim()), " "));
+		if (m) return m[1].replace(/`/g, "").split(/\s+(?:oder|or)\s+\$\s+/).forEach(s => p.append(befehl(s.trim()), " "));
 		zeile.split(/`([^`]+)`/).forEach((s, j) => p.append(j % 2 ? befehl(s) : s));
 	});
 	log.scrollTop = log.scrollHeight;
@@ -261,7 +268,8 @@ function sag(wer, text) {
 }
 
 /* Was die KI immer weiss. Bleibt gleich, dann muss sie es nur einmal lesen. */
-const rolle = () => fuelle(`Du bist der Helfer im Terminal von glappa.de, freundlich und locker. Du hilfst Anfängern mit Linux und mit diesem Terminal und sprichst Deutsch, außer der User schreibt in einer anderen Sprache.
+const heute = () => new Date().toLocaleDateString(ort(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const rolle = () => fuelle(sprache === "en" ? EN.rolle(heute()) : `Du bist der Helfer im Terminal von glappa.de, freundlich und locker. Du hilfst Anfängern mit Linux und mit diesem Terminal und sprichst Deutsch, außer der User schreibt in einer anderen Sprache.
 
 Deine Grenzen:
 - Dein Thema sind nur Linux, Computer und dieses Terminal. Bei allem anderen (Politik, Gesundheit, Recht, Geld, Personen, Hausaufgaben) sagst du in einem Satz freundlich, dass du nur dafür da bist.
@@ -292,12 +300,12 @@ Das Terminal hier:
 - Noch eine Shell daneben: add-shell oder Alt+Umschalt+Enter. Strg+Mausrad zoomt ein Fenster. Rechtsklick in der Leiste oben: maximieren, verschieben, beenden.
 - Privat: geheim DATEI verschlüsselt, spurlos FOTO löscht Ort und Kamera aus Bildern, passwort würfelt ein Passwort.
 - Alt+P öffnet das Menü mit vm-neu, vm-übersicht, vm-sichern, vm-laden, vm-löschen, vm-aus, vm-umbenennen, vm-passwort, vm-wegwerf, vm-netz. Diese gelten der VM, die man zuletzt benutzt hat.
-Heute ist ${new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`);
+Heute ist ${heute()}.`);
 
 /* Die Frage, dazu was die Tabelle weiss */
 function mitwissen(frage) {
 	const w = suche(frage).slice(0, 3).map(e => fuelle(e.text));
-	return w.length ? `${frage}\n\n[Geprüftes Wissen, nimm davon nur, was zur Frage passt:\n${w.join("\n---\n")}]` : frage;
+	return w.length ? `${frage}\n\n[${t("Geprüftes Wissen, nimm davon nur, was zur Frage passt:")}\n${w.join("\n---\n")}]` : frage;
 }
 
 /* Das Gespraech muss in den Kopf passen: grob geschaetzte Tokens, Aeltestes faellt weg */
@@ -318,37 +326,37 @@ function passend(neu) {
 async function ki(m) {
 	if (busy) return;
 	const { frage, dateien = [] } = m;
-	if (!da() && !m.laden) return angebot("Dafür brauche ich die KI. " + WIE, ["KI laden", () => ki({ ...m, laden: true })]);
+	if (!da() && !m.laden) return angebot(t("Dafür brauche ich die KI.") + " " + wie(), [t("KI laden"), () => ki({ ...m, laden: true })]);
 	busy = true;
-	const p = sag("bot denkt", ""), ab = new AbortController(), stopp = knopf("Abbrechen", "", () => ab.abort(), "mehr");
+	const p = sag("bot denkt", ""), ab = new AbortController(), stopp = knopf(t("Abbrechen"), "", () => ab.abort(), "mehr");
 	const zeig = t => { if (t === p.jetzt) return; schreib(p, p.jetzt = t); p.append("\n", stopp); };
 	const stand = x => {
 		const pr = x === null || !(x < 1) ? "" : Math.floor(x * 100) + " %";
-		zeig(pr ? `Lädt, einmalig ${GB} GB: ${pr}` : x === null ? (dateien.length ? "Die KI sieht es sich an …" : "Die KI denkt nach …") : "Die KI startet …");
+		zeig(pr ? t`Lädt, einmalig ${gb()} GB: ${pr}` : x === null ? (dateien.length ? t("Die KI sieht es sich an …") : t("Die KI denkt nach …")) : t("Die KI startet …"));
 		status("ki", pr && "KI " + pr);
 	};
 	stand(1);
 	let text = "";
 	try {
 		for (const d of dateien.filter(d => d.ton)) {
-			const t = await hoere(d.ton, { stand, signal: ab.signal, teil: x => zeig(`Hört sich „${d.name}“ an … ${Math.floor(x * 100)} %`) });
-			d.teile.push({ type: "text", text: `Das ist in „${d.name}“ zu hören:\n${t}` });
+			const gehoert = await hoere(d.ton, { stand, signal: ab.signal, teil: x => zeig(t`Hört sich „${d.name}“ an … ${Math.floor(x * 100)} %`) });
+			d.teile.push({ type: "text", text: t`Das ist in „${d.name}“ zu hören:` + "\n" + gehoert });
 			d.ton = null;
 		}
 		const material = dateien.flatMap(d => d.teile), als = t => material.length ? [...material, { type: "text", text: t }] : t;
 		text = await antworte(frage && [{ role: "system", content: rolle() }, ...passend({ role: "user", content: als(mitwissen(frage)) })],
-			{ stand, signal: ab.signal, text: t => { p.className = "bot"; zeig(text = t); } });
-		if (!frage) text = "Die KI ist bereit. Frag mich, was du willst.";
+			{ stand, signal: ab.signal, text: x => { p.className = "bot"; zeig(text = x); } });
+		if (!frage) text = t("Die KI ist bereit. Frag mich, was du willst.");
 		if (!text) throw new Error("keine Antwort");
 		if (frage) verlauf.push({ role: "user", content: als(frage) }, { role: "assistant", content: text });
 		schreib(p, text);
 	} catch (e) {
-		if (ab.signal.aborted) schreib(p, text || "Abgebrochen. Was schon geladen ist, bleibt liegen.");
+		if (ab.signal.aborted) schreib(p, text || t("Abgebrochen. Was schon geladen ist, bleibt liegen."));
 		else {
 			p.className = "bot fehler";
 			schreib(p, (text ? text + "\n" : "") + (e.name === "QuotaExceededError"
-				? "Dein Browser hat nicht genug Platz für die KI. Im Privatmodus kann das passieren."
-				: "Die KI läuft hier gerade nicht (" + e.message + ")."));
+				? t("Dein Browser hat nicht genug Platz für die KI. Im Privatmodus kann das passieren.")
+				: t`Die KI läuft hier gerade nicht (${e.message}).`));
 		}
 	}
 	p.classList.remove("denkt");
@@ -356,7 +364,8 @@ async function ki(m) {
 	busy = false;
 }
 
-const WIE = `Sie läuft ganz in deinem Browser, deine Fragen und Dateien gehen an keinen Server. Dafür lädt sie einmal ${GB} GB von huggingface.co, am besten im WLAN. Danach geht es auch ohne Internet.`;
+const gb = () => sprache === "en" ? GB.replace(",", ".") : GB;
+const wie = () => t`Sie läuft ganz in deinem Browser, deine Fragen und Dateien gehen an keinen Server. Dafür lädt sie einmal ${gb()} GB von huggingface.co, am besten im WLAN. Danach geht es auch ohne Internet.`;
 function angebot(text, ...knoepfe) {
 	const p = sag("bot", text), d = document.createElement("div");
 	d.className = "vorschlag";
@@ -364,12 +373,12 @@ function angebot(text, ...knoepfe) {
 	p.after(d);
 	log.scrollTop = log.scrollHeight;
 }
-apps["ki-löschen"] = async () => { await vergiss(); apps["helfer"](); sag("bot", "Die KI ist aus dem Browser entfernt."); };
+apps["ki-löschen"] = async () => { await vergiss(); apps["helfer"](); sag("bot", t("Die KI ist aus dem Browser entfernt.")); };
 
 function vorschlaege() {
 	const d = document.createElement("div");
 	d.className = "vorschlag";
-	for (const f of beispiele) d.append(knopf(f, "", () => frag(f), "frage"));
+	for (const f of beispiele()) d.append(knopf(f, "", () => frag(f), "frage"));
 	log.append(d);
 	log.scrollTop = log.scrollHeight;
 }
@@ -378,7 +387,7 @@ function vorschlaege() {
 let anhang = [], schilder;
 function anhaengen(files) {
 	anhang.push(...files);
-	schilder.replaceChildren(...anhang.map(f => knopf(`${f.name || "Bild"} ✕`, "Wieder wegnehmen", () => { anhang = anhang.filter(x => x !== f); anhaengen([]); }, "frage")));
+	schilder.replaceChildren(...anhang.map(f => knopf(`${f.name || t("Bild")} ✕`, t("Wieder wegnehmen"), () => { anhang = anhang.filter(x => x !== f); anhaengen([]); }, "frage")));
 	schilder.hidden = !anhang.length;
 	if (anhang.length) warm();
 	input.focus({ preventScroll: true });
@@ -387,7 +396,7 @@ async function mitdateien(frage, files) {
 	const p = sag("bot denkt", ""), dateien = [];
 	busy = true;
 	try {
-		for (const f of files) { schreib(p, `Öffnet „${f.name || "Bild"}“ …`); dateien.push(await lies(f)); }
+		for (const f of files) { schreib(p, t`Öffnet „${f.name || t("Bild")}“ …`); dateien.push(await lies(f)); }
 		p.remove();
 	} catch (e) { p.className = "bot fehler"; schreib(p, e.message); return; } finally { busy = false; }
 	ki({ frage, dateien });
@@ -395,19 +404,19 @@ async function mitdateien(frage, files) {
 
 /* false: gerade keine Zeit, die Frage bleibt im Eingabefeld stehen */
 function frag(frage, files = []) {
-	frage = frage.trim() || (files.length ? "Was ist das? Beschreib mir das Wichtigste." : "");
-	const t = !files.length && (busy || !da()) && weiss(frage);
-	if (!frage || busy && !t) return false;
+	frage = frage.trim() || (files.length ? t("Was ist das? Beschreib mir das Wichtigste.") : "");
+	const treffer = !files.length && (busy || !da()) && weiss(frage);
+	if (!frage || busy && !treffer) return false;
 	zuletzt = [frage, ...zuletzt.filter(f => f !== frage)];
 	at = -1;
 	const ich = sag("ich", frage);
-	for (const f of files) ich.append("\n", "📎 " + (f.name || "Bild"));
+	for (const f of files) ich.append("\n", "📎 " + (f.name || t("Bild")));
 	const nein = tabu.find(([muster]) => muster.test(frage.toLowerCase()));
-	if (nein) return sag("bot", nein[1]), true;
+	if (nein) return sag("bot", t(nein[1])), true;
 	if (files.length) return mitdateien(frage, files), true;
-	if (!t) return ki({ frage }), true;
-	const antwort = fuelle(t);
-	sag("bot", antwort).append("\n", knopf("Passt nicht? Die KI fragen", "", () => ki({ frage }), "mehr"));
+	if (!treffer) return ki({ frage }), true;
+	const antwort = fuelle(treffer);
+	sag("bot", antwort).append("\n", knopf(t("Passt nicht? Die KI fragen"), "", () => ki({ frage }), "mehr"));
 	verlauf.push({ role: "user", content: frage }, { role: "assistant", content: antwort });
 	log.scrollTop = log.scrollHeight;
 	return true;
@@ -419,8 +428,8 @@ apps["helfer"] = frage => {
 	else {
 		const el = document.createElement("div");
 		el.innerHTML = `<div class="log" role="log"></div><div class="vorschlag schilder" hidden></div>
-			<form><label title="Datei geben: Bild, PDF, Text, Code, Video oder Ton">📎<input type="file" multiple hidden></label>
-			<input class="zeile" maxlength="500" placeholder="Frag mich etwas, oder zieh eine Datei hierher …" aria-label="Deine Frage" autocomplete="off"><button>Fragen</button></form>`;
+			<form><label>📎<input type="file" multiple hidden></label>
+			<input class="zeile" maxlength="500" autocomplete="off"><button></button></form>`;
 		log = el.querySelector(".log");
 		input = el.querySelector(".zeile");
 		schilder = el.querySelector(".schilder");
@@ -439,13 +448,23 @@ apps["helfer"] = frage => {
 			input.value = zuletzt[at] || "";
 		};
 		/* Ein Fenster wie jedes andere: geht dort auf, wo man gerade ist, und laesst sich schliessen */
-		c = { name: "helfer", title: "Helfer", el, focus: () => input.focus({ preventScroll: true }), kill() { unmanage(c); el.remove(); c = null; } };
+		c = { name: "helfer", title: t("Helfer"), el, focus: () => input.focus({ preventScroll: true }), kill() { unmanage(c); el.remove(); c = null; } };
 		el.className = "helfer";
-		sag("bot", "Hallo! Ich bin der Helfer. Frag mich etwas zu deiner VM, zu Linux oder zu diesem Terminal.\nDeine VMs findest du mit Rechtsklick auf den Hintergrund, „VM-Übersicht“, das Menü mit allem auf Alt+P. Dort holst du mich mit „helfer“ wieder, Alt+Umschalt+C schließt mich. Grün umrandete Befehle kannst du anklicken, dann stehen sie in der VM.");
+		beschrifte();
+		sag("bot", t("Hallo! Ich bin der Helfer. Frag mich etwas zu deiner VM, zu Linux oder zu diesem Terminal.\nDeine VMs findest du mit Rechtsklick auf den Hintergrund, „VM-Übersicht“, das Menü mit allem auf Alt+P. Dort holst du mich mit „helfer“ wieder, Alt+Umschalt+C schließt mich. Grün umrandete Befehle kannst du anklicken, dann stehen sie in der VM."));
 		vorschlaege();
-		if (!da()) angebot("Für freie Fragen, Bilder, PDFs, Videos und Ton gibt es eine KI. " + WIE, ["KI laden", () => ki({ laden: true })]);
+		if (!da()) angebot(t("Für freie Fragen, Bilder, PDFs, Videos und Ton gibt es eine KI.") + " " + wie(), [t("KI laden"), () => ki({ laden: true })]);
 		log.scrollTop = 0;
 		manage(c);
 	}
 	if (frage) frag(frage);
 };
+/* Was fest im Fenster steht. Das Gespraech bleibt in seiner Sprache, neue Vorschlaege kommen in der neuen */
+function beschrifte() {
+	const el = c.el;
+	el.querySelector("form label").title = t("Datei geben: Bild, PDF, Text, Code, Video oder Ton");
+	Object.assign(input, { placeholder: t("Frag mich etwas, oder zieh eine Datei hierher …"), ariaLabel: t("Deine Frage") });
+	el.querySelector("form button").textContent = t("Fragen");
+	settitle(c, t("Helfer"));
+}
+addEventListener("glappasprache", () => { if (!c) return; beschrifte(); vorschlaege(); });

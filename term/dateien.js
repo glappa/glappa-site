@@ -5,14 +5,15 @@
  * (Text, Bild), ton sind WAV-Stuecke, die erst noch jemand anhoeren muss (hoere()).
  */
 import { zerlege, grafikkarte } from "./ki.js";
+import { t } from "./sprache.js";
 
 const KANTE = 1024;                           /* laengste Seite eines Bildes */
 const TEXT = 24000;                           /* Zeichen, mehr passt nicht ins Gespraech */
 const MINUTEN = 10;                           /* so viel Ton wird angehoert */
 const SEITEN = 30;                            /* so viele PDF-Seiten werden gelesen */
 
-const text = t => ({ type: "text", text: t });
-const kurz = t => t.length <= TEXT ? t : t.slice(0, TEXT * 0.7) + "\n[… Mitte ausgelassen, die Datei ist zu lang …]\n" + t.slice(-TEXT * 0.3);
+const text = s => ({ type: "text", text: s });
+const kurz = s => s.length <= TEXT ? s : s.slice(0, TEXT * 0.7) + "\n" + t("[… Mitte ausgelassen, die Datei ist zu lang …]") + "\n" + s.slice(-TEXT * 0.3);
 
 async function bild(quelle) {
 	const b = await createImageBitmap(quelle), s = Math.min(1, KANTE / Math.max(b.width, b.height));
@@ -59,14 +60,14 @@ async function pdf(file) {
 	const lib = await import("./pdfjs/pdf.js");
 	lib.GlobalWorkerOptions.workerSrc = new URL("pdfjs/pdf.worker.js", import.meta.url).href;
 	const d = await lib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
-	let t = "";
+	let s = "";
 	for (let n = 1; n <= Math.min(d.numPages, SEITEN); n++) {
 		const c = await (await d.getPage(n)).getTextContent();
-		t += `\n[Seite ${n}]\n` + c.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join("");
+		s += `\n[${t("Seite")} ${n}]\n` + c.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join("");
 	}
-	if (t.replace(/\[Seite \d+\]|\s/g, "").length > 40) return [text(`PDF „${file.name}“, ${d.numPages} Seiten:\n${kurz(t)}`)];
+	if (s.replace(/\[\S+ \d+\]|\s/g, "").length > 40) return [text(t`PDF „${file.name}“, ${d.numPages} Seiten:` + "\n" + kurz(s))];
 	/* Kein Text drin, also gescannt: die ersten Seiten ansehen */
-	const out = [text(`PDF „${file.name}“, ${d.numPages} Seiten, gescannt. Die ersten Seiten als Bild:`)];
+	const out = [text(t`PDF „${file.name}“, ${d.numPages} Seiten, gescannt. Die ersten Seiten als Bild:`)];
 	for (let n = 1; n <= Math.min(d.numPages, 3); n++) {
 		const s = await d.getPage(n), v = s.getViewport({ scale: KANTE / Math.max(...s.getViewport({ scale: 1 }).viewBox) });
 		const c = document.createElement("canvas");
@@ -83,18 +84,18 @@ const art = f => f.type.split("/")[0] === "image" && !/svg/.test(f.type) ? "bild
 	: f.type === "application/pdf" ? "pdf" : "text";
 
 export async function lies(file) {
-	const name = file.name || "Bild", was = art(file), zu = t => { throw new Error(`„${name}“ ${t}`); };
-	if (file.size > 500e6) zu("ist zu groß, bis 500 MB gehen.");
-	if (was === "bild") return { name, teile: [text(`Bild „${name}“:`), await bild(file).catch(() => zu("kann dein Browser nicht als Bild öffnen."))] };
-	if (was === "pdf") return { name, teile: await pdf(file).catch(() => zu("lässt sich nicht lesen, vielleicht hat das PDF ein Passwort.")) };
-	if (was === "ton") return { name, teile: [text(`Tonaufnahme „${name}“.`)], ton: await ton(file) || zu("enthält keinen Ton, den dein Browser abspielen kann.") };
+	const name = file.name || t("Bild"), was = art(file), zu = s => { throw new Error(t(s, name)); };
+	if (file.size > 500e6) zu("„{0}“ ist zu groß, bis 500 MB gehen.");
+	if (was === "bild") return { name, teile: [text(t`Bild „${name}“:`), await bild(file).catch(() => zu("„{0}“ kann dein Browser nicht als Bild öffnen."))] };
+	if (was === "pdf") return { name, teile: await pdf(file).catch(() => zu("„{0}“ lässt sich nicht lesen, vielleicht hat das PDF ein Passwort.")) };
+	if (was === "ton") return { name, teile: [text(t`Tonaufnahme „${name}“.`)], ton: await ton(file) || zu("„{0}“ enthält keinen Ton, den dein Browser abspielen kann.") };
 	if (was === "video") {
 		const maxFrames = await grafikkarte() ? 16 : 6;   /* ohne Grafikkarte dauert jedes Bild lange */
-		const bilder = await zerlege(file, { fps: 0.5, maxFrames, maxEdge: 768 }).catch(() => zu("kann dein Browser nicht abspielen. MP4 und WebM gehen am besten."));
-		return { name, ton: await ton(file), teile: [text(`Video „${name}“, hier Einzelbilder daraus mit ihrer Zeit:`),
+		const bilder = await zerlege(file, { fps: 0.5, maxFrames, maxEdge: 768 }).catch(() => zu("„{0}“ kann dein Browser nicht abspielen. MP4 und WebM gehen am besten."));
+		return { name, ton: await ton(file), teile: [text(t`Video „${name}“, hier Einzelbilder daraus mit ihrer Zeit:`),
 			...bilder.flatMap(b => [text(`${Math.floor(b.time / 60)}:${String(Math.floor(b.time % 60)).padStart(2, "0")}`), { type: "image", data: b.data }])] };
 	}
 	const b = new Uint8Array(await file.slice(0, 2e6).arrayBuffer());
-	if (b.subarray(0, 8000).includes(0)) zu("ist keine Textdatei. Lesen kann ich Text und Code, PDF, Bilder, Videos und Ton.");
-	return { name, teile: [text(`Datei „${name}“:\n${kurz(new TextDecoder().decode(b))}`)] };
+	if (b.subarray(0, 8000).includes(0)) zu("„{0}“ ist keine Textdatei. Lesen kann ich Text und Code, PDF, Bilder, Videos und Ton.");
+	return { name, teile: [text(t`Datei „${name}“:` + "\n" + kurz(new TextDecoder().decode(b)))] };
 }

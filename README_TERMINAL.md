@@ -498,6 +498,23 @@ Der Schalter darin zieht einer VM das Netzwerkkabel. Wer lieber Zahlen in der Le
 Ton haben die schnellen VMs (QEMU schickt ihn auf der Leitung des Bildschirms, `term/turbo.js` tonweg), die Server-VM
 und eigene Systeme im Browser (Sound Blaster 16). "Privat surfen" hat mit Absicht keinen.
 
+## Sprache und Laufschriften
+
+Das Terminal spricht Deutsch oder Englisch. Gewaehlt wird ganz oben im Fenster "Aussehen" (oder per Rechtsklick auf
+den Hintergrund, "Language: English" / "Sprache: Deutsch"), vorgegeben ist die Sprache des Browsers: Deutsch, wenn er
+Deutsch spricht, sonst Englisch. Gemerkt in `glappaSprache`, umgestellt wird sofort, ohne Neuladen.
+
+- Im Code stehen die Texte auf Deutsch, `term/sprache.js` schlaegt sie mit `t("...")` oder `` t`...${x}...` `` im
+  Woerterbuch `term/en.js` nach. Neue Texte dort nachtragen: was fehlt, steht nach dem Umschalten in der Konsole unter
+  `glappaFehlt`.
+- Der Helfer hat auf Englisch eine eigene Tabelle und eine englische Rolle fuer die KI (`term/helfer-en.js`).
+- Die Programme im Menue (Alt+P) heissen auf Englisch anders (`vm-overview`, `helper`, `appearance` ...), die deutschen
+  Namen gehen dort weiter.
+
+Die pinken Laufschriften oben und unten sind im Terminal erst aus. Einschalten: "Aussehen", Anzeige, "Laufschrift oben"
+und "Laufschrift unten". Die Wahl gilt auf allen Seiten (`glappaLaufschrift`, `script.js`), dort geht es auch per
+Rechtsklick auf eine Laufschrift. Ohne eigene Wahl zeigen die anderen Seiten sie weiter.
+
 ## Server-VM
 
 Genau eine: ein Ubuntu im Container, mit demselben dwm und demselben Draht zur Seite wie Glappa-Linux (64-Bit).

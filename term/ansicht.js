@@ -4,9 +4,11 @@
  * Es gilt ueberall: fuer die Leiste und die Fenster hier und, ueber den Draht (vm.js, "stil"), fuer dwm
  * und die Terminals in Glappa-Linux. Den Hintergrund zeichnet nur diese Seite: um die Fenster der VM
  * herum ist ihr Bild ausgeschnitten (vm.js, ausschnitt), ein Video dahinter kostet die VM also nichts.
- * Das Bild oder Video bleibt in diesem Browser (IndexedDB "glappa-ansicht"), der Rest in localStorage. */
-import { apps, aussehen, font, hierher, manage, ondesk, setfont, status, unmanage } from "./wm.js";
+ * Das Bild oder Video bleibt in diesem Browser (IndexedDB "glappa-ansicht"), der Rest in localStorage.
+ * Hier stehen auch die Sprache (sprache.js) und die Laufschriften der Seite (script.js, window.glappaLaufschrift). */
+import { apps, aussehen, font, hierher, manage, ondesk, setfont, settitle, status, unmanage } from "./wm.js";
 import { colors } from "./farben.js";
+import { SPRACHEN, setzsprache, sprache, t, wort } from "./sprache.js";
 
 const KEY = "glappaAnsicht", screen = document.getElementById("screen"), wm = document.getElementById("wm");
 /* Name, background-size, background-repeat, background-position, object-fit (fuer Videos) */
@@ -18,7 +20,7 @@ const FIT = {
 	mitte: ["Mittig", "auto", "no-repeat", "center", "none"],
 };
 /* Farben: akzent (Leiste, Schrift hier), zweit (Ueberschriften), rahmen (aktives Fenster), ruhe (die
- * anderen), text und grund der Terminals. Ein neues Thema: Zeile dazu, fertig. */
+ * anderen), text und grund der Terminals. Ein neues Thema: Zeile dazu, fertig (und den Namen in en.js). */
 const THEMEN = {
 	"Glappa":    ["#00ff00", "#00ffff", "#ff00ff", "#005500", "#00ff00", "#000000"],
 	"Bernstein": ["#ffb000", "#ffd98a", "#ff6a00", "#4d3500", "#ffb000", "#0d0800"],
@@ -87,7 +89,7 @@ function stil() {
 	Object.assign(aussehen, a);
 	if (a.schrift !== font) setfont(a.schrift - font);
 	dispatchEvent(new Event("wmstil"));
-	fenster?.zeig();
+	fenster?.zeig?.();
 }
 const setz = neu => { Object.assign(a, neu); merk(); stil(); };
 addEventListener("wmfont", () => { if (a.schrift !== font) setz({ schrift: font }); });   /* Alt++, Alt+-, Menue */
@@ -99,7 +101,7 @@ function zeige(blob) {
 	platz.replaceChildren();
 	if (art === "video") {
 		const v = Object.assign(document.createElement("video"), { src: url, muted: true, loop: true, autoplay: true, playsInline: true, disablePictureInPicture: true });
-		v.onerror = () => { if (v.isConnected) { zeige(null); melde("Dieses Video kann dein Browser nicht abspielen. MP4 (H.264) und WebM gehen immer."); } };
+		v.onerror = () => { if (v.isConnected) { zeige(null); melde(t("Dieses Video kann dein Browser nicht abspielen. MP4 (H.264) und WebM gehen immer.")); } };
 		platz.append(v);
 		v.play().catch(() => {});
 	} else if (art) {
@@ -117,11 +119,11 @@ function waehlen() {
 	f.onchange = async () => {
 		const b = f.files[0];
 		if (!b) return;
-		if (!/^(image|video)\//.test(b.type)) return melde("Das ist kein Bild und kein Video.");
+		if (!/^(image|video)\//.test(b.type)) return melde(t("Das ist kein Bild und kein Video."));
 		zeige(b);
 		/* Liegen die Fenster lueckenlos da, saehe man nichts davon */
-		if (a.deck === 100 && !a.luecke) { setz({ deck: 85 }); melde("Damit man den Hintergrund sieht, sind die Fenster jetzt etwas durchsichtig. Wie sehr: Rechtsklick, „Farben, Abstände, Ecken …“"); }
-		await lege(b).catch(() => melde("Zum Merken ist der Browser-Speicher zu voll, der Hintergrund gilt bis zum Neuladen."));
+		if (a.deck === 100 && !a.luecke) { setz({ deck: 85 }); melde(t("Damit man den Hintergrund sieht, sind die Fenster jetzt etwas durchsichtig. Wie sehr: Rechtsklick, „Farben, Abstände, Ecken …“")); }
+		await lege(b).catch(() => melde(t("Zum Merken ist der Browser-Speicher zu voll, der Hintergrund gilt bis zum Neuladen.")));
 	};
 	f.click();
 }
@@ -130,86 +132,118 @@ async function weg() { zeige(null); await lege(null).catch(() => {}); }
 /* ── Das Fenster "Aussehen" ── */
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls || ""; e.append(...kids); return e; };
 function knopf(text, fn, cls) { return Object.assign(el("button", cls, text), { type: "button", onclick: fn }); }
+const lauf = () => window.glappaLaufschrift;   /* aus script.js, gibt es nur mit Laufschriften */
 function oeffnen() {
 	if (fenster) return hierher(fenster.c);
-	const regler = [];                        /* [Feld, Schluessel]: nach jeder Aenderung nachziehen */
+	const box = el("div", "aussehen");
+	box.tabIndex = -1;
+	const c = { name: "aussehen", title: t("Aussehen"), el: box, floating: true, oben: true, w: 440, h: Math.min(820, screen.clientHeight - 30), x: screen.clientWidth - 460, y: 15,
+		focus: () => { if (!box.contains(document.activeElement)) box.focus({ preventScroll: true }); }, kill() { unmanage(c); box.remove(); fenster = null; } };
+	fenster = { c, box };
+	bauen();
+	manage(c);
+}
+/* Den Inhalt (neu) bauen, auch nach dem Umschalten der Sprache */
+function bauen() {
+	const { c, box } = fenster;
+	const regler = [];                        /* [Feld, Schluessel, danach]: nach jeder Aenderung nachziehen */
 	const farbe = (k, name) => {
 		const i = Object.assign(el("input"), { type: "color", oninput: () => setz({ [k]: i.value }) });
 		regler.push([i, k]);
-		return el("label", "farbe", i, name);
+		return el("label", "farbe", i, t(name));
 	};
 	const schieber = (k, name, min, max, schritt, zeige) => {
 		const i = Object.assign(el("input"), { type: "range", min, max, step: schritt, oninput: () => setz({ [k]: +i.value }) }), z = el("output");
 		regler.push([i, k, () => z.textContent = zeige(a[k])]);
-		return el("label", "schieber", el("span", "", name), i, z);
+		return el("label", "schieber", el("span", "", t(name)), i, z);
 	};
 	const haken = (k, name) => {
 		const i = Object.assign(el("input"), { type: "checkbox", onchange: () => setz({ [k]: i.checked }) });
 		regler.push([i, k]);
-		return el("label", "haken", i, name);
+		return el("label", "haken", i, t(name));
 	};
-	const px = v => v + " px", themen = Object.keys(THEMEN).map(t => {
-		const b = knopf(t, () => setz(farben(t)), "thema"), f = farben(t);
+	/* Die Laufschriften gehoeren der ganzen Seite (script.js), nicht zum Stil hier */
+	const laufhaken = (s, name) => {
+		const i = Object.assign(el("input"), { type: "checkbox", onchange: () => lauf().setz(s, i.checked) });
+		regler.push([i, null, () => i.checked = lauf().an(s)]);
+		return el("label", "haken", i, t(name));
+	};
+	const wahl = (k, liste) => {
+		const w = el("select");
+		w.append(...Object.entries(liste).map(([x, n]) => Object.assign(el("option"), { value: x, textContent: t(Array.isArray(n) ? n[0] : n) })));
+		w.onchange = () => setz({ [k]: w.value });
+		regler.push([w, k]);
+		return w;
+	};
+	const px = v => v + " px", themen = Object.keys(THEMEN).map(n => {
+		const b = knopf(wort(n), () => setz(farben(n)), "thema"), f = farben(n);
 		b.style.cssText = `color:${f.text};background:${f.grund};border-color:${f.rahmen}`;
 		b.prepend(el("i"), el("i"), el("i"));
 		[f.akzent, f.zweit, f.rahmen].forEach((x, k) => b.children[k].style.background = x);
 		b.thema = f;
 		return b;
 	});
-	const fit = el("select");
-	fit.append(...Object.entries(FIT).map(([k, [n]]) => Object.assign(el("option"), { value: k, textContent: n })));
-	fit.onchange = () => setz({ fit: fit.value });
-	regler.push([fit, "fit"]);
-	const wo = el("select");
-	wo.append(...Object.entries(ORTE).map(([k, n]) => Object.assign(el("option"), { value: k, textContent: n })));
-	wo.onchange = () => setz({ anzeige: wo.value });
-	regler.push([wo, "anzeige"]);
-	const bildteil = el("div", "nurbild", el("label", "schieber", el("span", "", "Anpassen"), fit),
+	const spr = el("select", "sprache");
+	spr.append(...Object.entries(SPRACHEN).map(([x, n]) => Object.assign(el("option"), { value: x, textContent: n, selected: x === sprache })));
+	spr.onchange = () => setzsprache(spr.value);
+	spr.ariaLabel = "Sprache · Language";
+	const bildteil = el("div", "nurbild", el("label", "schieber", el("span", "", t("Anpassen")), wahl("fit", FIT)),
 		schieber("dunkel", "Abdunkeln", 0, 0.9, 0.05, v => Math.round(v * 100) + " %"), schieber("unscharf", "Unschärfe", 0, 30, 1, px));
-	const wegknopf = knopf("Sternenhimmel", weg, "leise");
-	const box = el("div", "aussehen",
-		el("h3", "", "AUSSEHEN"),
-		el("section", "", el("h4", "", "Hintergrund"), el("p", "", knopf("Bild, GIF oder Video wählen …", waehlen), wegknopf), bildteil),
-		el("section", "", el("h4", "", "Thema"), el("div", "themen", ...themen)),
-		el("section", "", el("h4", "", "Farben"), el("div", "farben", farbe("akzent", "Akzent"), farbe("zweit", "Zweite Farbe"), farbe("rahmen", "Rahmen, aktiv"), farbe("ruhe", "Rahmen, ruhig"), farbe("text", "Terminal-Schrift"), farbe("grund", "Grund"))),
-		el("section", "", el("h4", "", "Fenster"), schieber("luecke", "Abstand", 0, 60, 2, px), schieber("dicke", "Rahmen", 0, 10, 1, px), schieber("ecken", "Runde Ecken", 0, 30, 1, px), schieber("deck", "Deckkraft", 40, 100, 1, v => v + " %"), schieber("schrift", "Schriftgröße", 9, 30, 1, px)),
-		el("section", "", el("h4", "", "Anzeige"), el("label", "schieber", el("span", "", "Wo"), wo), haken("symbole", "Symbole statt Zahlen in der Leiste"), el("div", "farben", ...Object.entries(TEILE).map(([k, n]) => haken(k, n))), el("small", "", "CPU, Speicher, Internet und Platte misst Glappa-Linux (64-Bit), wenn es läuft.")),
-		el("section", "", el("h4", "", "Effekte"), haken("zeilen", "Röhrenbild (Zeilen)"), haken("leuchten", "Neon-Leuchten")),
+	const wegknopf = knopf(t("Sternenhimmel"), weg, "leise");
+	box.replaceChildren(
+		el("h3", "", t("AUSSEHEN")),
+		el("section", "", el("h4", "", t("Sprache · Language")), el("label", "schieber", el("span", "", t("Sprache")), spr)),
+		el("section", "", el("h4", "", t("Hintergrund")), el("p", "", knopf(t("Bild, GIF oder Video wählen …"), waehlen), wegknopf), bildteil),
+		el("section", "", el("h4", "", t("Thema")), el("div", "themen", ...themen)),
+		el("section", "", el("h4", "", t("Farben")), el("div", "farben", farbe("akzent", "Akzent"), farbe("zweit", "Zweite Farbe"), farbe("rahmen", "Rahmen, aktiv"), farbe("ruhe", "Rahmen, ruhig"), farbe("text", "Terminal-Schrift"), farbe("grund", "Grund"))),
+		el("section", "", el("h4", "", t("Fenster")), schieber("luecke", "Abstand", 0, 60, 2, px), schieber("dicke", "Rahmen", 0, 10, 1, px), schieber("ecken", "Runde Ecken", 0, 30, 1, px), schieber("deck", "Deckkraft", 40, 100, 1, v => v + " %"), schieber("schrift", "Schriftgröße", 9, 30, 1, px)),
+		el("section", "", el("h4", "", t("Anzeige")), el("label", "schieber", el("span", "", t("Wo")), wahl("anzeige", ORTE)), haken("symbole", "Symbole statt Zahlen in der Leiste"), el("div", "farben", ...Object.entries(TEILE).map(([k, n]) => haken(k, n))), el("small", "", t("CPU, Speicher, Internet und Platte misst Glappa-Linux (64-Bit), wenn es läuft.")),
+			...(lauf() ? [el("div", "farben", laufhaken("oben", "Laufschrift oben"), laufhaken("unten", "Laufschrift unten"))] : [])),
+		el("section", "", el("h4", "", t("Effekte")), haken("zeilen", "Röhrenbild (Zeilen)"), haken("leuchten", "Neon-Leuchten")),
 		el("footer", "",
-			knopf("Kopieren", () => navigator.clipboard.writeText(JSON.stringify(a)).then(() => melde("Dein Stil ist kopiert. Einfügen geht in jedem anderen Browser."), () => melde("Kopieren ging nicht")), "leise"),
-			knopf("Einfügen …", () => {
+			knopf(t("Kopieren"), () => navigator.clipboard.writeText(JSON.stringify(a)).then(() => melde(t("Dein Stil ist kopiert. Einfügen geht in jedem anderen Browser.")), () => melde(t("Kopieren ging nicht"))), "leise"),
+			knopf(t("Einfügen …"), () => {
 				try {
-					const x = JSON.parse(prompt("Kopierten Stil hier einfügen:") || "null"), ok = {};
+					const x = JSON.parse(prompt(t("Kopierten Stil hier einfügen:")) || "null"), ok = {};
 					for (const k in VORGABE) if (x && typeof x[k] === typeof VORGABE[k] && (!FARBEN.includes(k) || /^#[0-9a-f]{6}$/i.test(x[k]))) ok[k] = x[k];
 					if (Object.keys(ok).length) setz(ok);
-				} catch { melde("Das ist kein Stil von hier."); }
+				} catch { melde(t("Das ist kein Stil von hier.")); }
 			}, "leise"),
-			knopf("Zurücksetzen", () => setz(VORGABE), "leise"), knopf("Fertig", () => fenster.c.kill())));
-	box.tabIndex = -1;
-	const c = { name: "aussehen", title: "Aussehen", el: box, floating: true, oben: true, w: 440, h: Math.min(820, screen.clientHeight - 30), x: screen.clientWidth - 460, y: 15,
-		focus: () => { if (!box.contains(document.activeElement)) box.focus({ preventScroll: true }); }, kill() { unmanage(c); box.remove(); fenster = null; } };
-	fenster = { c, zeig() {
-		for (const [i, k, fn] of regler) { i.dataset.k = k; if (i.type === "checkbox") i.checked = a[k]; else if (i.value !== String(a[k])) i.value = a[k]; fn?.(); }
+			knopf(t("Zurücksetzen"), () => { setz(VORGABE); if (lauf()) for (const s of ["oben", "unten"]) lauf().setz(s, null); }, "leise"), knopf(t("Fertig"), () => fenster.c.kill())));
+	fenster.zeig = () => {
+		for (const [i, k, fn] of regler) {
+			if (k) { i.dataset.k = k; if (i.type === "checkbox") i.checked = a[k]; else if (i.value !== String(a[k])) i.value = a[k]; }
+			fn?.();
+		}
 		for (const b of themen) b.classList.toggle("an", FARBEN.every(k => b.thema[k] === a[k]));
 		bildteil.hidden = wegknopf.hidden = !url;
-	} };
+	};
 	fenster.zeig();
-	manage(c);
+	settitle(c, t("Aussehen"));
 }
 apps["aussehen"] = oeffnen;
+addEventListener("glappalaufschrift", () => fenster?.zeig());
+addEventListener("glappasprache", () => {
+	if (!fenster) return;
+	const da = fenster.box.contains(document.activeElement) && document.activeElement.classList.contains("sprache");
+	bauen();
+	if (da) fenster.box.querySelector(".sprache").focus({ preventScroll: true });
+});
 
-const orte = mark => Object.entries(ORTE).map(([k, n]) => [mark(a.anzeige === k) + n, () => setz({ anzeige: k })]);
+const orte = mark => Object.entries(ORTE).map(([k, n]) => [mark(a.anzeige === k) + t(n), () => setz({ anzeige: k })]);
 ondesk(mark => [
-	["Aussehen", null],
-	["Farben, Abstände, Ecken …", oeffnen],
-	["Hintergrund: Bild, GIF, Video …", waehlen],
+	[t("Aussehen"), null],
+	[t("Farben, Abstände, Ecken …"), oeffnen],
+	[t("Hintergrund: Bild, GIF, Video …"), waehlen],
 	...(url ? [
-		...Object.entries(FIT).filter(([k]) => art !== "video" || k !== "kacheln").map(([k, [name]]) => [mark(a.fit === k) + name, () => setz({ fit: k })]),
-		["Wieder der Sternenhimmel", weg],
+		...Object.entries(FIT).filter(([k]) => art !== "video" || k !== "kacheln").map(([k, [name]]) => [mark(a.fit === k) + t(name), () => setz({ fit: k })]),
+		[t("Wieder der Sternenhimmel"), weg],
 	] : []),
-	[mark(a.zeilen) + "Röhrenbild (Zeilen)", () => setz({ zeilen: !a.zeilen })],
-	[mark(a.leuchten) + "Neon-Leuchten", () => setz({ leuchten: !a.leuchten })],
-], mark => [...orte(mark), [mark(a.symbole) + "Symbole statt Zahlen", () => setz({ symbole: !a.symbole })], ["Zeigen", null], ...Object.entries(TEILE).map(([k, n]) => [mark(a[k]) + n, () => setz({ [k]: !a[k] })])]);
+	[mark(a.zeilen) + t("Röhrenbild (Zeilen)"), () => setz({ zeilen: !a.zeilen })],
+	[mark(a.leuchten) + t("Neon-Leuchten"), () => setz({ leuchten: !a.leuchten })],
+	/* in der anderen Sprache, damit man es auch findet, wenn man diese nicht lesen kann */
+	sprache === "de" ? ["Language: English", () => setzsprache("en")] : ["Sprache: Deutsch", () => setzsprache("de")],
+], mark => [...orte(mark), [mark(a.symbole) + t("Symbole statt Zahlen"), () => setz({ symbole: !a.symbole })], [t("Zeigen"), null], ...Object.entries(TEILE).map(([k, n]) => [mark(a[k]) + t(n), () => setz({ [k]: !a[k] })])]);
 
 stil();
 hole().then(b => b && zeige(b)).catch(() => {});

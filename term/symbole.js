@@ -5,6 +5,7 @@ import { apps, spawn, symbol } from "./wm.js";
 import { laufende } from "./vm.js";
 import { laut, quellen, spielt, zustand } from "./ton.js";
 import * as turbo from "./turbo.js";
+import { ort, t, wort } from "./sprache.js";
 
 const p = (d, mehr = "") => `<path d="${d}" ${mehr}/>`, matt = 'opacity=".3"';
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
@@ -15,40 +16,40 @@ const prozent = v => Math.round(v * 100) + " %";
 /* ── Ton ── */
 const BOX = p("M1.5 6h2.6L8 2.8v10.4L4.1 10H1.5z", 'class="voll"'), WELLEN = ["M10.2 6.3a2.5 2.5 0 0 1 0 3.4", "M12 4.5a5 5 0 0 1 0 7", "M13.8 2.8a7.4 7.4 0 0 1 0 10.4"], KREUZ = p("M10.6 6l4 4M14.6 6l-4 4");
 const tonbild = (z, an) => z === "leer" ? BOX.replace("voll", "voll matt") : z === "stumm" ? BOX + KREUZ : BOX + WELLEN.map((w, i) => p(w, (z === "gesperrt" || i >= z ? matt : an ? 'class="hell"' : ""))).join("");
-const STUFE = { leer: "keine VM mit Ton an", gesperrt: "wartet auf deinen ersten Klick", stumm: "stumm" };
+const STUFE = { leer: "keine VM mit Ton an", gesperrt: "wartet auf deinen ersten Klick", stumm: "stumm" };   /* t() beim Zeigen */
 /* Eine Zeile mit Symbol (stumm an/aus), Name und Regler. was: laut oder eine Quelle aus ton.js */
 function regler(name, was, wert) {
-	const i = Object.assign(el("input", ""), { type: "range", min: 0, max: 100, ariaLabel: "Lautstärke " + name, oninput: () => wert.set(i.value / 100) }), z = el("output", "");
+	const i = Object.assign(el("input", ""), { type: "range", min: 0, max: 100, ariaLabel: t`Lautstärke ${name}`, oninput: () => wert.set(i.value / 100) }), z = el("output", "");
 	const b = knopf("", () => was.stumm = !was.stumm, "stumm");
 	const zeile = el("label", "regler", b, el("span", "", name), i, z);
 	zeile.neu = () => {
 		const v = wert.get(), aus = was.stumm || !v;
 		if (document.activeElement !== i || aus) i.value = v * 100;
-		z.textContent = was.stumm ? "stumm" : prozent(v);
+		z.textContent = was.stumm ? t("stumm") : prozent(v);
 		zeile.classList.toggle("aus", aus);
 		b.replaceChildren(bild(tonbild(aus ? "stumm" : Math.ceil(v * 3), was.spielt)));
-		b.ariaLabel = b.title = (was.stumm ? "Ton an: " : "Stumm: ") + name;
+		b.ariaLabel = b.title = (was.stumm ? t`Ton an: ${name}` : t`Stumm: ${name}`);
 	};
 	zeile.neu();
 	return zeile;
 }
 symbol("ton", {
 	bild: () => tonbild(zustand(), spielt()),
-	tipp: () => [["Ton", STUFE[zustand()] || prozent(laut.wert)], ...[...quellen.values()].filter(q => q.spielt).map(q => [q.name, q.stumm ? "stumm" : "spielt gerade"])],
+	tipp: () => [[t("Ton"), STUFE[zustand()] ? t(STUFE[zustand()]) : prozent(laut.wert)], ...[...quellen.values()].filter(q => q.spielt).map(q => [q.name, q.stumm ? t("stumm") : t("spielt gerade")])],
 	tafel() {
-		const box = el("div", "inhalt"), alles = regler("Alles", laut, { get: () => laut.wert, set: v => laut.wert = v });
+		const box = el("div", "inhalt"), alles = regler(t("Alles"), laut, { get: () => laut.wert, set: v => laut.wert = v });
 		let alt = "";
 		const neu = () => {
 			const ids = [...quellen.keys()].join();
 			if (ids !== alt || !box.firstChild) {
 				alt = ids;
 				box.replaceChildren(alles, ...[...quellen.values()].map(q => regler(q.name, q, { get: () => q.laut, set: v => q.laut = v })),
-					el("p", "", quellen.size ? "Jede VM hat ihren eigenen Regler. Stumm geschaltet, schickt sie ihren Ton gar nicht erst." : "Sobald eine VM mit Ton läuft, steht sie hier mit eigenem Regler."));
+					el("p", "", quellen.size ? t("Jede VM hat ihren eigenen Regler. Stumm geschaltet, schickt sie ihren Ton gar nicht erst.") : t("Sobald eine VM mit Ton läuft, steht sie hier mit eigenem Regler.")));
 			}
 			for (const z of box.querySelectorAll(".regler")) z.neu();
 		};
 		neu();
-		return { titel: "Ton", el: box, neu };
+		return { titel: t("Ton"), el: box, neu };
 	},
 });
 addEventListener("glappaton", () => symbol("ton"));
@@ -66,8 +67,8 @@ const NETZ = {
 	offline: ["offline", p("M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 1 0 8 1.8M2 8h12M8 1.8c-4 4-4 8.4 0 12.4M8 1.8c4 4 4 8.4 0 12.4", matt) + p("M2.5 2.5l11 11")],
 };
 const art = () => !navigator.onLine || pc?.art === "" ? "offline" : pc?.art || { ethernet: "lan", wifi: "wlan", cellular: "mobil" }[navigator.connection?.type] || "online";
-const tempo = t => t >= 1000 ? (t / 1000).toLocaleString("de-DE") + " Gbit/s" : t + " Mbit/s";
-const vomPC = () => NETZ[art()][0] + (pc?.vpn ? " mit VPN" : "") + (pc?.tempo > 0 && art() !== "offline" ? ", " + tempo(pc.tempo) : "");
+const tempo = x => x >= 1000 ? (x / 1000).toLocaleString(ort()) + " Gbit/s" : x + " Mbit/s";
+const vomPC = () => wort(NETZ[art()][0]) + (pc?.vpn ? t(" mit VPN") : "") + (pc?.tempo > 0 && art() !== "offline" ? ", " + tempo(pc.tempo) : "");
 /* Die VM, um die es gerade geht: die man sieht */
 const hier = () => laufende()[0];
 symbol("netz", {
@@ -76,8 +77,8 @@ symbol("netz", {
 	 * gerade und darunter, wie viel seit ihrem Start durchging */
 	tipp() {
 		const l = laufende().sort((a, b) => b.verkehr - a.verkehr);
-		return [["Dieser PC", vomPC()], ...l.flatMap(v => !v.netz ? [[v.name, "Internet aus"]]
-			: [[v.name, [v.werte.netz, v.tor && "über Tor"].filter(Boolean).join(" · ") || v.weg], ...(v.werte.summe ? [["", v.werte.summe]] : [])])];
+		return [[t("Dieser PC"), vomPC()], ...l.flatMap(v => !v.netz ? [[v.name, t("Internet aus")]]
+			: [[v.name, [v.werte.netz, v.tor && t("über Tor")].filter(Boolean).join(" · ") || v.weg], ...(v.werte.summe ? [["", v.werte.summe]] : [])])];
 	},
 	tafel() {
 		const box = el("div", "inhalt");
@@ -86,20 +87,20 @@ symbol("netz", {
 			const l = laufende(), jetzt = JSON.stringify([l.map(v => [v.id, v.netz, v.name]), vomPC(), pc?.ip]);
 			if (jetzt !== alt) {
 				alt = jetzt;
-				box.replaceChildren(el("div", "posten", bild(NETZ[art()][1]), el("b", "", "Dieser PC"), el("small", "", vomPC() + (pc?.ip ? " · " + pc.ip : ""))),
+				box.replaceChildren(el("div", "posten", bild(NETZ[art()][1]), el("b", "", t("Dieser PC")), el("small", "", vomPC() + (pc?.ip ? " · " + pc.ip : ""))),
 					...l.map(v => {
-						const b = Object.assign(knopf(v.netz ? "An" : "Aus", async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? "Dieser VM das Internet abdrehen" : "Dieser VM das Internet wieder geben" });
+						const b = Object.assign(knopf(v.netz ? t("An") : t("Aus"), async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? t("Dieser VM das Internet abdrehen") : t("Dieser VM das Internet wieder geben") });
 						b.setAttribute("aria-pressed", v.netz);
 						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), b);
 						z.dataset.id = v.id;
 						return z;
-					}), msg, el("div", "knoepfe", ...(hier()?.ports ? [knopf("Offene Ports …", () => hier().ports())] : []), ...(pc ? [] : [knopf("Hilfsprogramm einrichten", () => spawn("vm-neu"))])));
+					}), msg, el("div", "knoepfe", ...(hier()?.ports ? [knopf(t("Offene Ports …"), () => hier().ports())] : []), ...(pc ? [] : [knopf(t("Hilfsprogramm einrichten"), () => spawn("vm-neu"))])));
 			}
-			for (const v of l) { const s = box.querySelector(`[data-id="${v.id}"] small`); if (s) s.textContent = v.netz ? [v.weg, v.werte.netz, v.werte.summe].filter(Boolean).join(" · ") : "kein Internet"; }
+			for (const v of l) { const s = box.querySelector(`[data-id="${v.id}"] small`); if (s) s.textContent = v.netz ? [v.weg, v.werte.netz, v.werte.summe].filter(Boolean).join(" · ") : t("kein Internet"); }
 		};
 		const msg = el("p", "msg");
 		neu();
-		return { titel: "Internet", el: box, neu };
+		return { titel: t("Internet"), el: box, neu };
 	},
 });
 for (const e of ["online", "offline"]) addEventListener(e, sieh);
@@ -112,7 +113,7 @@ setTimeout(sieh, 1500);
 const anteil = v => Math.max(0, Math.min(1, (parseFloat(v?.werte.cpu) || 0) / 100));
 symbol("system", {
 	bild() { const v = hier(), h = v ? 7 * anteil(v) : 0; return v ? `<rect class="voll fein" x="4.5" y="${11.5 - h}" width="7" height="${h}"/>` + p("M4.5 4.5h7v7h-7zM6.2 1.8v2.7M9.8 1.8v2.7M6.2 11.5v2.7M9.8 11.5v2.7M1.8 6.2h2.7M1.8 9.8h2.7M11.5 6.2h2.7M11.5 9.8h2.7") : ""; },
-	tipp: () => laufende().flatMap((v, i) => [...(i || laufende().length > 1 ? [[v.name]] : []), ["CPU", v.werte.cpu || "–"], ["RAM", v.werte.ram || "–"], ...(v.werte.platte ? [["Platte", v.werte.platte]] : [])]),
+	tipp: () => laufende().flatMap((v, i) => [...(i || laufende().length > 1 ? [[v.name]] : []), ["CPU", v.werte.cpu || "–"], ["RAM", v.werte.ram || "–"], ...(v.werte.platte ? [[t("Platte"), v.werte.platte]] : [])]),
 	tafel() {
 		const box = el("div", "inhalt");
 		let alt;
@@ -121,10 +122,10 @@ symbol("system", {
 			if (ids !== alt) {
 				alt = ids;
 				box.replaceChildren(...l.map(v => {
-					const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", ""), el("i", "balken"), el("i", "balken"), knopf("Bearbeiten …", () => v.bearbeiten()));
+					const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", ""), el("i", "balken"), el("i", "balken"), knopf(t("Bearbeiten …"), () => v.bearbeiten()));
 					z.dataset.id = v.id;
 					return z;
-				}), el("div", "knoepfe", knopf("VM-Übersicht", () => spawn("vm-übersicht"))));
+				}), el("div", "knoepfe", knopf(t("VM-Übersicht"), () => spawn("vm-übersicht"))));
 			}
 			for (const v of l) {
 				const z = box.querySelector(`[data-id="${v.id}"]`), [da, ganz] = (v.werte.ram || "").split("/").map(parseFloat);
@@ -134,7 +135,7 @@ symbol("system", {
 			}
 		};
 		neu();
-		return { titel: "Prozessor und Speicher", el: box, neu };
+		return { titel: t("Prozessor und Speicher"), el: box, neu };
 	},
 });
 
@@ -147,8 +148,8 @@ navigator.getBattery?.().then(a => {
 }).catch(() => {});
 symbol("akku", {
 	bild: () => !akku || akku.charging && akku.level === 1 ? "" : p("M1.5 4.8h11.4v6.4H1.5zM14.8 7v2") + `<rect class="voll${akku.level < 0.2 && !akku.charging ? " rot" : ""}" x="2.8" y="6.1" width="${8.8 * akku.level}" height="3.8"/>`,
-	tipp: () => akku ? [["Akku", prozent(akku.level) + (akku.charging ? ", lädt" : "")]] : [["Akku"]],
-	tafel: () => ({ titel: "Akku", el: el("div", "inhalt", el("p", "", `${prozent(akku.level)}${akku.charging ? ", lädt gerade" : ""}. Schnelle VMs brauchen viel Strom. Ohne Netzteil hilft es, sie auszuschalten, wenn du sie nicht brauchst.`)) }),
+	tipp: () => akku ? [[t("Akku"), prozent(akku.level) + (akku.charging ? t(", lädt") : "")]] : [[t("Akku")]],
+	tafel: () => ({ titel: t("Akku"), el: el("div", "inhalt", el("p", "", prozent(akku.level) + (akku.charging ? t(", lädt gerade") : "") + t(". Schnelle VMs brauchen viel Strom. Ohne Netzteil hilft es, sie auszuschalten, wenn du sie nicht brauchst."))) }),
 });
 
 setInterval(() => { if (!document.hidden) for (const n of ["ton", "netz", "system"]) symbol(n); }, 1000);

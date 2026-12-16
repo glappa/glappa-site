@@ -3,6 +3,7 @@
  */
 import { font } from "./wm.js";
 import { colors } from "./farben.js";
+import { t } from "./sprache.js";
 
 const size1 = el => el.client?.px || font;    /* eigene Groesse dieses Fensters (Strg+Mausrad) oder die allgemeine */
 
@@ -14,7 +15,7 @@ export function load(src) {
 		const s = document.createElement("script");
 		s.src = src;
 		s.onload = ok;
-		s.onerror = () => { delete loaded[src]; bad(new Error(src + " lädt nicht")); };
+		s.onerror = () => { delete loaded[src]; bad(new Error(t`${src} lädt nicht`)); };
 		document.head.append(s);
 	});
 }

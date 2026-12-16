@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-laufschrift="aus">
 <head>
   <meta charset="UTF-8">
   <meta name="referrer" content="same-origin">
@@ -14,7 +14,7 @@
 </head>
 <body>
 
-  <div class="marquee marquee--top">
+  <div class="marquee marquee--top" hidden>
     <span>&#9733; WILLKOMMEN AUF GLAPPA.DE &#9733; DIE COOLSTE SEITE IM WORLD WIDE WEB &#9733; BEST VIEWED IN 800x600 &#9733; </span>
   </div>
 
@@ -46,11 +46,11 @@
     </div>
   </div>
 
-  <div class="marquee marquee--bottom">
+  <div class="marquee marquee--bottom" hidden>
     <span>&#9733; HACK THE PLANET &#9733; ROOT ACCESS GRANTED &#9733; DO NOT HACK GLAPPA.DE &#9733; </span>
   </div>
 
-  <script src="script.js?v=19"></script>
+  <script src="script.js?v=20"></script>
   <script type="module">
     import { run } from './term/wm.js';
     import './term/helfer.js';

@@ -9,6 +9,8 @@
  *   o.gross()            Doppelklick und Knopf             o.zu(), o.rast(), o.klein()   Knoepfe, gibt es nur, wenn gegeben
  *   o.vorher()           Groesse vor dem Andocken, falls angedockt        o.menue(e)   Rechtsklick
  *   o.vorn()             auf die Leiste gedrueckt: nach vorn holen */
+import { t } from "./sprache.js";
+
 export const TITEL = 24;
 const ANDOCKEN = 14, ECKE = 90, KLEIN = [220, 90], GREIFBAR = 80, el = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
 /* Die Zeichen auf den Knoepfen, als Linien in 12 x 12 */
@@ -62,10 +64,10 @@ export function platz(rand, W, H, g) {
 export function rahmen(o, luecke = () => 0) {
 	const box = el("fr"), leiste = el("fr-titel"), name = el("fr-name");
 	leiste.append(name);
-	if (o.rast) leiste.append(knopf("rast", "Einrasten (kacheln) · Alt+↓", o.rast));
-	if (o.klein) leiste.append(knopf("klein", "Minimieren, das Schild oben holt es zurück · Alt+Umschalt+N", o.klein));
-	leiste.append(knopf("gross", "Groß und zurück · Alt+↑", o.gross));
-	if (o.zu) leiste.append(knopf("zu", "Schließen", o.zu));
+	if (o.rast) leiste.append(knopf("rast", t("Einrasten (kacheln) · Alt+↓"), o.rast));
+	if (o.klein) leiste.append(knopf("klein", t("Minimieren, das Schild oben holt es zurück · Alt+Umschalt+N"), o.klein));
+	leiste.append(knopf("gross", t("Groß und zurück · Alt+↑"), o.gross));
+	if (o.zu) leiste.append(knopf("zu", t("Schließen"), o.zu));
 	box.append(leiste);
 	for (const s of ["n", "s", "w", "o", "nw", "no", "sw", "so"]) { const g = el("fr-griff " + s); g.onpointerdown = e => zieh(e, s); box.append(g); }
 	leiste.onpointerdown = e => { o.vorn?.(); zieh(e, "zug"); };   /* ein Klick auf die Leiste holt es nach vorn, wie bei Windows */

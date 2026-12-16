@@ -9,6 +9,7 @@
  * Rahmen: 1 Byte Art, 4 Byte Nummer der Verbindung, Daten. Ungerade Nummern kommen aus der VM.
  */
 import { apps } from "./wm.js";
+import { t } from "./sprache.js";
 
 const OPEN = 1, DATA = 2, ACK = 3, CLOSE = 4, LISTEN = 5, SHUT = 6;
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -61,7 +62,7 @@ export async function plug(say, tell = () => {}) {
 		if (typeof e.data === "string") {     /* Antwort auf LISTEN: welcher Port der VM liegt draussen wo */
 			const { ip, ports } = JSON.parse(e.data), list = Object.entries(ports);
 			tell([ip, ...list.map(p => p.join(":"))].join(" "));
-			return say("Netz: " + ip + (list.length ? " Port " + list.map(p => p[1]).join(", ") : ""));
+			return say(t("Netz:") + " " + ip + (list.length ? " Port " + list.map(p => p[1]).join(", ") : ""));
 		}
 		const f = new Uint8Array(e.data), id = new DataView(e.data).getUint32(1, true), data = f.subarray(5), c = conns.get(id);
 		if (f[0] === OPEN) {                  /* jemand im Netz klopft bei der VM an */
@@ -73,7 +74,7 @@ export async function plug(say, tell = () => {}) {
 		else if (f[0] === CLOSE) { if (c.write) c.end = true; else c.conn.close(); if (data[0]) conns.delete(id); }
 	};
 	const lost = () => { clearInterval(timer); say(""); for (const c of conns.values()) c.conn.close(); conns.clear(); };
-	ws.onclose = () => { lost(); say("Netz: getrennt"); };
+	ws.onclose = () => { lost(); say(t("Netz: getrennt")); };
 
 	return {
 		device: { dns_method: "doh", doh_server: DNS },
@@ -97,13 +98,13 @@ export async function plug(say, tell = () => {}) {
 apps["vm-netz"] = async () => {
 	const on = wanted() === "1" && await real(base + "/info", { signal: AbortSignal.timeout(1500) }).then(r => r.ok).catch(() => false);
 	if (on) {
-		if (!confirm("Deine VM hängt am lokalen Netz. Andere Geräte erreichen die Dienste, die in ihr laufen. Abschalten?")) return;
+		if (!confirm(t("Deine VM hängt am lokalen Netz. Andere Geräte erreichen die Dienste, die in ihr laufen. Abschalten?"))) return;
 		localStorage.setItem("glappaNetz", "0");
 	} else {
 		localStorage.setItem("glappaNetz", "1");
 		const ok = await real(base + "/info").then(r => r.ok).catch(() => false);
-		if (!ok) return alert("Dafür muss auf deinem PC ein kleines Programm laufen, eine Webseite allein darf das nicht:\n\n"
-			+ "1. vmnetz.py und vmturbo.py herunterladen: github.com/glappa/glappa-site, Ordner tools\n2. Starten: python vmnetz.py\n3. VM aus- und wieder einschalten\n\nMit QEMU auf dem PC gibt es dann auch die schnellen VMs (Neue VM).");
+		if (!ok) return alert(t("Dafür muss auf deinem PC ein kleines Programm laufen, eine Webseite allein darf das nicht:\n\n"
+			+ "1. vmnetz.py und vmturbo.py herunterladen: github.com/glappa/glappa-site, Ordner tools\n2. Starten: python vmnetz.py\n3. VM aus- und wieder einschalten\n\nMit QEMU auf dem PC gibt es dann auch die schnellen VMs (Neue VM)."));
 	}
-	alert("Gilt ab dem nächsten Einschalten der VM (Menü: vm-aus, dann Alt+1).");
+	alert(t("Gilt ab dem nächsten Einschalten der VM (Menü: vm-aus, dann Alt+1)."));
 };

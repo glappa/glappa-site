@@ -224,16 +224,24 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
   });
 })();
 
-// ---------- Laufschriften ausblenden (Rechtsklick auf eine) ----------
-// Ein kleines Menue mit zwei Haken: oben und unten zeigen. Gilt auf allen Seiten (localStorage).
-// Eine ausgeblendete bleibt als duenner Streifen stehen, dort holt ein Rechtsklick sie zurueck.
-// Der Platz, den sie im Body freihielt, wird um ihre Hoehe kleiner.
+// ---------- Laufschriften ein- und ausblenden ----------
+// Rechtsklick auf eine: ein kleines Menue mit zwei Haken, oben und unten zeigen. Gilt auf allen Seiten (localStorage).
+// Ohne eigene Wahl sind sie da, ausser eine Seite sagt <html data-laufschrift="aus"> (das Terminal): dort sind sie
+// erst aus, und man schaltet sie im Fenster "Aussehen" ein (window.glappaLaufschrift). Dort bleibt von einer
+// ausgeblendeten nichts stehen; auf den anderen Seiten ein duenner Streifen, ein Rechtsklick darauf holt sie zurueck.
+// Der Platz, den sie im Body freihielt, wird um ihre Hoehe kleiner, --mq-frei sagt, um wie viel.
 (function () {
-  const KEY = 'glappaLaufschrift', STREIFEN = 6;
+  const KEY = 'glappaLaufschrift', html = document.documentElement, still = html.dataset.laufschrift === 'aus';
+  const STREIFEN = still ? 0 : 6;
   const leisten = { oben: document.querySelector('.marquee--top'), unten: document.querySelector('.marquee--bottom') };
   if (!leisten.oben && !leisten.unten) return;
-  let aus = {};
-  try { aus = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { aus = {}; }
+  let wahl = {};
+  try { wahl = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { wahl = {}; }
+  const weg = s => wahl[s] ?? still;
+  // Sprache wie im Terminal (term/sprache.js): gewaehlt, sonst die des Browsers
+  const en = (localStorage.getItem('glappaSprache') || (/^de\b/i.test(navigator.language || 'de') ? 'de' : 'en')) === 'en';
+  const T = en ? { titel: 'Marquee', oben: 'show top', unten: 'show bottom', zurueck: 'Right-click: show the marquee again' }
+    : { titel: 'Laufschrift', oben: 'oben zeigen', unten: 'unten zeigen', zurueck: 'Rechtsklick: Laufschrift wieder einblenden' };
 
   const stil = document.createElement('style');
   stil.textContent = `
@@ -241,6 +249,7 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
     .marquee.mq-aus span { visibility: hidden; }
     html.mq-aus-oben body.wmfull #wm { top: ${STREIFEN}px; }
     html.mq-aus-unten body.wmfull #wm { bottom: ${STREIFEN}px; }
+    html[data-laufschrift] body:not(.wmfull, .wmpc) #wm { height: max(440px, calc(100vh - 150px + var(--mq-frei, 0px))); }  /* 150px wie in term/term.css */
     .mq-menue { position: fixed; z-index: 10000; min-width: 210px; padding: 8px 12px; background: #000;
       border: 2px solid var(--neon-pink, #ff00ff); box-shadow: 0 0 14px var(--neon-pink, #ff00ff);
       color: var(--neon-cyan, #00ffff); font-family: inherit; font-size: 14px; font-weight: bold; line-height: 1.7; }
@@ -252,20 +261,31 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
   // Body-Abstand der Seite (ohne unser Zutun) merken, je Seite
   const rand = { oben: 'paddingTop', unten: 'paddingBottom' };
   function anwenden() {
+    let frei = 0;
     for (const s of ['oben', 'unten']) {
       const el = leisten[s];
       if (!el) continue;
-      const weg = !!aus[s];
+      const aus = weg(s);
       document.body.style[rand[s]] = '';
       el.classList.remove('mq-aus');
+      el.hidden = false;
       const p = parseFloat(getComputedStyle(document.body)[rand[s]]) || 0, h = el.offsetHeight;
-      el.classList.toggle('mq-aus', weg);
-      document.documentElement.classList.toggle('mq-aus-' + s, weg);
-      el.title = weg ? 'Rechtsklick: Laufschrift wieder einblenden' : '';
-      if (weg) document.body.style[rand[s]] = Math.max(0, p - h + STREIFEN) + 'px';
+      if (still) el.hidden = aus; else el.classList.toggle('mq-aus', aus);
+      html.classList.toggle('mq-aus-' + s, aus);
+      el.title = aus && !still ? T.zurueck : '';
+      if (aus) { const neu = Math.max(0, p - h + STREIFEN); document.body.style[rand[s]] = neu + 'px'; frei += p - neu; }
     }
+    html.style.setProperty('--mq-frei', frei + 'px');
     window.dispatchEvent(new Event('resize'));   // Seiten, die ihre Groesse ausrechnen, sollen es merken
   }
+  // an: true zeigen, false ausblenden, null wie vorgegeben
+  function setz(s, an) {
+    if (an === null) delete wahl[s]; else wahl[s] = !an;
+    try { localStorage.setItem(KEY, JSON.stringify(wahl)); } catch (e) { /* privat: gilt nur auf dieser Seite */ }
+    anwenden();
+    window.dispatchEvent(new Event('glappalaufschrift'));
+  }
+  window.glappaLaufschrift = { an: s => !!leisten[s] && !weg(s), setz };
 
   let menue = null;
   function zu() {
@@ -283,19 +303,15 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
     menue.className = 'mq-menue';
     menue.setAttribute('role', 'menu');
     const titel = document.createElement('b');
-    titel.textContent = 'Laufschrift';
+    titel.textContent = T.titel;
     menue.appendChild(titel);
-    for (const [s, text] of [['oben', 'oben zeigen'], ['unten', 'unten zeigen']]) {
+    for (const s of ['oben', 'unten']) {
       if (!leisten[s]) continue;
       const l = document.createElement('label'), h = document.createElement('input');
       h.type = 'checkbox';
-      h.checked = !aus[s];
-      h.onchange = () => {
-        aus[s] = !h.checked;
-        try { localStorage.setItem(KEY, JSON.stringify(aus)); } catch (e) { /* privat: gilt nur auf dieser Seite */ }
-        anwenden();
-      };
-      l.append(h, text);
+      h.checked = !weg(s);
+      h.onchange = () => setz(s, h.checked);
+      l.append(h, T[s]);
       menue.appendChild(l);
     }
     document.body.appendChild(menue);
@@ -310,7 +326,7 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
     if (!el) continue;
     el.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); oeffne(e.clientX, e.clientY); });
   }
-  if (aus.oben || aus.unten) anwenden();
+  if (still || weg('oben') || weg('unten')) anwenden();
 })();
 
 // ---------- Glitzer/Trippy-Trail am Cursor ----------

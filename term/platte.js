@@ -8,6 +8,8 @@
  */
 /* Hinweise fuer die Leiste. Setzt vm.js; platte.js kennt die Fensterverwaltung nicht, damit
  * es auch im Rahmen der 64-Bit-VM laeuft (qemu/vm64.js). */
+import { t } from "./sprache.js";
+
 export const melde = { note: () => {} };
 
 export const DISK = 4096;                     /* MB Platte, belegt wird nur, was drin ist */
@@ -51,7 +53,7 @@ export async function openbase() {
 		localStorage.setItem("glappaVmBase", JSON.stringify(meta));
 	} catch (e) {
 		meta = JSON.parse(localStorage.getItem("glappaVmBase"));
-		if (!meta) throw new Error("Das Linux lässt sich nicht laden. Bist du online?");
+		if (!meta) throw new Error(t("Das Linux lässt sich nicht laden. Bist du online?"));
 	}
 	try {
 		version = meta.version;
@@ -99,7 +101,7 @@ class Base extends Disk {
 			const i = Math.floor(p / n), end = Math.min(at + len, (i + 1) * n);
 			for (let data, wait = 1; ; wait = Math.min(wait * 2, 30)) {
 				try { data = await this.chunk(i); if (data) out.set(data.subarray(p - i * n, end - i * n), p - at); if (wait > 1) melde.note(""); break; }
-				catch (e) { melde.note(/404/.test(e.message) ? "Es gibt eine neue Fassung, bitte F5" : "Die VM wartet auf das Netz …"); await new Promise(r => setTimeout(r, wait * 1000)); }
+				catch (e) { melde.note(/404/.test(e.message) ? t("Es gibt eine neue Fassung, bitte F5") : t("Die VM wartet auf das Netz …")); await new Promise(r => setTimeout(r, wait * 1000)); }
 			}
 			p = end;
 		}
@@ -227,8 +229,8 @@ export class UserDisk extends Disk {
 	}
 	get mb() { return Math.max(1, Math.round(this.count * BS / 1048576)); }
 	show() {
-		this.say(this.full ? "Browser-Speicher voll!" : !this.db ? "wird nicht gespeichert"
-			: this.mb + " MB" + (this.writing ? ", speichert …" : this.key ? " verschlüsselt" : " gespeichert"));
+		this.say(this.full ? t("Browser-Speicher voll!") : !this.db ? t("wird nicht gespeichert")
+			: this.mb + " MB" + (this.writing ? t(", speichert …") : this.key ? t(" verschlüsselt") : t(" gespeichert")));
 	}
 	close() { if (this.db) this.db.close(); this.db = null; }
 	async wipe() {

@@ -5,6 +5,8 @@
  * versteht Text, Bilder und Ton. Es kommt beim ersten Mal von huggingface.co und
  * bleibt danach im Browser liegen, dann geht es auch offline.
  */
+import { t } from "./sprache.js";
+
 export const GB = "3,2";
 /* Die langen Zahlen sind der Stand, so aendert sich das Modell nie von allein. Vorher
  * verglichen mit Qwen3, Qwen3-VL und Qwen3.5: die schweifen ab oder erfinden Befehle. */
@@ -126,7 +128,7 @@ export async function hoere(stuecke, { teil, ...rest }) {
 	for (const [i, data] of stuecke.entries()) {
 		teil(i / stuecke.length);
 		out.push(await antworte([{ role: "user", content: [{ type: "audio", data }, { type: "text",
-			text: "Schreib Wort für Wort mit, was hier gesagt wird, in der Sprache der Aufnahme und ohne Kommentar. Spricht niemand, beschreib in einem Satz in eckigen Klammern, was zu hören ist." }] }], { ...rest, stand: x => x === null || rest.stand(x) }));
+			text: t("Schreib Wort für Wort mit, was hier gesagt wird, in der Sprache der Aufnahme und ohne Kommentar. Spricht niemand, beschreib in einem Satz in eckigen Klammern, was zu hören ist.") }] }], { ...rest, stand: x => x === null || rest.stand(x) }));
 	}
 	return out.join(" ");
 }

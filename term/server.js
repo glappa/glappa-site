@@ -7,6 +7,7 @@
  * und bei jedem Besuch neu. Gegenstuecke: _docker/shellgate (an, aus, Hardware) und _docker/displaygate (der Rest),
  * das Protokoll steht dort im Kopf von server.py. Lokal reicht tools/terminal-lokal.py dieselben Wege durch wie der Apache. */
 import { leitung, schirm } from "./turbo.js";
+import { t } from "./sprache.js";
 
 const WEG = "/api/shell/", WS = location.origin.replace(/^http/, "ws") + WEG;
 export const frei = () => localStorage.getItem("glappaServer") === "1" && /^(localhost|127\.0\.0\.1|home\.glappa\.de)$/.test(location.hostname);
@@ -14,7 +15,7 @@ export const frei = () => localStorage.getItem("glappaServer") === "1" && /^(loc
 /* Zuletzt gehoert: { an, netz, mem, cpus, maxmem, maxcpus } */
 export let jetzt = null;
 const merk = d => { if ("mem" in d) { const { type, ...rest } = d; jetzt = rest; } return d; };
-const schlecht = text => new Error(text), zu = () => Object.assign(schlecht("Melde dich an der Server-VM an."), { anmelden: true });
+const schlecht = text => new Error(t(text)), zu = () => Object.assign(schlecht("Melde dich an der Server-VM an."), { anmelden: true });
 
 /* Eine Frage, eine Antwort, dann wieder auflegen */
 function frage(was) {
@@ -36,7 +37,7 @@ export const neu = () => frage({ type: "neu" });
 export async function anmelden(password) {
 	const r = await fetch(WEG + "anmelden", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) }).catch(() => null);
 	const d = await r?.json().catch(() => null);      /* der Proxy antwortet im Fehlerfall mit HTML */
-	return d?.ok ? "" : d?.msg || "Der Glappa-Server antwortet nicht.";
+	return d?.ok ? "" : d?.msg || t("Der Glappa-Server antwortet nicht.");
 }
 /* Gibt es Passkeys, oeffnet das Passwort nichts mehr (schluessel.js) */
 export const nur = () => fetch(WEG + "ich").then(r => r.json()).then(d => d.nur, () => false);
@@ -62,7 +63,7 @@ export function an(on) {
 		};
 		ws.onclose = e => {
 			if (!offen) return;
-			if (e.code === 4401 || !lief) { offen = false; return lief ? on.weg("Melde dich neu an.") : no(e.code === 4401 ? zu() : schlecht("Der Glappa-Server antwortet nicht.")); }
+			if (e.code === 4401 || !lief) { offen = false; return lief ? on.weg(t("Melde dich neu an.")) : no(e.code === 4401 ? zu() : schlecht("Der Glappa-Server antwortet nicht.")); }
 			if (steht) on.wieder(steht = false);
 			setTimeout(() => offen && los(), pause);
 			pause = Math.min(15000, pause * 1.6);
@@ -79,8 +80,8 @@ export function gib(id, file, nr, von, sag) {
 		x.open("POST", WEG + "datei");
 		x.setRequestHeader("X-Name", encodeURIComponent(file.name));
 		x.upload.onprogress = e => e.lengthComputable && sag(Math.round(e.loaded / e.total * 100));
-		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { ok({ fehler: "Der Glappa-Server hat die Datei nicht genommen." }); } };
-		x.onerror = () => ok({ fehler: "Die Datei kam nicht an." });
+		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { ok({ fehler: t("Der Glappa-Server hat die Datei nicht genommen.") }); } };
+		x.onerror = () => ok({ fehler: t("Die Datei kam nicht an.") });
 		x.send(new Blob([file], { type: "application/octet-stream" }));
 	});
 }

@@ -6,6 +6,7 @@
  * benutzt zuerst). Angepasst wird wie bei dwm im Quelltext, gleich hier oben.
  */
 import { TITEL, rahmen, kante } from "./rahmen.js";
+import { ort, t, wort } from "./sprache.js";
 const ALT = 1, SHIFT = 2, CTRL = 4;
 
 const tags = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -367,11 +368,12 @@ function drawbar() {
 	el("status", text + (text && oben && jetzt ? " |" : ""), bar);
 	if (oben) bar.append(uhrteile.datum, uhrteile.zeit);
 	anzeigezeile();
-	el("menu", "Menü", bar).title = "Programme (Alt+P)";
-	el("full", "⛶", bar).title = "Vollbild (Alt+Umschalt+F)";
+	el("menu", t("Menü"), bar).title = t("Programme (Alt+P)");
+	el("full", "⛶", bar).title = t("Vollbild (Alt+Umschalt+F)");
 }
 
-const werteliste = () => (texts.werte || "").split("|").map(t => t.trim()).filter(t => t && aussehen[WERTE[t.split(" ")[0]]] !== false);
+/* Die Namen davor kommen aus der VM, auf Deutsch ("Platte 3G/10G"): hier uebersetzt */
+const werteliste = () => (texts.werte || "").split("|").map(x => x.trim()).filter(x => x && aussehen[WERTE[x.split(" ")[0]]] !== false).map(x => x.replace(/^\S+/, w => wort(w)));
 /* Die Anzeige als eigene Zeile unten (aussehen.anzeige links oder rechts) */
 function anzeigezeile() {
 	const da = [texts.uhr, ...werteliste()].filter(Boolean);
@@ -380,7 +382,7 @@ function anzeigezeile() {
 	zeile.hidden = !["links", "rechts"].includes(aussehen.anzeige) || !da.length;
 }
 
-export function settitle(c, t) { c.title = t; if (c === sel) drawbar(); }
+export function settitle(c, text) { c.title = text; if (c.fr) raender(); if (c === sel) drawbar(); }
 export function status(part, text) {
 	if (texts[part] === text) return;
 	texts[part] = text;
@@ -448,7 +450,7 @@ export async function alspc(c, name, knoepfe, ende) {
 	const rand = document.createElement("div"), p = pc = { c, ende, rand };
 	rand.className = "pcleiste";
 	el("", name, rand);
-	for (const [t, fn] of [...knoepfe, ["Zurück ins Fenster", () => raus()]]) {
+	for (const [t, fn] of [...knoepfe, [() => wort("Zurück ins Fenster"), () => raus()]]) {
 		const b = document.createElement("button");
 		b.type = "button";
 		b.tabIndex = -1;
@@ -529,9 +531,9 @@ addEventListener("beforeunload", e => {
 	e.preventDefault();
 	setTimeout(() => {                        /* laeuft nur, wenn man geblieben ist */
 		strgw(c);
-		if (firefox) hinweis("Strg+W gehört in Firefox dem Browser. Heftest du diesen Tab an (Rechtsklick auf den Tab, „Tab anheften“), geht es ohne Nachfrage an die VM. "
-			+ "Am besten in einem eigenen Fenster: sonst springt Firefox bei Strg+W zum ersten Tab, der nicht angeheftet ist.");
-		else hinweis("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.", ["Vollbild", () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [["Als App", installieren]] : []));
+		if (firefox) hinweis(t("Strg+W gehört in Firefox dem Browser. Heftest du diesen Tab an (Rechtsklick auf den Tab, „Tab anheften“), geht es ohne Nachfrage an die VM. "
+			+ "Am besten in einem eigenen Fenster: sonst springt Firefox bei Strg+W zum ersten Tab, der nicht angeheftet ist."));
+		else hinweis(t("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM."), [t("Vollbild"), () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [[t("Als App"), installieren]] : []));
 	}, 400);
 });
 function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); } }
@@ -613,23 +615,23 @@ function context(on, e) {
 	const w = typeof on === "number" ? all.find(w => w.c === sel && w.active) || all.find(w => w.active) || all[0] : on || chips[0], c = w && w.c;
 	const act = fn => () => { if (here !== tagset[seltags]) view(here); if (c) pick(w); fn(); };
 	const items = [
-		...(here !== tagset[seltags] ? [["Anzeigen", () => view(here)], ["Dazu einblenden", () => toggleview(here)]] : []),
+		...(here !== tagset[seltags] ? [[t("Anzeigen"), () => view(here)], [t("Dazu einblenden"), () => toggleview(here)]] : []),
 		...(typeof on === "number" ? all.filter(x => x !== w).map(x => ["→ " + x.title, () => { view(here); pick(x); }]) : []),
 		...(c ? [
 			...(c.options ? c.options(w, act) : []),
-			...(c.klein || c.durchsichtig ? [] : [c.mini ? ["Wiederherstellen", () => pick(w)] : ["Minimieren", () => klein(c)]]),
-			...(c.lay ? [] : [[c.max ? "Nicht mehr maximieren" : "Maximieren", act(togglemax)], [c.floating ? "Einrasten (kacheln)" : "Schweben lassen", act(togglefloating)]]),
-			...(c.selbst ? [] : [["Größer", act(() => zoomwin(c, 2))], ["Kleiner", act(() => zoomwin(c, -2))], ["Normale Größe", act(() => zoomwin(c, 0))]]),
-			...(typeof on === "number" && all.length > 1 && all.every(x => x.c.zu) ? [["Alle hier schließen", () => all.forEach((x, k) => setTimeout(() => x.c.zu(x.id), k * 200))]] : []),
-			["Auf leeren Desktop legen", () => { const to = freetag(); send(w, to); view(to); }],
+			...(c.klein || c.durchsichtig ? [] : [c.mini ? [t("Wiederherstellen"), () => pick(w)] : [t("Minimieren"), () => klein(c)]]),
+			...(c.lay ? [] : [[c.max ? t("Nicht mehr maximieren") : t("Maximieren"), act(togglemax)], [c.floating ? t("Einrasten (kacheln)") : t("Schweben lassen"), act(togglefloating)]]),
+			...(c.selbst ? [] : [[t("Größer"), act(() => zoomwin(c, 2))], [t("Kleiner"), act(() => zoomwin(c, -2))], [t("Normale Größe"), act(() => zoomwin(c, 0))]]),
+			...(typeof on === "number" && all.length > 1 && all.every(x => x.c.zu) ? [[t("Alle hier schließen"), () => all.forEach((x, k) => setTimeout(() => x.c.zu(x.id), k * 200))]] : []),
+			[t("Auf leeren Desktop legen"), () => { const to = freetag(); send(w, to); view(to); }],
 			/* auf einen der Desktops, die oben in der Leiste stehen (wie das Ziehen des Schildes auf eine Zahl) */
 			...tags.map((_, k) => k).filter(k => !(here & 1 << k) && (k < always || windows(k).length || names[k]))
-				.map(k => [`Auf Desktop ${k + 1}${names[k] ? " (" + names[k].name + ")" : ""}`, () => send(w, 1 << k)]),
+				.map(k => [t`Auf Desktop ${k + 1}` + (names[k] ? " (" + names[k].name + ")" : ""), () => send(w, 1 << k)]),
 		] : []),
-		["Neue Shell", () => { if (here !== tagset[seltags]) view(here); term(); }],
-		...(c && c.kill && !c.options ? [["Beenden", () => c.kill()]] : []),
+		[t("Neue Shell"), () => { if (here !== tagset[seltags]) view(here); term(); }],
+		...(c && c.kill && !c.options ? [[t("Beenden"), () => c.kill()]] : []),
 	];
-	popmenu(w ? w.title : names[i] ? names[i].name : "Leerer Desktop", items, e);
+	popmenu(w ? w.title : names[i] ? names[i].name : t("Leerer Desktop"), items, e);
 }
 /* Eine Meldung oben in der Mitte, wenn etwas nicht ging: verschwindet nach ein paar Sekunden oder per Klick.
  * knoepfe: [Text, Funktion], etwa wohin man stattdessen kann. */
@@ -698,7 +700,7 @@ addEventListener("pointermove", e => {
 	if (!(e.buttons & 1)) return dragend();
 	const far = Math.hypot(e.clientX - held.x, e.clientY - held.y) > 8;
 	if (!ghost && far && (held.chip || bar.contains(under(e)))) {
-		if (held.w.tag >= 0) return geist(names[held.w.tag]?.name || "Desktop " + (held.w.tag + 1));
+		if (held.w.tag >= 0) return geist(names[held.w.tag]?.name || t`Desktop ${held.w.tag + 1}`);
 		const { c, id, title } = held.w, inner = c.wins && c.wins(Math.log2(tagset[seltags])).find(w => id ? w.id === id : w.active);
 		if (c.wins && !inner) return held = null;   /* leerer Desktop, da gibt es nichts zu ziehen */
 		if (inner) held.w.id = inner.id;      /* welches es ist, jetzt festhalten: gleich ist vielleicht ein anderes aktiv */
@@ -748,16 +750,17 @@ function dmenu() {
 	let items, at = 0;
 	const hidden = bar.hidden;
 	menu = document.createElement("input");
-	menu.setAttribute("aria-label", "Programm starten");
+	menu.setAttribute("aria-label", t("Programm starten"));
+	const name = new Map(Object.keys(apps).map(a => [wort(a), a]));   /* angezeigter Name -> Programm */
 	const list = document.createElement("span");
 	list.className = "items";
 	const draw = () => {
 		const q = menu.value.trim().toLowerCase().split(" ")[0];
-		const alle = [...Object.keys(apps), ...programme.liste().filter(p => !apps[p])];
+		const alle = [...name.keys(), ...programme.liste().filter(p => !apps[p] && !name.has(p))];
 		items = alle.filter(a => a.startsWith(q)).concat(alle.filter(a => a.indexOf(q) > 0)).slice(0, 400);
 		at = Math.max(0, Math.min(at, items.length - 1));
 		list.textContent = "";
-		items.forEach((a, i) => el("item" + (i === at ? " on" : "") + (apps[a] ? "" : " vm"), a, list));
+		items.forEach((a, i) => el("item" + (i === at ? " on" : "") + (name.has(a) ? "" : " vm"), a, list));
 		if (list.children[at]) list.children[at].scrollIntoView({ block: "nearest", inline: "nearest" });
 	};
 	const close = run => {
@@ -766,7 +769,7 @@ function dmenu() {
 		bar.hidden = hidden;
 		arrange();
 		focus(sel);
-		if (run) apps[run] ? spawn(run) : programme.start(run);
+		if (run) name.has(run) ? spawn(name.get(run)) : apps[run] ? spawn(run) : programme.start(run);
 	};
 	bar.hidden = false;
 	leeren();
@@ -839,7 +842,7 @@ wm.addEventListener("pointerdown", e => {
 	b[3](b[4] !== null ? b[4] : on === "tag" ? 1 << it.dataset.i : chips[it.dataset.k], e);
 }, true);
 /* Rechtsklick auf die Anzeige: wo sie steht und was darin steht (ansicht.js) */
-function anzeigemenu(e) { e.preventDefault(); popmenu("Anzeige", anzeigeitems(mark), e); }
+function anzeigemenu(e) { e.preventDefault(); popmenu(t("Anzeige"), anzeigeitems(mark), e); }
 zeile.addEventListener("contextmenu", anzeigemenu);
 bar.addEventListener("contextmenu", e => {
 	if (!menu && e.target.closest(".status, .symbole")) return anzeigemenu(e);
@@ -861,21 +864,21 @@ const mark = on => (on ? "✓ " : "\u2003 ");
 export function ondesk(desk, anzeige) { deskitems = desk; anzeigeitems = anzeige; }
 function deskmenu(e) {
 	const i = Math.log2(tagset[seltags] & -tagset[seltags]), da = clients.find(c => visible(c) && c.start) || clients.find(c => c.start), now = layout();
-	popmenu("Desktop " + (i + 1), [
-		["Neues Terminal", term],
+	popmenu(t`Desktop ${i + 1}`, [
+		[t("Neues Terminal"), term],
 		...(da ? da.start() : []),
-		["VM-Übersicht", () => spawn("vm-übersicht")],
-		["Programme … (Alt+P)", dmenu],
-		["Helfer", () => spawn("helfer")],
+		[t("VM-Übersicht"), () => spawn("vm-übersicht")],
+		[t("Programme … (Alt+P)"), dmenu],
+		[t("Helfer"), () => spawn("helfer")],
 		...deskitems(mark),
-		["Anzeige: Uhr, RAM, Internet …", () => queueMicrotask(() => anzeigemenu(e))],
-		["Anordnung", null],
-		...layouts.map((l, k) => [mark(l === now) + ["Kacheln", "Schwebend, frei verschieben", "Ein Fenster groß"][k], () => setlayout(k)]),
-		["Schrift größer (Alt++)", () => setfont(+1)],
-		["Schrift kleiner (Alt+-)", () => setfont(-1)],
-		[bar.hidden ? "Leiste zeigen (Alt+B)" : "Leiste ausblenden (Alt+B)", togglebar],
-		[pc || document.body.classList.contains("wmfull") ? "Vollbild beenden" : "Vollbild (alle Tasten an die VM)", fullscreen],
-		...(app ? [["Als App installieren (Strg+W geht dann an die VM)", installieren]] : []),
+		[t("Anzeige: Uhr, RAM, Internet …"), () => queueMicrotask(() => anzeigemenu(e))],
+		[t("Anordnung"), null],
+		...layouts.map((l, k) => [mark(l === now) + t(["Kacheln", "Schwebend, frei verschieben", "Ein Fenster groß"][k]), () => setlayout(k)]),
+		[t("Schrift größer (Alt++)"), () => setfont(+1)],
+		[t("Schrift kleiner (Alt+-)"), () => setfont(-1)],
+		[bar.hidden ? t("Leiste zeigen (Alt+B)") : t("Leiste ausblenden (Alt+B)"), togglebar],
+		[pc || document.body.classList.contains("wmfull") ? t("Vollbild beenden") : t("Vollbild (alle Tasten an die VM)"), fullscreen],
+		...(app ? [[t("Als App installieren (Strg+W geht dann an die VM)"), installieren]] : []),
 	], e);
 }
 /* Strg+Mausrad (auf dem Touchpad: zwei Finger spreizen) vergroessert das Fenster unter der Maus */
@@ -899,6 +902,7 @@ screen.addEventListener("pointerover", e => {
 new ResizeObserver(() => arrange()).observe(screen);
 let letzte = 0;
 addEventListener("wmstil", () => { clock(); drawbar(); if (aussehen.luecke !== letzte) { letzte = aussehen.luecke; arrange(); } });
+addEventListener("glappasprache", () => { uhrminute = ""; clock(); drawbar(); });
 
 /* ── Datum und Uhrzeit in der Leiste. Ein Klick darauf oeffnet ihre Einstellungen: 24 oder 12 Stunden, Sekunden, Zeitzone,
  * Format des Datums, Kalenderwoche, ein Monatskalender. Gemerkt in glappaUhr. ── */
@@ -914,7 +918,7 @@ const DATUM = {
 const ZONEN = [["", "Automatisch"], ["UTC", "UTC"], ["Europe/London", "London"], ["America/New_York", "New York"], ["America/Los_Angeles", "Los Angeles"],
 	["Asia/Tokyo", "Tokio"], ["Australia/Sydney", "Sydney"]];
 const hierzone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-const zonename = z => ZONEN.find(x => x[0] === z)?.[1] || z;
+const zonename = z => wort(ZONEN.find(x => x[0] === z)?.[1] || z);
 /* Jahr, Monat, Tag in der gewaehlten Zeitzone */
 function tagteile(d, zone = uhr.zone) {
 	const t = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "numeric", day: "numeric", timeZone: zone || undefined }).formatToParts(d).map(p => [p.type, +p.value]));
@@ -926,19 +930,21 @@ function kalenderwoche(j, m, t) {
 	d.setUTCDate(d.getUTCDate() + 4 - wt);
 	return Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
 }
+const kwtext = n => wort("KW") + " " + n;
 function datumtext(d = new Date(), format = uhr.format, kw = uhr.kw) {
 	const [j, m, t] = tagteile(d);
-	const text = format === "iso" ? `${j}-${String(m).padStart(2, "0")}-${String(t).padStart(2, "0")}` : d.toLocaleDateString("de-DE", { ...(DATUM[format] || DATUM.kurz), timeZone: uhr.zone || undefined });
-	return text + (kw ? " · KW " + kalenderwoche(j, m, t) : "");
+	const text = format === "iso" ? `${j}-${String(m).padStart(2, "0")}-${String(t).padStart(2, "0")}` : d.toLocaleDateString(ort(), { ...(DATUM[format] || DATUM.kurz), timeZone: uhr.zone || undefined });
+	return text + (kw ? " · " + kwtext(kalenderwoche(j, m, t)) : "");
 }
 function zeittext(d = new Date(), h12 = uhr.h12, sekunden = uhr.sekunden, zone = uhr.zone, mitzone = true) {
-	const text = d.toLocaleTimeString("de-DE", { hour: h12 ? "numeric" : "2-digit", minute: "2-digit", ...(sekunden && { second: "2-digit" }), hour12: h12, timeZone: zone || undefined });
+	const text = d.toLocaleTimeString(ort(), { hour: h12 ? "numeric" : "2-digit", minute: "2-digit", ...(sekunden && { second: "2-digit" }), hour12: h12, timeZone: zone || undefined });
 	return text + (zone && mitzone ? " " + zonename(zone) : "");
 }
 /* Die beiden Teile in der Leiste. Sie bleiben dieselben Elemente, so springt beim Sekundentakt nichts */
 const uhrteil = (cls, name, fn) => {
 	const s = document.createElement("span");
-	Object.assign(s, { className: cls, tabIndex: 0, title: name + ": Klick für Einstellungen" });
+	Object.assign(s, { className: cls, tabIndex: 0 });
+	s.name = name;
 	s.setAttribute("role", "button");
 	s.addEventListener("keydown", e => {
 		if (e.key !== "Enter" && e.key !== " ") return;
@@ -956,32 +962,32 @@ function setzuhr(neu) {
 	clock();
 }
 function kopiere(text) {
-	navigator.clipboard?.writeText(text).then(() => status("note", "Kopiert: " + text), () => status("note", text));
+	navigator.clipboard?.writeText(text).then(() => status("note", t("Kopiert:") + " " + text), () => status("note", text));
 	setTimeout(() => status("note", ""), 4000);
 }
 function zeitmenu(_, e) {
 	const d = new Date();
-	popmenu("Uhrzeit", [
-		[mark(!uhr.h12) + "24 Stunden (" + zeittext(d, false, false, uhr.zone, false) + ")", () => setzuhr({ h12: false })],
-		[mark(uhr.h12) + "12 Stunden (" + zeittext(d, true, false, uhr.zone, false) + ")", () => setzuhr({ h12: true })],
-		[mark(uhr.sekunden) + "Sekunden zeigen", () => setzuhr({ sekunden: !uhr.sekunden })],
-		["Zeitzone", null],
-		...ZONEN.map(([z, n]) => [mark(uhr.zone === z) + (z ? n : `${n} (${hierzone.replace(/_/g, " ")})`) + " · " + zeittext(d, uhr.h12, false, z, false), () => setzuhr({ zone: z })]),
+	popmenu(t("Uhrzeit"), [
+		[mark(!uhr.h12) + t`24 Stunden (${zeittext(d, false, false, uhr.zone, false)})`, () => setzuhr({ h12: false })],
+		[mark(uhr.h12) + t`12 Stunden (${zeittext(d, true, false, uhr.zone, false)})`, () => setzuhr({ h12: true })],
+		[mark(uhr.sekunden) + t("Sekunden zeigen"), () => setzuhr({ sekunden: !uhr.sekunden })],
+		[t("Zeitzone"), null],
+		...ZONEN.map(([z, n]) => [mark(uhr.zone === z) + (z ? wort(n) : `${wort(n)} (${hierzone.replace(/_/g, " ")})`) + " · " + zeittext(d, uhr.h12, false, z, false), () => setzuhr({ zone: z })]),
 		["", null],
-		["Uhrzeit kopieren", () => kopiere(zeittext(new Date()))],
-		["Was die Leiste zeigt …", () => queueMicrotask(() => anzeigemenu(e))],
+		[t("Uhrzeit kopieren"), () => kopiere(zeittext(new Date()))],
+		[t("Was die Leiste zeigt …"), () => queueMicrotask(() => anzeigemenu(e))],
 	], e);
 }
 function datummenu(_, e) {
 	const d = new Date();
-	popmenu("Datum", [
-		["Kalender …", () => queueMicrotask(() => kalender(e))],
-		["Format", null],
+	popmenu(t("Datum"), [
+		[t("Kalender …"), () => queueMicrotask(() => kalender(e))],
+		[t("Format"), null],
 		...Object.keys(DATUM).map(k => [mark(uhr.format === k) + datumtext(d, k, false), () => setzuhr({ format: k })]),
-		[mark(uhr.kw) + "Kalenderwoche zeigen (KW " + kalenderwoche(...tagteile(d)) + ")", () => setzuhr({ kw: !uhr.kw })],
+		[mark(uhr.kw) + t`Kalenderwoche zeigen (${kwtext(kalenderwoche(...tagteile(d)))})`, () => setzuhr({ kw: !uhr.kw })],
 		["", null],
-		["Datum kopieren", () => kopiere(datumtext(new Date()))],
-		["Was die Leiste zeigt …", () => queueMicrotask(() => anzeigemenu(e))],
+		[t("Datum kopieren"), () => kopiere(datumtext(new Date()))],
+		[t("Was die Leiste zeigt …"), () => queueMicrotask(() => anzeigemenu(e))],
 	], e);
 }
 /* Ein Monatskalender mit Kalenderwochen, heute hervorgehoben, blaettern mit ‹ › oder den Pfeiltasten */
@@ -992,15 +998,15 @@ function kalender(e) {
 	const k = document.createElement("div");
 	k.className = "popup kalender";
 	k.setAttribute("role", "dialog");
-	k.setAttribute("aria-label", "Kalender");
+	k.setAttribute("aria-label", t("Kalender"));
 	const knopf = (text, fn, label) => { const b = document.createElement("button"); b.textContent = text; b.onclick = fn; if (label) b.setAttribute("aria-label", label); return b; };
 	const zeichne = () => {
 		const kopf = document.createElement("div"), titel = document.createElement("b"), netz = document.createElement("div");
 		kopf.className = "kopf";
-		titel.textContent = new Date(Date.UTC(j, m - 1, 1)).toLocaleDateString("de-DE", { month: "long", year: "numeric", timeZone: "UTC" });
-		kopf.append(knopf("‹", () => blaettern(-1), "Monat davor"), titel, knopf("›", () => blaettern(1), "Monat danach"));
+		titel.textContent = new Date(Date.UTC(j, m - 1, 1)).toLocaleDateString(ort(), { month: "long", year: "numeric", timeZone: "UTC" });
+		kopf.append(knopf("‹", () => blaettern(-1), t("Monat davor")), titel, knopf("›", () => blaettern(1), t("Monat danach")));
 		netz.className = "tage";
-		for (const t of ["KW", "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) el("wt", t, netz);
+		for (const w of ["KW", "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) el("wt", wort(w), netz);
 		const erster = (new Date(Date.UTC(j, m - 1, 1)).getUTCDay() + 6) % 7, anzahl = new Date(Date.UTC(j, m, 0)).getUTCDate();
 		for (let z = 0; z < Math.ceil((erster + anzahl) / 7); z++) {
 			const montag = new Date(Date.UTC(j, m - 1, 1 + z * 7 - erster));
@@ -1013,7 +1019,7 @@ function kalender(e) {
 		}
 		const fuss = document.createElement("div");
 		fuss.className = "fuss";
-		fuss.append(knopf("Heute", () => { j = hj; m = hm; zeichne(); }), knopf("Schließen", zu));
+		fuss.append(knopf(t("Heute"), () => { j = hj; m = hm; zeichne(); }), knopf(t("Schließen"), zu));
 		k.replaceChildren(kopf, netz, fuss);
 	};
 	const blaettern = n => { m += n; if (m < 1) { m = 12; j--; } if (m > 12) { m = 1; j++; } zeichne(); };
@@ -1041,6 +1047,7 @@ function clock() {
 	uhrteile.zeit.textContent = zt;
 	uhrteile.datum.hidden = !dt;
 	uhrteile.zeit.hidden = !zt;
+	for (const s of [uhrteile.datum, uhrteile.zeit]) s.title = t`${t(s.name)}: Klick für Einstellungen`;
 	texts.uhr = [dt, zt].filter(Boolean).join(" ");
 	const minute = [dt, aussehen.uhr && zeittext(d, uhr.h12, false), aussehen.anzeige, aussehen.symbole].join("|");
 	if (minute !== uhrminute) { uhrminute = minute; drawbar(); } else anzeigezeile();
