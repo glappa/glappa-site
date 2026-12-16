@@ -476,7 +476,9 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - Ganz gross bleibt ganz gross: War ihr Fenster beim Booten maximiert, gehen „Tor verbindet“, der Tor Browser und alles
   danach maximiert auf, dazwischen steht der Rahmen weiter („Tor Browser öffnet sich …“). Das gilt fuer jede VM, deren
   dwm hier mitmacht, und wird gemerkt (`grossmerken()`: je VM `c.ganzgross`, sonst `localStorage.glappaGanzgross`): Was
-  man zuletzt gemacht hat (maximiert oder wieder klein), gilt beim naechsten Start auch fuer ihr erstes Fenster.
+  man zuletzt gemacht hat (maximiert oder wieder klein), gilt beim naechsten Start auch fuer ihr erstes Fenster. Nimmt
+  sich ein maximiertes Fenster selbst eine andere Groesse (der Tor Browser manchmal, wenn eine Seite geladen hat), holt die
+  Seite es nach einer Sekunde zurueck (`bleibtgross()`); nur was man selbst anders hinsetzt, bleibt so.
 - Verwackelter Takt: Der Filter des Hilfsprogramms (`FILTER` in `tools/vmturbo.py`) haelt jedes Paket, das die anonyme
   VM hinausschickt, zufaellig bis zu 50 ms zurueck (`ZITTERN`), in der Reihenfolge, in der es kam. Wer die Leitung
   beobachtet, sieht nicht genau den Takt des Browsers. Das ist eine kleine Zugabe, kein Schutz gegen jemanden, der den

@@ -2013,6 +2013,8 @@ function makefast(m) {
  * oberen Rand gezogen), gilt fuer alles, was danach in ihr aufgeht (hinsetzen), und beim naechsten Start fuer ihr Fenster.
  * Gemerkt je VM, und allgemein fuer die, die es noch nicht wissen: neue und Wegwerf-VMs wie das anonyme Linux. */
 const grossmerk = c => c.ganzgross ?? localStorage.glappaGanzgross === "1";
+/* Dieses Fenster soll ganz gross bleiben (hinsetzen holt es zurueck), oder nicht mehr: man hat es selbst anders hingesetzt */
+const bleibtgross = (m, id, an) => (m.desk.ganz ||= new Set())[an ? "add" : "delete"](id);
 function grossmerken(m, an) {
 	m.ganzgross = an;
 	localStorage.glappaGanzgross = an ? "1" : "0";
@@ -2252,6 +2254,15 @@ function hinsetzen(m, f) {
 		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;
 		if (t > frei) { d.reinzeit[f.id] = t + 1000; d.gesetzt.add(f.id); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
 	}
+	/* Ganz gross gemacht (bleibtgross) bleibt ganz gross, auch wenn das Programm sich selbst eine andere Groesse nimmt: der Tor
+	 * Browser tut das, sobald eine Seite geladen hat (dann ist um die Seite genau 1400 x 900). Hoechstens jede Sekunde. */
+	if (f.titel && d.ganz?.has(f.id) && klebt(f, W, H, aussehen.luecke) !== "oben") {
+		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;
+		if (t > frei) { d.reinzeit[f.id] = t + 1000; return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+		clearTimeout(d.reinwarte);
+		d.reinwarte = setTimeout(() => ausschnitt(m), frei - t + 20);
+		return;
+	}
 	const weg = f.titel && rein(f, W, H);
 	if (!neu && d.gesetzt.has(f.id)) {
 		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;   /* hoechstens jede Sekunde, falls die VM es anders will */
@@ -2269,7 +2280,7 @@ function hinsetzen(m, f) {
 	/* Ganz gross fangen an: der Tor Browser (nur dann passt die Groesse hinein, die Webseiten bei den meisten sehen,
 	 * privatgroesse), und jedes Fenster, solange man die der VM gross haben will (grossmerken): War ihr Fenster beim Booten
 	 * gross, bleibt alles gross, was danach aufgeht. Zurueck geht es auf den Platz beim Booten oder die Treppe. */
-	if (!alt && (tor || d.art === 1 && f.titel && m.ganzgross)) { d.vor.set(f.id, erst || frei); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+	if (!alt && (tor || d.art === 1 && f.titel && m.ganzgross)) { d.vor.set(f.id, erst || frei); bleibtgross(m, f.id, m.ganzgross && f.titel); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
 	if (erst) return setze(m, f.id, rein(erst, W, H) || erst);
 	setze(m, f.id, alt && !rein(alt, W, H) ? alt : frei);
 }
@@ -2331,6 +2342,7 @@ function rand(m, id) {
 		},
 		ende(p, art, rand) {
 			if (art !== "zug") {                  /* losgelassen: noch die letzte Groesse, dann gilt wieder, was die VM meldet */
+				bleibtgross(m, id, false);
 				d.gross.p = p;
 				setze(m, id, p);
 				const t = performance.now(), da = () => { const n = f()?.echt; return !n || Math.abs(n.w - p.w) < 6 && Math.abs(n.h - p.h) < 6; };
@@ -2343,6 +2355,7 @@ function rand(m, id) {
 			/* oben angedockt: ganz gross. Ein grosses weggezogen: nicht mehr */
 			if (rand === "oben") grossmerken(m, true);
 			else if (klebt(q, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben") grossmerken(m, false);
+			bleibtgross(m, id, rand === "oben");
 			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke });
 			/* Landet es teilweise draussen, merken wir uns sein ganzes Abbild fuers Zurueckholen (siehe start) */
 			const k = c(), g = v => Math.round(v / d.s), vx = g(p.x - d.dx), vy = g(p.y - d.dy);
@@ -2359,6 +2372,7 @@ function rand(m, id) {
 			if (v) d.vor.delete(id); else d.vor.set(id, { x: q.x, y: q.y, w: q.w, h: q.h });
 			setze(m, id, v || platz("oben", d.el.clientWidth, d.el.clientHeight, aussehen.luecke));
 			grossmerken(m, !v);
+			bleibtgross(m, id, !v);
 		},
 		klein: d.kannmini ? () => d.klein(id) : null,
 		rast: () => d.art === 1 ? anordnen(0) : ctl(m, "wm rast 0 " + id),
@@ -3242,7 +3256,7 @@ function folgt(m) {
 		const f = d.alle?.find(f => f.id === d.active);
 		if (!f || f.art === "+") return;
 		const k = kante(pfeil, f, f.titel ? d.vor.get(f.id) : null, d.el.clientWidth, d.el.clientHeight, aussehen.luecke);
-		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); grossmerken(m, klebt(k.r, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben"); }
+		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); const oben = klebt(k.r, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben"; grossmerken(m, oben); bleibtgross(m, f.id, oben); }
 		else if (pfeil === "unten" && f.titel) d.art !== 1 ? ctl(m, "wm rast 0 " + f.id) : d.kannmini && d.klein(f.id);
 	};
 }
@@ -3306,6 +3320,7 @@ function desks(m, line) {
 	/* Terminals heissen am Anfang und nach jedem Befehl "Terminal ~" (etc/glappa/bashrc), waehrend eines Befehls wie er.
 	 * Einmal Terminal, immer Terminal: dort fuegen Strg+V und Rechtsklick ein (turbo.js ablage) */
 	d.terms = new Set(d.list.filter(w => d.terms?.has(w.id) || /^Terminal\b/.test(w.title)).map(w => w.id));
+	for (const id of d.ganz || []) if (!d.list.some(w => w.id === id)) d.ganz.delete(id);   /* zu gegangene vergessen */
 	const neu = d.gemeldet && d.list.find(w => !old.has(w.id));   /* beim ersten Mal sind alle neu: dann nicht springen */
 	d.gemeldet = true;
 	zuhause(m);
