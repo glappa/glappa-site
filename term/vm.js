@@ -516,7 +516,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 8;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 9;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	const recht = i ? "granted" : await turbo.erlaubt();

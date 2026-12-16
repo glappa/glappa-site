@@ -59,8 +59,8 @@ WIN = sys.platform == 'win32'
 # 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden  4 Windows 10/11 (TPM, Secure Boot,
 # Treiber-CD), Pinning unter Windows  5 Windows mit virtio-vga und Grafiktreiber beim Setup  6 VMs aus dem Virtual Machine Manager,
 # weitere und vorhandene Platten, Windows-Konto  7 SSH-Pruefung und Weiterleitung am Router, aktualisiert sich selbst
-# 8 verwackelter Takt der anonymen VM (ZITTERN)
-WERKZEUGE = 8
+# 8 verwackelter Takt der anonymen VM (ZITTERN)  9 Kaefig: QEMU eingesperrt (bubblewrap, seccomp), Steuerung nur mit Schluessel
+WERKZEUGE = 9
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -69,8 +69,8 @@ BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinter
 ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
-FERTIG = {'glappa64': ('b603be8fdf03', '9f8e327ab3b595c17b6d6f8fa8dba68f7cbeb50398c9077e5516c9a770903766', 418),
-          'privat64': ('1a076dbbf72d', 'db8482935389982babdabc405cabb061eef617415870c56ea97ef814686461c4', 444),
+FERTIG = {'glappa64': ('d51ce45da5f7', '3a16a3de326497c71b808673a0f8889bfbbb51b46c062bd678f4db0596efe69a', 418),
+          'privat64': ('caddf3b2967b', '256b9ae7a249f4925cf562b6a6996fe4e915f9182003f14c19a92df2cff7d3c1', 444),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
@@ -394,7 +394,10 @@ def lies(port, k):
     fehlt = 0
     while fehlt < 60:
         try:
-            s = socket.create_connection(('127.0.0.1', port), 3)
+            if port.isdigit():
+                s = socket.create_connection(('127.0.0.1', int(port)), 3)
+            else:                              # eine VM im Kaefig: ihr Unix-Socket in .ID.lauf
+                s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(port)
         except OSError:
             fehlt += 1; time.sleep(1); continue
         s.settimeout(None)                     # ohne Verkehr kommt lange nichts: warten, nicht abbrechen
@@ -413,7 +416,7 @@ def lies(port, k):
                     dazu += l; i += 4 + l
                 summe[k] += dazu; rest = rest[i:]
         time.sleep(0.5)
-leser = [threading.Thread(target=lies, args=(int(p), k), daemon=True) for k, p in enumerate(sys.argv[2:4])]
+leser = [threading.Thread(target=lies, args=(p, k), daemon=True) for k, p in enumerate(sys.argv[2:4])]
 for t in leser:
     t.start()
 while any(t.is_alive() for t in leser):
@@ -421,6 +424,84 @@ while any(t.is_alive() for t in leser):
         f.write('%d %d\n' % tuple(summe))
     os.replace(sys.argv[4] + '.teil', sys.argv[4])
     time.sleep(1)
+'''
+# Der Pfoertner einer VM im Kaefig (relais()). Ihr QEMU lauscht dann nicht mehr auf 127.0.0.1, sondern an Unix-Sockets in ihrem
+# Ordner .ID.lauf, und den sieht keine andere VM. Die Ports davor (QMP, Bild, Draht, Dateien) haelt dieser Pfoertner, und er
+# laesst nur durch, wer als Erstes ihren Schluessel schickt (eine Zeile). Der steht in .ID.relais, ausserhalb jedes Kaefigs.
+# Bricht jemand aus seiner VM aus, teilt er sich mit den anderen zwar das Netz des Rechners, steuern kann er sie so aber nicht.
+# Er oeffnet die Ports, sobald QEMU lauscht, und endet mit QEMU.
+#   glappa-relais ID DATEI ORDNER PORT:NAME ...   DATEI: .ID.relais, ORDNER: .ID.lauf, NAME: der Unix-Socket darin
+RELAIS = r'''import hmac, json, os, socket, sys, threading, time
+i, ordner, paare = sys.argv[2], sys.argv[4], [p.split(':', 1) for p in sys.argv[5:]]
+with open(sys.argv[3]) as f:
+    schluessel = json.load(f)['schluessel'].encode()
+muster = b'-name\0glappa-' + i.encode() + b'\0'
+
+def qemu_da():
+    for p in os.listdir('/proc'):
+        try:
+            with open('/proc/' + p + '/cmdline', 'rb') as f:
+                if p.isdigit() and muster in f.read():
+                    return True
+        except OSError:
+            pass
+    return False
+
+def weiter(a, b):
+    try:
+        while d := a.recv(1 << 18):
+            b.sendall(d)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+def bedienen(c, name):
+    try:
+        c.settimeout(10)
+        z = b''
+        while not z.endswith(b'\n') and len(z) < 200:     # einzeln: was danach kommt, gehoert schon QEMU
+            d = c.recv(1)
+            if not d:
+                raise OSError
+            z += d
+        if not hmac.compare_digest(z.strip(), schluessel):
+            raise OSError
+        c.settimeout(None)
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        u = socket.socket(socket.AF_UNIX)
+        u.connect(os.path.join(ordner, name))
+    except OSError:
+        c.close()
+        return
+    threading.Thread(target=weiter, args=(u, c), daemon=True).start()
+    weiter(c, u)
+    c.close()
+    u.close()
+
+def tuer(s, name):
+    while True:
+        c, _ = s.accept()
+        threading.Thread(target=bedienen, args=(c, name), daemon=True).start()
+
+ende = time.monotonic() + 120                    # QEMU legt seine Sockets beim Start an. Kommen sie nicht, startet es nicht
+while not os.path.exists(os.path.join(ordner, paare[0][1])):
+    if time.monotonic() > ende:
+        sys.exit(1)
+    time.sleep(0.1)
+for port, name in paare:
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(('127.0.0.1', int(port)))
+    s.listen(16)
+    threading.Thread(target=tuer, args=(s, name), daemon=True).start()
+weg = 0
+while weg < 3:                                   # QEMU (oder sein Kaefig) laeuft noch?
+    time.sleep(2)
+    weg = 0 if qemu_da() else weg + 1
 '''
 # Die Abschottung einer VM (abschotten()). QEMUs NAT macht aus 10.0.2.2 den PC selbst (127.0.0.1): dort lauschen QMP, VNC und
 # Draht aller VMs, und wer QMP hat, steuert QEMU und damit den PC. Darum gibt QEMU jedes Paket, das die VM ins Netz schickt,
@@ -1267,9 +1348,19 @@ class Turbo:
         hier = w.q('').replace('\\', '/')         # nur VMs aus dem eigenen Ordner: ein zweites Hilfsprogramm (anderer ORDNER) laesst fremde in Ruhe
         for z in (r.stdout or '').splitlines():
             m = re.search(r'-name glappa-([a-z0-9]+) .*-vnc 127\.0\.0\.1:(\d+)\S* .*-qmp tcp:127\.0\.0\.1:(\d+)', z)
+            k = not m and re.search(r'-name glappa-([a-z0-9]+) .*-vnc unix:\S+ .*-qmp unix:', z)    # im Kaefig: hinter ihrem Pfoertner
+            if k and k[1] not in self.vms and hier in z.replace('\\', '/'):
+                try:
+                    with open(w.p(f'.{k[1]}.relais')) as f:
+                        n = json.load(f)['n']
+                except (OSError, ValueError, KeyError):
+                    continue
+                schluessel = self.relais(k[1], n, None, neu=False)
+                m = schluessel and ('', k[1], str(n), str(4400 + n))     # wie ein Treffer oben: ID, n, QMP-Port
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
-                                       'vga': 'virtio' if 'virtio-vga' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else ''}
+                                       'vga': 'virtio' if 'virtio-vga' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
+                                       **({'schluessel': schluessel, 'lauf': True} if k else {})}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
                     self.zaehlen(vm, m[1])
                 if 'id=netz' in z:                  # der Filter genauso. VMs von vor der Abschottung bekommen ihn im Betrieb
@@ -1289,7 +1380,7 @@ class Turbo:
         if vm.get('lv'):
             return self.lv_qmp(vm, befehle)
         try:
-            with socket.create_connection(('127.0.0.1', vm['qmp']), zeit) as s:
+            with self.anschluss(vm, vm['qmp'], zeit) as s:
                 f = s.makefile('rwb')
                 f.readline()
                 out = None
@@ -1307,7 +1398,8 @@ class Turbo:
         (von ihr, Upload), jedes als 4 Bytes Laenge und das Paket. Gezaehlt werden nur die Bytes, gelesen oder aufgehoben wird
         nichts. Das macht ein kleiner Zaehler neben QEMU (ZAEHLER, in WSL oder unter Linux): so muss nichts davon ueber die
         Grenze zu Windows, und er schreibt nur die Summen in .ID.netz. Er laeuft weiter, wenn dieses Programm neu startet."""
-        w, ports = self.wirt, (str(4100 + vm['n']), str(4000 + vm['n']))
+        w = self.wirt
+        ports = (w.q(f'.{i}.lauf', 'zab'), w.q(f'.{i}.lauf', 'zauf')) if vm.get('lauf') else (str(4100 + vm['n']), str(4000 + vm['n']))
         if w.wsl or not WIN:
             if lauf(w.cmd(['pgrep', '-f', f'[g]lappa-zaehler {ports[0]} ']), timeout=10).returncode != 0:   # [g]: findet sich nicht selbst
                 # in einer Unter-Shell und mit kurzer Pause: endet der Aufruf sofort, nimmt WSL den Prozess sonst gleich mit
@@ -1349,12 +1441,132 @@ class Turbo:
         .ID.sperre, damit ihn auch ein neu gestartetes Hilfsprogramm wieder anwerfen kann. lan: das lokale Netz ist erlaubt.
         zittern: so viele ms haelt er jedes Paket hoechstens zurueck"""
         w = self.wirt
-        ab, ein = (w.q(f'.{i}.ab'), w.q(f'.{i}.ein')) if w.wsl or not WIN else (str(4500 + n), str(4600 + n))
+        if w.wsl or not WIN:                  # in ihrem Ordner .ID.lauf: den sieht sie auch im Kaefig (kaefig())
+            os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
+        ab, ein = (w.q(f'.{i}.lauf', 'ab'), w.q(f'.{i}.lauf', 'ein')) if w.wsl or not WIN else (str(4500 + n), str(4600 + n))
         with open(w.p(f'.{i}.sperre'), 'w') as f:
             json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen()), str(zittern)], f)
         if w.wsl or not WIN:                  # ein Filter von vorher (selbe VM) bekaeme sonst die neuen Anschluesse
             lauf(w.cmd(['pkill', '-f', f'[g]lappa-filter {ab} ']), timeout=10)
         return sperre_argumente(ab, ein)
+
+    # ── Der Kaefig: bricht jemand aus einer VM aus (eine Luecke in QEMUs Geraeten), steht er in einem QEMU, das fast nichts darf ──
+    def kaefig_kann(self):
+        """Kann dieser Rechner QEMU einsperren? Unter Linux und in WSL mit bubblewrap (bwrap, ohne root ueber einen
+        User-Namespace). Liefert {resolv: echter Pfad von /etc/resolv.conf} oder None (dann ohne Kaefig, nur mit seccomp)."""
+        w = self.wirt
+        if '_kaefig' not in self.__dict__:
+            k = None
+            if w and w.qemu and (w.wsl or sys.platform.startswith('linux')):
+                r = lauf(w.cmd(['sh', '-c', 'bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /mnt --unshare-ipc --unshare-pid --new-session '
+                                '--cap-drop ALL -- true && readlink -f /etc/resolv.conf']), timeout=20)
+                if r.returncode == 0:
+                    k = {'resolv': (r.stdout or '').strip().splitlines()[-1:] or ['']}
+                    k['resolv'] = k['resolv'][0] if k['resolv'][0].startswith('/') else ''
+            self.__dict__['_kaefig'] = k
+        return self.__dict__['_kaefig']
+
+    def sandbox_kann(self, exe):
+        """Kann dieses QEMU seccomp (-sandbox)? Gebaut mit libseccomp: unseres, das von Debian, Ubuntu, Fedora ... Unter Windows nicht."""
+        w = self.wirt
+        s = self.__dict__.setdefault('_sandbox', {})
+        if exe not in s:
+            s[exe] = bool(w and (w.wsl or sys.platform.startswith('linux')) and lauf(w.cmd([exe, '-sandbox', 'on', '-version']), timeout=20).returncode == 0)
+        return s[exe]
+
+    def kaefig(self, i, argv, exe, smb=False):
+        """QEMU einsperren, bevor es startet. Zwei Schichten, beide ohne root:
+        - seccomp (QEMUs -sandbox): kein Programm starten (spawn, ausser fuer den gemeinsamen Ordner: smbd), keine Rechte
+          wechseln, keine veralteten Systemaufrufe, keine Prioritaeten und Kerne. Eine Shell bekommt ein Angreifer so nicht.
+        - bubblewrap: das System nur lesbar, /home, /mnt (die Laufwerke von Windows), /run (Docker, WSL), /tmp leer. Sichtbar
+          bleibt nur, was diese eine VM braucht: ihre Platten und Dateien (alles, was in argv steht), Grundplatten, ISOs, Treiber,
+          unser QEMU, dazu ihr Ordner .ID.lauf fuer Sockets und Foto. Die anderen VMs liegen fuer sie nicht da. Eigene
+          Prozessliste: andere Prozesse des Rechners (die anderen VMs, ihre Filter) sieht sie nicht und kann ihnen auch keine
+          Signale schicken.
+        Das Netz teilt sie mit dem Rechner (QEMUs eigenes Netz braucht das Internet). Darum lauscht ihr QEMU nicht auf Ports,
+        sondern an Unix-Sockets in .ID.lauf, und davor steht ihr Pfoertner mit Schluessel (RELAIS, relais()).
+        argv: QEMU ab dem Programm (auch mit env davor). Liefert argv fuer wirt.cmd()."""
+        w = self.wirt
+        if self.sandbox_kann(exe):
+            argv = argv + ['-sandbox', 'on,obsolete=deny,resourcecontrol=deny,' + ('elevateprivileges=allow,spawn=allow' if smb else 'elevateprivileges=deny,spawn=deny')]
+        k = self.kaefig_kann()
+        if not k:
+            return argv
+        hier = w.qordner.rstrip('/')
+        unter = lambda p, d: p == d or p.startswith(d + '/')
+        rw, ro = [w.q(f'.{i}.lauf')], [w.q('basis'), w.q('iso'), w.q('treiber'), *([k['resolv']] if k['resolv'] else [])]
+        if exe.startswith('/'):                   # unser QEMU liegt im Ordner, mit Bibliotheken und Firmware daneben
+            ro.append(exe.rsplit('/', 1)[0])
+        teile = lambda s: re.split(r'(?<!,),(?!,)', s)    # QEMUs Optionen, ein Komma im Wert steht doppelt
+        anlegen = []                              # was QEMU selbst anlegt (seriell.log): vorher da, sonst laege es nur im Kaefig
+        for a, b in zip(argv, argv[1:]):
+            if a == '-drive':
+                o = dict(t.split('=', 1) for t in teile(b) if '=' in t)
+                if 'file' in o:
+                    (ro if o.get('readonly') == 'on' or o.get('media') == 'cdrom' else rw).append(o['file'].replace(',,', ','))
+            elif a in ('-kernel', '-initrd'):
+                ro.append(b)
+            elif a in ('-fw_cfg', '-object', '-chardev'):
+                for t in teile(b):
+                    if t.startswith(('file=', 'path=')):
+                        (ro if a != '-chardev' else rw).append(t.split('=', 1)[1].replace(',,', ','))
+            elif a == '-serial' and b.startswith('file:'):
+                rw.append(b[5:])
+                anlegen.append(b[5:])
+        if smb:                                   # smbd startet in ihrem Kaefig und braucht ihren Ordner und seinen
+            rw += [w.q('geteilt', i), w.q('geteilt', f'.{i}.smb')]
+        if any(a.startswith('if=none,id=post,') for a in argv):   # Dateien vom PC kommen als CD aus post/ID (cd_einlegen)
+            os.makedirs(w.p('post', i), exist_ok=True)
+            ro.append(w.q('post', i))
+        os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
+        for p in anlegen:
+            if unter(p, hier) and not os.path.exists(w.p(*p[len(hier) + 1:].split('/'))):
+                open(w.p(*p[len(hier) + 1:].split('/')), 'a').close()
+        home = os.path.expanduser('~') if not w.wsl else ''
+        out = ['bwrap', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--tmpfs', '/dev/shm', '--tmpfs', '/tmp', '--tmpfs', '/run',
+               '--tmpfs', '/mnt', '--tmpfs', '/home', *(['--tmpfs', home] if home and not unter(home, '/home') else []),
+               *(['--tmpfs', hier] if not unter(hier, '/home') else [])]
+        for p in dict.fromkeys(ro):
+            out += ['--ro-bind-try', p, p]
+        for p in dict.fromkeys(rw):              # was in .ID.lauf liegt, kommt mit dem Ordner. Einzeln eingehaengt koennte QEMU einen
+            if not unter(p, rw[0]) or p == rw[0]:   # alten Socket dort nicht durch seinen neuen ersetzen
+                out += ['--bind-try', p, p]
+        return out + ['--unshare-ipc', '--unshare-uts', '--unshare-pid', '--unshare-cgroup-try', '--new-session', '--cap-drop', 'ALL', '--', *argv]
+
+    def relais(self, i, n, kanaele, neu=True):
+        """Der Pfoertner einer VM im Kaefig (RELAIS) vor den Unix-Sockets ihres QEMU. kanaele: [(Port, Name in .ID.lauf)], das
+        Bild (VNC) zuerst: das legt QEMU an, sobald es laeuft. neu: vor dem Start von QEMU, mit neuem Schluessel (alte Sockets
+        weg). Sonst (finden()) nur wieder anwerfen, falls er nicht mehr laeuft. Liefert den Schluessel, None: geht nicht."""
+        w, datei = self.wirt, self.wirt.p(f'.{i}.relais')
+        if neu:
+            with open(datei, 'w') as f:
+                json.dump({'schluessel': secrets.token_hex(16), 'n': n, 'kanaele': kanaele}, f)
+        try:
+            with open(datei) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not neu and lauf(w.cmd(['pgrep', '-f', f'[g]lappa-relais {i} ']), timeout=10).returncode == 0:   # [g]: nicht pgrep selbst
+            return d['schluessel']
+        os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
+        # wie der Zaehler in einer Unter-Shell und mit kurzer Pause, sonst nimmt WSL ihn gleich mit
+        r = lauf(w.cmd(['sh', '-c', 'pkill -f "^python3 -c .* [g]lappa-relais $1 "; chmod 600 "$2"; ' +
+                        ('cd "$3" && rm -f vnc qmp draht post zab zauf; ' if neu else '') +
+                        '(setsid python3 -c "$0" glappa-relais "$@" >/dev/null 2>&1 </dev/null &); sleep 0.3',
+                        RELAIS, i, w.q(f'.{i}.relais'), w.q(f'.{i}.lauf'), *[f'{p}:{k}' for p, k in d['kanaele']]]), timeout=15)
+        return d['schluessel'] if r.returncode == 0 else None
+
+    def anschluss(self, vm, port, zeit):
+        """Eine Verbindung zu QEMU auf 127.0.0.1 (QMP, Bild, Draht, Dateien). Bei einer VM im Kaefig geht sie an ihren
+        Pfoertner (RELAIS), und der will zuerst ihren Schluessel"""
+        s = socket.create_connection(('127.0.0.1', port), zeit)
+        if vm.get('schluessel'):
+            try:
+                s.sendall(vm['schluessel'].encode() + b'\n')
+            except OSError:
+                s.close()
+                raise
+        return s
 
     def pc_adressen(self):
         """Laeuft QEMU in WSL oder unter Windows, gehoeren auch die Adressen von Windows zu diesem PC"""
@@ -1464,6 +1676,8 @@ class Turbo:
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
+                'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
+                'sandbox': bool(w.qemu and self.sandbox_kann(self.eigenes() or w.qemu)),
                 'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
@@ -1722,6 +1936,9 @@ class Turbo:
                     json.dump(d['karte'], f, ensure_ascii=False)
             belegt = {vm['n'] for vm in self.vms.values()}
             n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 4600, 4500, 4400, 4300, 4200, 4100, 4000)))
+            # Wo QEMU lauscht: im Kaefig an Unix-Sockets in .ID.lauf, die Ports davor haelt ihr Pfoertner (relais()). Sonst 127.0.0.1
+            kaefig = bool(self.kaefig_kann())
+            lauscht = lambda name, port: f'path={w.q(f".{i}.lauf", name)}' if kaefig else f'host=127.0.0.1,port={port}'
             iso = d.get('iso') and os.path.basename(str(d['iso']))
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
             hw_beschl = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
@@ -1813,8 +2030,8 @@ class Turbo:
                 geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, ['10.0.2.4:445'] if smb else [],   # und dort mit
                                        ZITTERN if weg else 0)   # verwackeltem Takt
             if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
-                geraete += ['-chardev', f'socket,id=zab,host=127.0.0.1,port={4100 + n},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
-                            '-chardev', f'socket,id=zauf,host=127.0.0.1,port={4000 + n},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
+                geraete += ['-chardev', f'socket,id=zab,{lauscht("zab", 4100 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
+                            '-chardev', f'socket,id=zauf,{lauscht("zauf", 4000 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
             if w.ablage and vga == 'virtio':    # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
                 geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
                             '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
@@ -1855,7 +2072,8 @@ class Turbo:
             argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen and exe == eigen else [exe]),
                     *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', maschine, *hw_beschl,
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
-                    '-rtc', uhr, '-vnc', f'127.0.0.1:{n}' + (',audiodev=ton' if ton else ''), '-qmp', f'tcp:127.0.0.1:{4400 + n},server=on,wait=off',
+                    '-rtc', uhr, '-vnc', (f'unix:{w.q(f".{i}.lauf", "vnc")}' if kaefig else f'127.0.0.1:{n}') + (',audiodev=ton' if ton else ''),
+                    '-qmp', (f'unix:{w.q(f".{i}.lauf", "qmp")}' if kaefig else f'tcp:127.0.0.1:{4400 + n}') + ',server=on,wait=off',
                     *([] if v or weg else ['-boot', 'menu=on'])]                 # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
                 k = w.q('basis', f'{basis}-{v}')
@@ -1871,10 +2089,10 @@ class Turbo:
                     text = '\n'.join((k['name'], 'sudo' if k.get('sudo') else '-', 'anmelden' if k.get('anmelden') else '-', str(k.get('passwort', '')).replace('\n', ''))) + '\n'
                     argv += ['-fw_cfg', f'name=opt/glappa/konto,file={self.datei(i, "konto", text)}']
                 if os.path.exists(w.p('basis', f'{basis}-{v}', 'draht')):
-                    argv += ['-chardev', f'socket,id=draht,host=127.0.0.1,port={4300 + n},server=on,wait=off',
+                    argv += ['-chardev', f'socket,id=draht,{lauscht("draht", 4300 + n)},server=on,wait=off',
                              *([] if w.ablage else ['-device', 'virtio-serial-pci']), '-device', 'virtserialport,chardev=draht,name=glappa.draht']
                 if os.path.exists(w.p('basis', f'{basis}-{v}', 'post')):
-                    argv += ['-chardev', f'socket,id=post,host=127.0.0.1,port={4200 + n},server=on,wait=off', '-device', 'virtserialport,chardev=post,name=glappa.post']
+                    argv += ['-chardev', f'socket,id=post,{lauscht("post", 4200 + n)},server=on,wait=off', '-device', 'virtserialport,chardev=post,name=glappa.post']
                 iso = None
             else:                           # ein leeres Laufwerk: darin kommen Dateien vom PC als CD
                 argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if chip == 'pc' else 'ide.5')]
@@ -1893,10 +2111,15 @@ class Turbo:
             if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
                 argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
-            p = subprocess.Popen(w.cmd(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            schluessel = kaefig and self.relais(i, n, [(5900 + n, 'vnc'), (4400 + n, 'qmp'), *[(port, k) for port, k in ((4300 + n, 'draht'), (4200 + n, 'post'))
+                                                                                                   if f'socket,id={k},path=' in ' '.join(argv)]])
+            if kaefig and not schluessel:
+                return {'fehler': 'Der Pförtner vor der VM startet nicht (python3 in WSL?).'}
+            p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga}
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
+                           **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)
                 self.zaehlen(self.vms[i], i)
@@ -2077,11 +2300,11 @@ class Turbo:
             return
         try:
             hw = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx']}.get(w.accel, ['-accel', 'tcg', '-cpu', 'max'])
-            r = lauf(w.cmd([w.qemu, '-name', 'glappa-umzug', '-machine', 'q35', *hw, '-smp', '2', '-m', '1024', '-display', 'none', '-serial', 'stdio',
+            r = lauf(w.cmd(self.kaefig(i, [w.qemu, '-name', 'glappa-umzug', '-machine', 'q35', *hw, '-smp', '2', '-m', '1024', '-display', 'none', '-serial', 'stdio',
                             '-monitor', 'none', '-nic', 'none', '-no-reboot', '-drive', f'file={k}/{basis}.qcow2,if=virtio,format=qcow2,readonly=on',
                             *(['-object', geheim[0]] if geheim else []), '-drive', f'file={platte},if=virtio,format=qcow2' + (',encrypt.key-secret=geheim' if geheim else ''),
                             '-kernel', f'{k}/vmlinuz', '-initrd', f'{k}/initramfs',
-                            '-append', 'root=/dev/vda ro overlaytmpfs=yes rootfstype=ext4 quiet init=/etc/glappa/umzug']),
+                            '-append', 'root=/dev/vda ro overlaytmpfs=yes rootfstype=ext4 quiet init=/etc/glappa/umzug'], w.qemu)),
                      stdin=subprocess.DEVNULL, errors='replace', timeout=120 if w.accel != 'tcg' else 400)
             gut = 'UMZUG OK' in r.stdout
         except subprocess.TimeoutExpired:
@@ -2355,13 +2578,20 @@ class Turbo:
         if WIN and not w.wsl:                    # QEMU unter Windows (WHPX): dasselbe mit Windows' eigenen Mitteln
             vm['pins'] = win_pinnen(vm['proc'].pid, [(c['cpu-index'], c['thread-id']) for c in r or []], kerne, rest) if vm.get('proc') else []
             return
-        pid = lauf(w.cmd(['pgrep', '-f', f'[n]ame glappa-{i} ']), timeout=10).stdout.split()   # ohne - vorn (sonst eine Option), [n]: findet sich nicht selbst
+        # QEMU selbst, nicht sein Kaefig (bwrap traegt dieselben Argumente) und nicht pgrep
+        pid = lauf(w.cmd(['pgrep', '-f', f'^[^ ]*(qemu-system-x86_64|ld-linux-x86-64.so.2) .*-name glappa-{i} ']), timeout=10).stdout.split()
         if rest and pid:
             lauf(w.cmd(['taskset', '-a', '-pc', ','.join(map(str, rest)), pid[0]]), timeout=10)
+        # Im Kaefig hat QEMU eigene Prozessnummern: query-cpus-fast nennt die von drinnen, taskset braucht die von hier aussen
+        aussen = {}
+        for z in lauf(w.cmd(['sh', '-c', 'grep -h "^NSpid" /proc/$1/task/*/status', 'sh', pid[0]]), timeout=10).stdout.splitlines() if pid else []:
+            t = z.split()[1:]
+            if len(t) > 1 and t[0].isdigit() and t[-1].isdigit():
+                aussen[int(t[-1])] = int(t[0])
         fest = []
         for k, c in enumerate(r or []):
             ziel = kerne[k % len(kerne)]
-            if lauf(w.cmd(['taskset', '-pc', str(ziel), str(c['thread-id'])]), timeout=10).returncode == 0:
+            if lauf(w.cmd(['taskset', '-pc', str(ziel), str(aussen.get(c['thread-id'], c['thread-id']))]), timeout=10).returncode == 0:
                 fest.append([c['cpu-index'], ziel])
         vm['pins'] = fest
 
@@ -2617,21 +2847,21 @@ class Turbo:
         w, vm = self.wirt, self.vms.get(i)
         if not vm or not self.lebt(vm):
             return None
-        for f in (f'.{i}.foto',):
-            try:
-                os.remove(w.p(f))
-            except OSError:
-                pass
+        os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)     # in ihrem Ordner: nur den sieht ihr QEMU im Kaefig
+        try:
+            os.remove(w.p(f'.{i}.lauf', 'foto'))
+        except OSError:
+            pass
         if vm.get('lv'):                     # QEMU laeuft dort als ein anderer Benutzer: libvirt holt das Bild heraus
-            if not virsh('screenshot', vm['lv'], '--file', w.p(f'.{i}.foto'), zeit=30)[0]:
+            if not virsh('screenshot', vm['lv'], '--file', w.p(f'.{i}.lauf', 'foto'), zeit=30)[0]:
                 return None
-        elif self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto'), 'format': 'png'}), zeit=20) is None and \
-                self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.foto')}), zeit=20) is None:
+        elif self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.lauf', 'foto'), 'format': 'png'}), zeit=20) is None and \
+                self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.lauf', 'foto')}), zeit=20) is None:
             return None
         try:
-            with open(w.p(f'.{i}.foto'), 'rb') as f:
+            with open(w.p(f'.{i}.lauf', 'foto'), 'rb') as f:
                 b = f.read()
-            os.remove(w.p(f'.{i}.foto'))
+            os.remove(w.p(f'.{i}.lauf', 'foto'))
         except OSError:
             return None
         m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', b)
@@ -2689,7 +2919,8 @@ class Turbo:
             if f.startswith(f'{i}-') and f.endswith('.qcow2'):
                 os.remove(self.wirt.p('platten', f))
         shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
-        for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
+        shutil.rmtree(self.wirt.p(f'.{i}.lauf'), ignore_errors=True)     # ihre Sockets (Kaefig)
+        for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.relais', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
                   f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
@@ -2698,13 +2929,17 @@ class Turbo:
 
     # ── Dateien ──
     def aufraeumen(self, i):
-        """Was fuer die CD dieser VM herumliegt"""
-        shutil.rmtree(self.wirt.p('post', i), ignore_errors=True)
+        """Was fuer die CD dieser VM herumliegt. Der Ordner selbst bleibt: ihr QEMU im Kaefig sieht nur genau diesen"""
+        for f in os.listdir(self.wirt.p('post', i)) if os.path.isdir(self.wirt.p('post', i)) else []:
+            try:
+                os.remove(self.wirt.p('post', i, f))
+            except OSError:
+                pass
 
     def auftrag(self, vm, zeile, senden=None):
         """Ein Auftrag an /etc/glappa/post in der VM. Liefert den Anschluss und seine Antwort, ohne die Marke"""
         marke = secrets.token_hex(8)
-        s = socket.create_connection(('127.0.0.1', 4200 + vm['n']), 5)
+        s = self.anschluss(vm, 4200 + vm['n'], 5)
         try:
             s.settimeout(60)
             s.sendall(zeile.replace('MARKE', marke, 1).encode() + b'\n')
@@ -3345,7 +3580,7 @@ class Turbo:
         if not vm or vm.get('lv') and (ab != 5900 or not vm.get('vnc')):
             return
         try:
-            vnc = socket.create_connection(('127.0.0.1', vm['vnc'] if vm.get('lv') else ab + vm['n']), 5)
+            vnc = socket.create_connection(('127.0.0.1', vm['vnc']), 5) if vm.get('lv') else self.anschluss(vm, ab + vm['n'], 5)
         except OSError:
             return
         vnc.settimeout(None)

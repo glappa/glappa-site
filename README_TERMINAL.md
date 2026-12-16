@@ -213,6 +213,17 @@ Das macht `tools/vmturbo.py`, ein Teil von `tools/vmnetz.py` (lokal steckt beide
   hat (`glappaTurbo` im Browser), und geht von selbst weiter, sobald es wieder da ist,
 - VNC und QMP lauschen nur auf 127.0.0.1, ans Bild kommt man nur ueber den WebSocket des
   Hilfsprogramms. Ausschalten ist der Ein-Aus-Knopf (ACPI), nach 90 Sekunden der Stecker.
+- **Abgeschottet:** Aus einer VM kommt man nicht an diesen PC, an WSL, Docker oder andere VMs (`FILTER`), eine anonyme
+  nur ins Internet. Fuer den Fall, dass jemand aus seiner VM in QEMU ausbricht (eine Luecke in einem Geraet), sitzt QEMU
+  unter Linux und in WSL in einem **Kaefig** (`kaefig()`, ohne root): seccomp (`-sandbox`: kein Programm starten, ausser
+  smbd fuer den gemeinsamen Ordner, keine Rechte wechseln), bubblewrap (das System nur lesbar, /home, /mnt mit den
+  Windows-Laufwerken, /run und /tmp leer, sichtbar nur ihre eigenen Platten und Dateien, Grundplatten, ISOs, Treiber) und
+  eine eigene Prozessliste (keine Signale an andere VMs oder ihre Filter). QEMU lauscht dann nur an Unix-Sockets in
+  `.ID.lauf`, die gewohnten Ports davor haelt ein Pfoertner (`RELAIS`), der nur mit dem Schluessel dieser VM durchlaesst
+  (`.ID.relais`, liegt ausserhalb jedes Kaefigs). Das Pinnen rechnet die Thread-Nummern aus dem Kaefig um (`NSpid`).
+  Offen bleibt: Das Netz teilt QEMU mit dem PC (sein NAT braucht das Internet). Ein Ausbrecher erreicht also, was in WSL
+  auf 127.0.0.1 lauscht und selbst kein Passwort verlangt. `info` meldet `kaefig` und `sandbox`, unter Windows ohne WSL
+  (WHPX) gibt es keinen Kaefig.
 
 **Bearbeiten** (⋮ → „Bearbeiten …“) sieht aus wie die Einstellungen von VirtualBox: links die Bereiche, rechts was darin
 steckt (`editfast()` in `vm.js`). Die Hardware steht in `c.hw`, nur was vom Profil abweicht, und geht bei jedem Start an

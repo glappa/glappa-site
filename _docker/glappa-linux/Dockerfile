@@ -6,12 +6,18 @@
 # Dazu ein Ersatz fuer libgbm: der modesetting-Treiber von X (kann die Aufloesung im Betrieb
 # aendern) will sie, und die echte zieht Mesa mit LLVM nach (350 MB). Gebraucht wird sie nur fuer
 # 3D (glamor), das hier niemand laedt.
+# st kann zurueckblaettern (Umschalt+Bild auf/ab, Mausrad) und bricht beim Groessenwechsel neu um, wie in
+# glappa-turbo/suckless.sh: ohne scrollback-reflow schnitt es jede Zeile ab, sobald sein Fenster einmal schmaler war,
+# und holte sie nie zurueck. Die Patches sind fuer 0.9.2: vorher die drei Stellen, an denen 0.9.3 nur Kommentare
+# und ein "> 1" geaendert hat, zurueck.
 FROM i386/alpine:3.22 AS suckless
-RUN apk add -q build-base libx11-dev libxft-dev libxinerama-dev fontconfig-dev freetype-dev ncurses
+RUN apk add -q build-base libx11-dev libxft-dev libxinerama-dev fontconfig-dev freetype-dev ncurses patch
 WORKDIR /src
 COPY desktops.h aussehen.h einbau.sh ./
 RUN set -e; \
-    wget -q https://dl.suckless.org/dwm/dwm-6.6.tar.gz https://dl.suckless.org/st/st-0.9.3.tar.gz https://dl.suckless.org/tools/dmenu-5.4.tar.gz; \
+    wget -q https://dl.suckless.org/dwm/dwm-6.6.tar.gz https://dl.suckless.org/st/st-0.9.3.tar.gz https://dl.suckless.org/tools/dmenu-5.4.tar.gz \
+        https://st.suckless.org/patches/scrollback/st-scrollback-0.9.2.diff https://st.suckless.org/patches/scrollback/st-scrollback-reflow-0.9.2.diff \
+        https://st.suckless.org/patches/scrollback/st-scrollback-mouse-20220127-2c5edf2.diff; \
     for f in *.tar.gz; do tar xzf "$f"; done; \
     cd /src/dwm-6.6; cp config.def.h config.h; \
     sed -i -e 's/"monospace:size=10"/"DejaVu Sans Mono:pixelsize=15"/g' \
@@ -26,7 +32,11 @@ RUN set -e; \
         -e 's/{ col_gray4, col_cyan, *col_cyan *}/{ col_gray4, col_cyan, "#ff00ff" }/' \
         -e 's/{ "Gimp".*/{ "Gimp", NULL, NULL, 0, 1, -1 },/; /"Firefox"/d' config.h; \
     sh /src/einbau.sh /src /dev/ttyS0 /run/wm; \
-    cd /src/st-0.9.3; cp config.def.h config.h; \
+    cd /src/st-0.9.3; patch -p1 -s < ../st-scrollback-0.9.2.diff; \
+    sed -i -e 's|^\t\t\tcase 47: /\* swap screen buffer \*/$|\t\t\tcase 47: /* swap screen */|' -e 's|^\t\t\tcase 1047: /\* swap screen buffer \*/$|\t\t\tcase 1047:|' \
+        -e 's|^\t\t\tcase 1048: /\* save/restore cursor (like DECSC/DECRC) \*/$|\t\t\tcase 1048:|' -e '/^\t\tcase 1: \/\* above \*\/$/{n;s/^\t\t\tif (term.c.y > 0)$/\t\t\tif (term.c.y > 1)/}' st.c; \
+    for p in ../st-scrollback-reflow-0.9.2.diff ../st-scrollback-mouse-20220127-2c5edf2.diff; do patch -p1 -s < "$p"; done; \
+    grep -q 'treflow' st.c; cp config.def.h config.h; \
     sed -i -e 's/^static char \*font = .*/static char *font = "DejaVu Sans Mono:pixelsize=15:antialias=true:autohint=true";/' \
         -e 's/"red3"/"#ff4444"/; s/"green3"/"#00ff00"/; s/"yellow3"/"#ffff00"/; s/"blue2"/"#6a9bff"/; s/"magenta3"/"#ff00ff"/; s/"cyan3"/"#00ffff"/' \
         -e 's/"gray90", \/\* default foreground/"#00ff00", \/* default foreground/' config.h; \
