@@ -2451,6 +2451,9 @@ apps["privat surfen"] = hier(async () => {
 });
 /* Neue schnelle VM. iso: ein eigenes, schon auf den PC kopiertes Abbild. neu: was man beim Einrichten wollte */
 function createfast(os, iso, face = {}, neu = {}) {
+	/* Erst zustimmen, dann anlegen: sonst fragte open() im Blatt, und das Fenster ginge gleich unten wieder zu (Alt+P
+	 * "privat surfen" nach einer neuen Fassung der Bedingungen: nichts zu sehen, nur eine ausgeschaltete VM mehr) */
+	if (!zugestimmt()) return zustimmen(() => createfast(os, iso, face, neu));
 	const i = turbo.jetzt, s = systems[os];
 	const c = { id: newid(), name: newname(neu.name || (iso ? iso.replace(/\.(iso|img)$/i, "").slice(0, 24) : s.name)), os, disk: neu.disk || 64 << 10,
 		mem: neu.mem || s.mem || turbo.speicher(i), cpus: Math.min(neu.cpus || s.cpus || turbo.kerne(i), i.kerne), ...((neu.fluechtig ?? s.fluechtig) && { fluechtig: true }),
