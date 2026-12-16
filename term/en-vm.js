@@ -1004,4 +1004,11 @@ export default {
 	"USB": "USB",
 	"{0} fest": "{0} pinned",
 	", QEMU selbst auf {0}": ", QEMU itself on {0}",
+	"Das Hilfsprogramm holt sich die neue Fassung": "The helper program is getting the new version",
+	"Es lief noch in einer älteren Fassung. Jetzt lädt es die neue, prüft sie und startet damit neu, das dauert ein paar Sekunden. Deine VMs laufen dabei weiter.": "It was still running an older version. Now it downloads the new one, checks it and restarts with it, which takes a few seconds. Your VMs keep running.",
+	"Geht es nicht von selbst weiter:": "If it doesn't continue by itself:",
+	"Oder die neue Fassung von Hand holen, das ersetzt die alte:": "Or get the new version by hand, it replaces the old one:",
+	"Es läuft noch in einer älteren Fassung, die sich nicht selbst aktualisieren kann. Neu starten hilft nicht, es startet wieder dieselbe Datei.": "It's still running an older version that can't update itself. Restarting doesn't help, it starts the same file again.",
+	"Einmal die neue Fassung holen und einrichten, das ersetzt die alte, deine VMs laufen weiter. Danach hält es sich selbst auf dem neuesten Stand:": "Get the new version and set it up once; it replaces the old one and your VMs keep running. After that it keeps itself up to date:",
+	"Das Hilfsprogramm konnte sich nicht aktualisieren: ": "The helper program couldn't update itself: ",
 };

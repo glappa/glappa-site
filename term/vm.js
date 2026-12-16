@@ -516,7 +516,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 5;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py info werkzeuge) */
+const WERKZEUGE = 7;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	const recht = i ? "granted" : await turbo.erlaubt();
@@ -557,11 +557,29 @@ async function diagnose(i) {
 				schritte: [[win ? T("In WSL (dort gibt es KVM, am schnellsten):") : mac ? T("Mit Homebrew:") : T("Installieren:"), ...befehl(win ? "wsl sudo apt install qemu-system-x86 qemu-utils ovmf swtpm" : mac ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils ovmf swtpm")],
 					[T("Dann das Hilfsprogramm neu starten.")]] };
 	}
-	if ((i.werkzeuge || 0) < WERKZEUGE) return { k: "H3", titel: T("Das Hilfsprogramm ist veraltet"),
-		ursache: T("Es läuft noch in einer älteren Fassung. Neue Einstellungen und Werkzeuge kennt es nicht."),
-		schritte: i.beenden ? [[T("Neu starten, deine VMs laufen dabei weiter:"), button(T("Neu starten"), async () => { await turbo.beenden(); setTimeout(() => turbo.wecken(true), 1500); })]]
-			: [[T("Das Fenster des Hilfsprogramms schließen (oder Strg+C darin), dann neu starten:"), ...befehl(neu)], [T("Oder die neue Fassung holen und einrichten, das ersetzt die alte:"), ...befehl(einbefehl(win, mac).alles)]] };
+	if ((i.werkzeuge || 0) < WERKZEUGE) return i.aktualisieren
+		/* Es kann sich selbst aktualisieren: gleich anstossen, ohne dass jemand etwas tun muss (aktualisiere) */
+		? (aktualisiere(), { k: "H3", titel: T("Das Hilfsprogramm holt sich die neue Fassung"),
+			ursache: T("Es lief noch in einer älteren Fassung. Jetzt lädt es die neue, prüft sie und startet damit neu, das dauert ein paar Sekunden. Deine VMs laufen dabei weiter."),
+			schritte: [[T("Geht es nicht von selbst weiter:"), button(T("Nochmal versuchen"), () => aktualisiere(true))],
+				[T("Oder die neue Fassung von Hand holen, das ersetzt die alte:"), ...befehl(einbefehl(win, mac).alles)]] })
+		/* Aeltere Fassungen koennen das noch nicht, und neu starten hilft dort nicht: es startet wieder dieselbe Datei */
+		: { k: "H3", titel: T("Das Hilfsprogramm ist veraltet"),
+			ursache: T("Es läuft noch in einer älteren Fassung, die sich nicht selbst aktualisieren kann. Neu starten hilft nicht, es startet wieder dieselbe Datei."),
+			schritte: [[T("Einmal die neue Fassung holen und einrichten, das ersetzt die alte, deine VMs laufen weiter. Danach hält es sich selbst auf dem neuesten Stand:"), ...befehl(einbefehl(win, mac).alles)]] };
 	return null;
+}
+/* Ein veraltetes Hilfsprogramm, das es kann, holt sich die neue Fassung selbst (vmturbo.py selbst_aktualisieren) und startet damit
+ * neu. Angestossen von diagnose(), hoechstens jede Minute (jetzt: sofort, der Knopf). Ging es nicht, sagt es eine Meldung. */
+let neufassung = 0;
+function aktualisiere(jetzt) {
+	if (!jetzt && Date.now() - neufassung < 60000) return;
+	neufassung = Date.now();
+	turbo.schick("aktualisieren", { mindestens: WERKZEUGE }).then(r => {
+		if (!r.fehler) return;
+		neufassung = Date.now() + 9 * 60000;   /* ging nicht: von selbst erst in zehn Minuten wieder, der Knopf geht immer */
+		note(T("Das Hilfsprogramm konnte sich nicht aktualisieren: ") + r.fehler);
+	});
 }
 /* Die Diagnose als Kasten. Sieht alle 2 Sekunden nach und ruft weiter(), sobald es geht */
 function hilfebox(d, weiter) {

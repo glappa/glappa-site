@@ -41,6 +41,7 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
                                   internet {PORT: AUSSEN}: die auch am Router aus dem Internet (vmnetz.Router, UPnP/NAT-PMP),
                                   nie ein SSH-Server, der Passwoerter annimmt (ssh_pruefen)
   POST router {"neu"}             der Router: oeffentliche Adresse, ob er Weiterleitungen kann, und warum nicht
+  POST aktualisieren {"mindestens"}  die neue Fassung holen (NEU_VON), pruefen, ersetzen und damit neu starten, VMs laufen weiter
 Liegt eine VM auf einer aelteren Grundplatte als der neuesten, bringt umzug() sie beim Einschalten auf deren
 Stand (etc/glappa/umzug darin). Ihre Platte baut weiter auf der alten auf, ID.stand merkt sich den neuen.
 Platten (qcow2) und ISOs liegen in ~/glappa-vms, unter Windows mit WSL dort in WSL. Grundplatten liegen
@@ -54,6 +55,15 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_text
 
 WIN = sys.platform == 'win32'
+# Was dieses Hilfsprogramm kann, info werkzeuge (die Seite verlangt mindestens ihr WERKZEUGE in vm.js, sonst Fehler H3):
+# 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden  4 Windows 10/11 (TPM, Secure Boot,
+# Treiber-CD), Pinning unter Windows  5 Windows mit virtio-vga und Grafiktreiber beim Setup  6 VMs aus dem Virtual Machine Manager,
+# weitere und vorhandene Platten, Windows-Konto  7 SSH-Pruefung und Weiterleitung am Router, aktualisiert sich selbst
+WERKZEUGE = 7
+# Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
+# GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
+NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
+    ('https://home.glappa.de/tools/', 'https://raw.githubusercontent.com/glappa/glappa-site/main/tools/')
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
@@ -1088,6 +1098,70 @@ def bild_art(pfad):
         return {'.qcow2': 'qcow2', '.vdi': 'vdi', '.vmdk': 'vmdk', '.vhdx': 'vhdx', '.vhd': 'vpc'}.get(e, 'raw')
 
 
+def selbst_ordner():
+    """(Ordner, warum nicht): wo das eingerichtete Hilfsprogramm liegt, und warum es sich dort nicht selbst aktualisiert"""
+    haupt = os.path.abspath(getattr(sys.modules['__main__'], '__file__', '') or '')
+    ordner = os.path.dirname(haupt)
+    if os.path.basename(haupt) != 'vmnetz.py' or os.path.dirname(os.path.abspath(__file__)) != ordner:
+        return ordner, 'Dieses Hilfsprogramm laeuft nicht als vmnetz.py (Testserver), es aktualisiert sich nicht selbst.'
+    p = ordner
+    while p != os.path.dirname(p):
+        if os.path.exists(os.path.join(p, '.git')):
+            return ordner, 'Es laeuft aus einem Git-Ordner: dort git pull, dann neu starten.'
+        p = os.path.dirname(p)
+    if not all(os.access(os.path.join(ordner, n), os.W_OK) for n in ('vmnetz.py', 'vmturbo.py')):
+        return ordner, f'In {ordner} darf es nicht schreiben.'
+    return ordner, ''
+
+
+def selbst_aktualisieren(mindestens):
+    """Die neue Fassung von vmnetz.py und vmturbo.py holen (NEU_VON), pruefen und an die Stelle der alten legen; die alte bleibt
+    als .alt daneben. Genommen wird nur, was mindestens so viel kann, wie die Seite verlangt, und nie eine aeltere Fassung.
+    Liefert (Fassung, '') oder (0, Grund). Danach startet neu_starten() das Programm mit dem neuen Code."""
+    ordner, nicht = selbst_ordner()
+    if nicht:
+        return 0, nicht
+    gruende = []
+    for von in NEU_VON:
+        try:
+            neu = {}
+            for name in ('vmnetz.py', 'vmturbo.py'):
+                frage = urllib.request.Request(von + name, headers={'User-Agent': 'glappa-hilfe', 'Cache-Control': 'no-cache'})
+                with urllib.request.urlopen(frage, timeout=30) as r:
+                    neu[name] = r.read(8 << 20)
+                compile(neu[name], name, 'exec')          # ganz angekommen und Python: sonst startete es nicht mehr
+                if b'\ndef handle(' not in neu[name]:
+                    raise ValueError(f'{name} ist nicht das Hilfsprogramm')
+            m = re.search(rb'^WERKZEUGE = (\d+)', neu['vmturbo.py'], re.M)
+            kann = int(m[1]) if m else 0
+            if kann < max(mindestens, WERKZEUGE):
+                raise ValueError(f'dort liegt noch Fassung {kann}, gebraucht wird {max(mindestens, WERKZEUGE)}')
+        except (OSError, ValueError, SyntaxError, http.client.HTTPException) as e:
+            gruende.append(f'{urllib.parse.urlsplit(von).hostname}: {e}'[:160])
+            continue
+        for name, inhalt in neu.items():
+            ziel = os.path.join(ordner, name)
+            with open(ziel + '.neu', 'wb') as f:
+                f.write(inhalt)
+            shutil.copy2(ziel, ziel + '.alt')
+            os.replace(ziel + '.neu', ziel)
+        return kann, ''
+    return 0, 'Die neue Fassung ließ sich nicht holen (' + '; '.join(gruende) + ').'
+
+
+def neu_starten():
+    """Dieses Programm mit dem Code, der jetzt auf der Platte liegt, neu starten: derselbe Prozess (auch fuer systemd), die VMs
+    laufen weiter, das neue nimmt sie auf (finden()). Weiterleitungen am Router macht es zu, die Seite oeffnet sie gleich neu."""
+    try:
+        import vmnetz
+        vmnetz.router.alle_zu()
+    except Exception:          # noqa: BLE001 - neu starten geht trotzdem
+        pass
+    sys.stdout.flush()
+    haupt = os.path.abspath(sys.modules['__main__'].__file__)
+    os.execv(sys.executable, [sys.executable, haupt, *sys.argv[1:]])
+
+
 class Turbo:
     def eigenes(self):
         """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
@@ -1359,10 +1433,7 @@ class Turbo:
                 'grafik': self.grafikkarten(neu) if w.qemu else {'karten': [], 'iommu': False, 'memlock': 0},
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
-                'werkzeuge': 6,                        # was es kann: 2 Einstellungen wie VirtualBox, Schnappschuesse ... 3 Grafikkarten unter Linux, Link, beenden
-                **self.start_art(),                    # 4 Windows 10/11 (Profil windows: TPM, Secure Boot, Treiber-CD), Pinning unter Windows
-                                                       # 5 Windows mit virtio-vga, Grafiktreiber und Treiberpaket schon beim Setup
-                                                       # 6 VMs aus dem Virtual Machine Manager (libvirt), weitere und vorhandene Platten, Windows-Konto
+                'werkzeuge': WERKZEUGE, **self.start_art(),
                 'libvirt': bool(w.qemu) and self.lv_da(),
                 'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos,
@@ -1386,6 +1457,7 @@ class Turbo:
         except Exception:
             out = {'link': False, 'anmeldung': False}
         out['beenden'] = os.path.basename(getattr(sys.modules['__main__'], '__file__', '') or '') == 'vmnetz.py'
+        out['aktualisieren'] = not selbst_ordner()[1]
         return out
 
     def karten(self):
@@ -3313,6 +3385,19 @@ def handle(h, origin, websocket):
             return kopf(404, 0)
         kopf(200, len(b), 'image/png')
         h.wfile.write(b)
+        return
+    elif was == 'aktualisieren' and h.command == 'POST':
+        try:
+            d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 4096)) or b'{}')
+        except ValueError:
+            d = {}
+        kann, grund = selbst_aktualisieren(int(d.get('mindestens') or 0) if str(d.get('mindestens', '')).isdigit() else 0)
+        body = json.dumps({'ok': kann} if kann else {'fehler': grund}).encode()
+        kopf(200, len(body), 'application/json')
+        h.wfile.write(body)
+        h.wfile.flush()
+        if kann:
+            threading.Timer(0.5, neu_starten).start()
         return
     elif was == 'beenden' and h.command == 'POST' and TURBO.start_art()['beenden']:
         body = b'{"ok": "beendet"}'                 # die VMs laufen weiter, ein neues Hilfsprogramm nimmt sie auf (finden())

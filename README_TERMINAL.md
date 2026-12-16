@@ -310,8 +310,16 @@ Bearbeiten unter Allgemein, Rechner, `http://localhost:8097` eintragen (`glappaH
 (Windows: HKCU\Software\Classes, Linux: .desktop + xdg-mime) und einen Autostart (Windows: Run, Linux: systemd-Benutzerdienst
 mit linger, sonst XDG-Autostart). Laeuft es nicht, oeffnet die Seite beim naechsten Klick auf eine schnelle VM den Link
 (`turbo.wecken()`), der Browser fragt beim ersten Mal. `--entfernen` nimmt alles heraus. Laeuft schon eins, beendet sich ein
-zweites gleich; `POST /netz/turbo/beenden` beendet es (fuer „veraltet“, die VMs laufen weiter). `--einrichten` loest ein laufendes
+zweites gleich; `POST /netz/turbo/beenden` beendet es (die VMs laufen weiter). `--einrichten` loest ein laufendes
 (aelteres) Hilfsprogramm ab (`abloesen()`: Dienst anhalten oder `beenden`) und startet sich gleich selbst (`loslaufen()`).
+
+**Haelt sich selbst aktuell** (ab Fassung 7, `WERKZEUGE` in `vmturbo.py` und `vm.js`): Verlangt die Seite mehr, als das
+Hilfsprogramm kann (H3), stoesst sie ohne Klick `POST /netz/turbo/aktualisieren` an (`aktualisiere()` in `vm.js`, hoechstens jede
+Minute, nach einem Fehler erst nach zehn). Es holt `vmnetz.py` und `vmturbo.py` von `https://home.glappa.de/tools/`, sonst von
+GitHub (`NEU_VON`), nimmt sie nur, wenn beide vollstaendig und Python sind und mindestens die verlangte Fassung haben (nie eine
+aeltere), legt die alten als `.alt` daneben und startet sich mit `os.execv` neu: derselbe Prozess, auch fuer systemd, die VMs laufen
+weiter. Nicht aus einem Git-Ordner und nicht im Testserver (`selbst_ordner()`). Fruehere Fassungen koennen das nicht, neu starten
+holte dort keinen neuen Code (es startet wieder dieselbe Datei): H3 zeigt fuer sie einmal den Befehl unten.
 
 **Einrichten mit einem Befehl** (`einbefehl()` in `vm.js`, steht bei H0, H3 und in der Anleitung): laedt `vmnetz.py` und
 `vmturbo.py` von der Seite selbst (`/tools/`, sonst von GitHub) nach `~/.local/share/glappa-hilfe` (Windows:
