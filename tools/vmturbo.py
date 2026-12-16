@@ -65,6 +65,7 @@ WERKZEUGE = 7
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
     ('https://home.glappa.de/tools/', 'https://raw.githubusercontent.com/glappa/glappa-site/main/tools/')
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
+ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
 FERTIG = {'glappa64': ('b603be8fdf03', '9f8e327ab3b595c17b6d6f8fa8dba68f7cbeb50398c9077e5516c9a770903766', 418),
@@ -427,9 +428,10 @@ while any(t.is_alive() for t in leser):
 # (10.0.2.0/24, ausser DNS, DHCP und dem gemeinsamen Ordner), Docker und andere virtuelle Netze, link-local, Multicast;
 # im Modus "zu" auch das lokale Netz, dann kommt sie nur ins Internet. Was keine neue Verbindung oeffnet, geht trotzdem durch:
 # TCP ohne SYN (die Antworten in Verbindungen, die ueber offene Ports von aussen kamen), ICMPv6 (Nachbarn, Router).
-#   glappa-filter AB EIN MODUS ERLAUBT EXTRA   AB, EIN: Unix-Socket oder Port von QEMU. ERLAUBT: "10.0.2.4:445,...".
-#   EXTRA: weitere Adressen dieses PCs, mit Komma. Unter Windows ohne WSL laeuft dasselbe als Thread im Hilfsprogramm (laufen()).
-FILTER = r'''import collections, os, socket, struct, sys, threading, time
+#   glappa-filter AB EIN MODUS ERLAUBT EXTRA ZITTERN   AB, EIN: Unix-Socket oder Port von QEMU. ERLAUBT: "10.0.2.4:445,...".
+#   EXTRA: weitere Adressen dieses PCs, mit Komma. ZITTERN: hoechstens so viele ms haelt er jedes Paket zurueck (anonymes Linux).
+#   Unter Windows ohne WSL laeuft dasselbe als Thread im Hilfsprogramm (laufen()).
+FILTER = r'''import collections, os, random, socket, struct, sys, threading, time
 NETZ4, ROUTER4, DNS4 = 0x0a000200, 0x0a000202, 0x0a000203          # was QEMU der VM spielt: 10.0.2.0/24, Router, DNS
 DNS6 = bytes.fromhex('fec00000000000000000000000000003')
 V4 = (bytes(10) + b'\xff\xff', bytes.fromhex('0064ff9b0000000000000000'))   # IPv4 in IPv6 verpackt: zaehlt wie IPv4
@@ -572,21 +574,45 @@ def verbinden(wo):
             time.sleep(0.25)
 
 
-def laufen(ab, ein, modus, erlaubt='', extra=''):
+def stuecke(x):
+    """Die einzelnen Pakete (4 Bytes Laenge, dann das Paket) in einem Stueck, wie es aus QEMU kommt"""
+    i = 0
+    while i < len(x):
+        j = i + 4 + I32(x, i)[0]
+        yield x[i:j]
+        i = j
+
+
+def laufen(ab, ein, modus, erlaubt='', extra='', zittern=''):
     """Lesen und Zurueckgeben in zwei Threads: QEMU schreibt AB, bevor es EIN wieder liest. Wartete das Lesen auf das
-    Zurueckgeben, hingen beide. Staut es sich bei QEMU, gehen Pakete verloren wie in einem vollen Netz."""
+    Zurueckgeben, hingen beide. Staut es sich bei QEMU, gehen Pakete verloren wie in einem vollen Netz.
+    zittern (ms): Jedes Paket wartet zufaellig bis zu so lange, bevor es hinausgeht, in der Reihenfolge, in der es kam. So
+    sieht, wer die Leitung beobachtet, nicht genau den Takt, in dem der Browser sendet. Laenger als zittern wartet keins,
+    auch nicht in einem Schwall: der Durchsatz bleibt."""
     r, a = Regeln(modus, erlaubt, extra), verbinden(ab)
     e = a and verbinden(ein)
     if not e:
         return
     raus, platz, menge = collections.deque(), threading.Condition(), [0]
+    z, zufall, zuletzt = min(max(int(zittern or 0), 0), 500) / 1000, random.SystemRandom(), [0.0]
 
     def zurueck():
         while True:
             with platz:
                 platz.wait_for(lambda: raus)
-                teile, menge[0] = list(raus), 0
-                raus.clear()
+                if z:                                           # (Zeitpunkt, Paket): alles, was dran ist
+                    jetzt = time.monotonic()
+                    while raus[0] is not None and raus[0][0] > jetzt:
+                        platz.wait(raus[0][0] - jetzt)
+                        jetzt = time.monotonic()
+                    teile = []
+                    while raus and (raus[0] is None or raus[0][0] <= jetzt):
+                        x = raus.popleft()
+                        teile.append(x and x[1])
+                    menge[0] -= sum(len(x) for x in teile if x)
+                else:
+                    teile, menge[0] = list(raus), 0
+                    raus.clear()
             ende = teile[-1] is None
             try:
                 e.sendall(b''.join(teile[:-1] if ende else teile))
@@ -616,7 +642,13 @@ def laufen(ab, ein, modus, erlaubt='', extra=''):
             rest = rest[i:]
             if gut and menge[0] < 32 << 20:
                 with platz:
-                    raus.extend(gut)
+                    if z:
+                        t = time.monotonic()
+                        for x in (p for s in gut for p in stuecke(s)):
+                            zuletzt[0] = max(zuletzt[0], t + zufall.random() * z)
+                            raus.append((zuletzt[0], x))
+                    else:
+                        raus.extend(gut)
                     menge[0] += sum(map(len, gut))
                     platz.notify()
             if time.monotonic() > neu:
@@ -635,7 +667,7 @@ if __name__ == '__main__':
         os.setsid()
     except (AttributeError, OSError):
         pass
-    laufen(*sys.argv[2:7])
+    laufen(*sys.argv[2:8])
 '''
 
 
@@ -1311,13 +1343,14 @@ class Turbo:
         for port, feld in zip(map(int, ports), ('ab', 'auf')):
             threading.Thread(target=lies, args=(port, feld), daemon=True).start()
 
-    def sperre(self, i, n, lan, erlaubt=()):
+    def sperre(self, i, n, lan, erlaubt=(), zittern=0):
         """Die Abschottung (FILTER) fuer eine VM, die gleich startet: ihre QEMU-Argumente. Was der Filter wissen muss, steht in
-        .ID.sperre, damit ihn auch ein neu gestartetes Hilfsprogramm wieder anwerfen kann. lan: das lokale Netz ist erlaubt"""
+        .ID.sperre, damit ihn auch ein neu gestartetes Hilfsprogramm wieder anwerfen kann. lan: das lokale Netz ist erlaubt.
+        zittern: so viele ms haelt er jedes Paket hoechstens zurueck"""
         w = self.wirt
         ab, ein = (w.q(f'.{i}.ab'), w.q(f'.{i}.ein')) if w.wsl or not WIN else (str(4500 + n), str(4600 + n))
         with open(w.p(f'.{i}.sperre'), 'w') as f:
-            json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen())], f)
+            json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen()), str(zittern)], f)
         if w.wsl or not WIN:                  # ein Filter von vorher (selbe VM) bekaeme sonst die neuen Anschluesse
             lauf(w.cmd(['pkill', '-f', f'[g]lappa-filter {ab} ']), timeout=10)
         return sperre_argumente(ab, ein)
@@ -1337,7 +1370,7 @@ class Turbo:
         w = self.wirt
         try:
             with open(w.p(f'.{i}.sperre')) as f:
-                args = [str(x) for x in json.load(f)][:5]
+                args = [str(x) for x in json.load(f)][:6]
         except (OSError, ValueError):
             return
         if w.wsl or not WIN:
@@ -1775,8 +1808,9 @@ class Turbo:
             smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
             model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
             geraete += ['-nic', 'none'] if nic == 'aus' else ['-nic', f'user,id=netz,model={model}' + (f',mac={mac}' if mac else '') + smb]
-            if nic != 'aus':                    # abgeschottet: an diesen PC und andere VMs kommt sie nicht (FILTER), anonym nur ins Internet
-                geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, ['10.0.2.4:445'] if smb else [])
+            if nic != 'aus':                    # abgeschottet: an diesen PC und andere VMs kommt sie nicht (FILTER), anonym nur ins Internet,
+                geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, ['10.0.2.4:445'] if smb else [],   # und dort mit
+                                       ZITTERN if weg else 0)   # verwackeltem Takt
             if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
                 geraete += ['-chardev', f'socket,id=zab,host=127.0.0.1,port={4100 + n},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
                             '-chardev', f'socket,id=zauf,host=127.0.0.1,port={4000 + n},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']

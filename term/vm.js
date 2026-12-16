@@ -18,7 +18,7 @@
  * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl.
  */
 import { TITEL, rahmen, reste, platz, rein, kante, klebt } from "./rahmen.js";
-import { sel, alspc, raus, apps, anordnen, anordnung, aussehen, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
+import { sel, alspc, raus, apps, anordnen, anordnung, aussehen, istgross, gleichgross, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
 import { plug } from "./netz.js";
 import { st, load } from "./st.js";
 import { BS, DISK, DIR, UserDisk, openbase, grab, done, wrap, unwrap, newkey, melde } from "./platte.js";
@@ -2003,9 +2003,20 @@ function makefast(m) {
 			m.rfb.focus();
 			status("tasten", d.grab === "alles" ? T("Tasten gehen an die VM, Strg+Alt+G gibt sie frei") : "");
 		},
-		blur() { if (m.rfb) { turbo.loslassen(m.rfb); m.rfb.blur(); } status("tasten", ""); } };
+		blur() { if (m.rfb) { turbo.loslassen(m.rfb); m.rfb.blur(); } status("tasten", ""); },
+		merkgross: an => grossmerken(m, an) };   /* ihr Fenster hier (wm.js) wurde gross gemacht oder wieder klein */
+	if (grossmerk(m.c)) { gleichgross(d); m.ganzgross = true; }
 	ganz(m);
 	manage(d, true);
+}
+/* Ganz gross oder nicht: Was man zuletzt mit einem Fenster einer VM gemacht hat (Knopf, Doppelklick, Alt+Pfeil, an den
+ * oberen Rand gezogen), gilt fuer alles, was danach in ihr aufgeht (hinsetzen), und beim naechsten Start fuer ihr Fenster.
+ * Gemerkt je VM, und allgemein fuer die, die es noch nicht wissen: neue und Wegwerf-VMs wie das anonyme Linux. */
+const grossmerk = c => c.ganzgross ?? localStorage.glappaGanzgross === "1";
+function grossmerken(m, an) {
+	m.ganzgross = an;
+	localStorage.glappaGanzgross = an ? "1" : "0";
+	if (m.c.ganzgross !== an && all.includes(m.c)) { m.c.ganzgross = an; keep(m.c); }
 }
 /* Die Tasten gehen an die VM, sobald ihr Bildschirm da ist. Alt+1 bis 9 gehoeren der Seite, ausser
  * ein dwm mit eigener Leiste braucht sie (aeltere Grundplatten). */
@@ -2141,8 +2152,13 @@ function ausschnitt(m) {
 	const c = leinwand(m), d = m.desk, feld = d.el;
 	if (!c || !d.lage) return;
 	if (!d.durchsichtig) {
-		/* Schwebte ihr Fenster bisher (beim Booten), nimmt ihr erstes Fenster genau seinen Platz ein (hinsetzen) */
-		if (d.fr && !privat(m.c) && !feld.hidden && feld.offsetWidth > 99) d.erst = { x: feld.offsetLeft, y: feld.offsetTop, w: feld.offsetWidth, h: feld.offsetHeight };
+		/* Schwebte ihr Fenster bisher (beim Booten), nimmt ihr erstes Fenster genau seinen Platz ein (hinsetzen). War es ganz
+		 * gross, bleibt alles gross, was in ihr aufgeht (grossmerken). */
+		if (d.fr && !feld.hidden && feld.offsetWidth > 99) {
+			const gross = istgross(d);
+			grossmerken(m, gross);
+			d.erst = gross ? null : { x: feld.offsetLeft, y: feld.offsetTop, w: feld.offsetWidth, h: feld.offsetHeight };
+		}
 		d.durchsichtig = true;
 		d.raender = new Map();                /* Nummer -> Rahmen */
 		d.vor = new Map();                    /* Nummer -> Groesse vor dem Andocken oder Grossmachen */
@@ -2164,24 +2180,35 @@ function ausschnitt(m) {
 	const gz = d.gross && alle.find(f => f.id === d.gross.id);
 	if (gz) Object.assign(gz, { echt: { x: gz.x, y: gz.y, w: gz.w, h: gz.h } }, d.gross.p, { e: gz.e && Math.min(aussehen.ecken, d.gross.p.w / 2, d.gross.p.h / 2) });
 	nachziehen(m);
+	/* Das anonyme Linux schliesst "Tor verbindet" einen Moment, bevor der Tor Browser aufgeht. So lange bleibt der Rahmen
+	 * stehen (hoechstens 5 s), statt dass alles verschwindet und gleich wiederkommt. Anfassen laesst er sich so lange nicht. */
+	let zeig = alle;
+	if (!privat(m.c) || m.torda) d.bruecke = null;
+	else if (alle.some(f => f.id)) d.bruecke = { alle, bis: performance.now() + 5000 };
+	else if (d.bruecke && performance.now() < d.bruecke.bis) {
+		zeig = d.bruecke.alle.map(f => ({ ...f, warte: true }));
+		clearTimeout(d.brueckezeit);
+		d.brueckezeit = setTimeout(() => ausschnitt(m), d.bruecke.bis - performance.now() + 20);
+	}
 	const mitTitel = f => f.titel ? { x: f.x, y: f.y - TITEL, w: f.w, h: f.h + TITEL } : f;
-	for (const [k, f] of alle.entries()) {
+	for (const [k, f] of zeig.entries()) {
 		if (!f.id || f.id === d.fliegt) continue;
-		hinsetzen(m, f);
+		if (!f.warte) hinsetzen(m, f);
 		let r = d.raender.get(f.id);
 		const rund = dick > 0 && (f.e > 0 || f.art !== "+" && aussehen.leuchten && aussehen.luecke > 0);   /* runde Ecken und Leuchten kann dwm nicht */
 		if (!f.titel && !rund) { r?.weg(); d.raender.delete(f.id); continue; }
 		if (r && r.titel !== f.titel) { r.weg(); r = null; }
 		if (!r) { d.raender.set(f.id, r = rand(m, f.id)); r.titel = f.titel; feld.append(r.el); }
-		const ganz = mitTitel(f), text = d.list.find(w => w.id === f.id)?.title || "";
+		const ganz = mitTitel(f), text = f.warte ? T("Tor Browser öffnet sich …") : d.list.find(w => w.id === f.id)?.title || "";
 		r.el.style.zIndex = 2;
+		r.el.classList.toggle("warte", !!f.warte);
 		r.leg(f, { titel: f.titel, aktiv: f.art === "*", text, rund });
 		/* Nur, was nicht unter einem hoeheren Fenster liegt */
-		const oben = alle.slice(k + 1).map(mitTitel), teile = reste(ganz, oben);
+		const oben = zeig.slice(k + 1).map(mitTitel), teile = reste(ganz, oben);
 		r.el.style.clipPath = teile.length === 1 && teile[0] === ganz ? "" : `path("M0 0${teile.map(t => `M${t.x - ganz.x} ${t.y - ganz.y}h${t.w}v${t.h}h${-t.w}z`).join("")}")`;
 	}
-	for (const [id, r] of d.raender) if (id !== d.fliegt && !alle.some(f => f.id === id)) { r.weg(); d.raender.delete(id); }
-	c.style.clipPath = `path("M0 0${alle.filter(f => !f.id || f.id !== d.fliegt).map(({ x, y, w, h, e, titel }) => {
+	for (const [id, r] of d.raender) if (id !== d.fliegt && !zeig.some(f => f.id === id)) { r.weg(); d.raender.delete(id); }
+	c.style.clipPath = `path("M0 0${zeig.filter(f => !f.id || f.id !== d.fliegt).map(({ x, y, w, h, e, titel }) => {
 		x -= dx;
 		y -= dy;
 		const bogen = (dx, dy) => e ? `a${e} ${e} 0 0 1 ${dx} ${dy}` : "", o = titel ? 0 : e;   /* unter der Titelleiste eckig */
@@ -2220,7 +2247,8 @@ function hinsetzen(m, f) {
 	/* Der Tor Browser nimmt sich beim Start selbst eine Groesse, und der Bildschirm der anonymen stellt sich danach oft
 	 * noch kleiner: Ist er groesser als der Bildschirm, passt er wieder hinein (hoechstens jede Sekunde, falls er sich wehrt).
 	 * Nur die Groesse zaehlt, ein Stueck hinausgeschoben darf er sein. */
-	if (privat(m.c) && f.titel && (f.w > W + 2 || f.h + TITEL > H + 2) && /\bTor[ -]Browser/i.test(d.list.find(w => w.id === f.id)?.title)) {
+	const tor = privat(m.c) && torbrowser(m, d.list.find(w => w.id === f.id));
+	if (tor && f.titel && (f.w > W + 2 || f.h + TITEL > H + 2)) {
 		const t = performance.now(), frei = (d.reinzeit ||= {})[f.id] || 0;
 		if (t > frei) { d.reinzeit[f.id] = t + 1000; d.gesetzt.add(f.id); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
 	}
@@ -2231,14 +2259,18 @@ function hinsetzen(m, f) {
 		else if (weg) { clearTimeout(d.reinwarte); d.reinwarte = setTimeout(() => ausschnitt(m), frei - t + 20); }   /* dann eben gleich danach */
 		return;
 	}
-	/* Das erste Fenster nach dem Booten bleibt, wo ihr Fenster beim Booten war, nichts verrutscht */
-	if (d.erst && d.art === 1 && f.titel) { const r = d.erst; d.erst = null; d.gesetzt.add(f.id); return setze(m, f.id, rein(r, W, H) || r); }
 	d.gesetzt.add(f.id);
 	if (d.art !== 1 && !neu) return weg && setze(m, f.id, weg);
-	const n = d.treppe = ((d.treppe ?? -1) + 1) % 7, w = Math.round(Math.min(W - 40, Math.max(420, W * 0.6))), h = Math.round(Math.min(H - TITEL - 30, Math.max(260, H * 0.55)));
+	/* Das erste Fenster nach dem Booten bleibt, wo ihr Fenster beim Booten war, nichts verrutscht */
+	const erst = d.art === 1 && f.titel && d.erst;
+	if (erst) d.erst = null;
+	const n = erst ? 0 : d.treppe = ((d.treppe ?? -1) + 1) % 7, w = Math.round(Math.min(W - 40, Math.max(420, W * 0.6))), h = Math.round(Math.min(H - TITEL - 30, Math.max(260, H * 0.55)));
 	const alt = d.merk.get(f.id), frei = { x: Math.min(24 + n * 38, W - w - 6), y: Math.min(TITEL + 20 + n * 38, H - h - 6), w, h };
-	/* Der Tor Browser faengt gross an: nur dann passt die Groesse hinein, die Webseiten bei den meisten sehen (privatgroesse) */
-	if (!alt && privat(m.c) && /\bTor[ -]Browser/i.test(d.list.find(w => w.id === f.id)?.title)) { d.vor.set(f.id, frei); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+	/* Ganz gross fangen an: der Tor Browser (nur dann passt die Groesse hinein, die Webseiten bei den meisten sehen,
+	 * privatgroesse), und jedes Fenster, solange man die der VM gross haben will (grossmerken): War ihr Fenster beim Booten
+	 * gross, bleibt alles gross, was danach aufgeht. Zurueck geht es auf den Platz beim Booten oder die Treppe. */
+	if (!alt && (tor || d.art === 1 && f.titel && m.ganzgross)) { d.vor.set(f.id, erst || frei); return setze(m, f.id, platz("oben", W, H, aussehen.luecke)); }
+	if (erst) return setze(m, f.id, rein(erst, W, H) || erst);
 	setze(m, f.id, alt && !rein(alt, W, H) ? alt : frei);
 }
 /* Rahmen eines VM-Fensters. Beim Ziehen fliegt ein Abbild davon mit der Maus, so folgt es ohne Verzoegerung.
@@ -2308,6 +2340,9 @@ function rand(m, id) {
 			flug = von = null;
 			if (!p) { setze(m, id, q); return setTimeout(fertig, 150); }   /* auf der Leiste losgelassen: zieht auf einen anderen Desktop um */
 			if (rand && !d.vor.has(id)) d.vor.set(id, { x: q.x, y: q.y, w: q.w, h: q.h });
+			/* oben angedockt: ganz gross. Ein grosses weggezogen: nicht mehr */
+			if (rand === "oben") grossmerken(m, true);
+			else if (klebt(q, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben") grossmerken(m, false);
 			r.leg(p, { titel: true, aktiv: true, text: d.list.find(w => w.id === id)?.title || "", rund: aussehen.ecken && aussehen.dicke });
 			/* Landet es teilweise draussen, merken wir uns sein ganzes Abbild fuers Zurueckholen (siehe start) */
 			const k = c(), g = v => Math.round(v / d.s), vx = g(p.x - d.dx), vy = g(p.y - d.dy);
@@ -2323,6 +2358,7 @@ function rand(m, id) {
 			ctl(m, "wm fokus 0 " + id);
 			if (v) d.vor.delete(id); else d.vor.set(id, { x: q.x, y: q.y, w: q.w, h: q.h });
 			setze(m, id, v || platz("oben", d.el.clientWidth, d.el.clientHeight, aussehen.luecke));
+			grossmerken(m, !v);
 		},
 		klein: d.kannmini ? () => d.klein(id) : null,
 		rast: () => d.art === 1 ? anordnen(0) : ctl(m, "wm rast 0 " + id),
@@ -3206,7 +3242,7 @@ function folgt(m) {
 		const f = d.alle?.find(f => f.id === d.active);
 		if (!f || f.art === "+") return;
 		const k = kante(pfeil, f, f.titel ? d.vor.get(f.id) : null, d.el.clientWidth, d.el.clientHeight, aussehen.luecke);
-		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); }
+		if (k) { if (k.vor && f.titel) d.vor.set(f.id, k.vor); else d.vor.delete(f.id); d.gesetzt.add(f.id); setze(m, f.id, k.r); grossmerken(m, klebt(k.r, d.el.clientWidth, d.el.clientHeight, aussehen.luecke) === "oben"); }
 		else if (pfeil === "unten" && f.titel) d.art !== 1 ? ctl(m, "wm rast 0 " + f.id) : d.kannmini && d.klein(f.id);
 	};
 }
@@ -3287,6 +3323,14 @@ function desks(m, line) {
 	if (neu && (seen() & d.tags || win?.offen && win.tags & seen() && page === m.c.id)) { if (!(seen() & 1 << neu.i) && ziel === null) view(1 << neu.i); focus(d); }
 	leer.fill();
 }
+/* Ist dieses Fenster (aus d.list) der Tor Browser? Erst am Titel erkannt, danach an seiner Nummer: dwm schickt nur die
+ * ersten 60 Bytes des Titels (desktops.h). Bei einer Seite mit langem Titel fehlt hinten das "Tor Browser", und die
+ * VM ging aus, als waere er zu (so bei outlook.com). */
+function torbrowser(m, w) {
+	const t = m.torfenster ||= new Set();
+	if (w && /\bTor[ -]Browser/i.test(w.title)) t.add(w.id);
+	return !!w && t.has(w.id);
+}
 /* exit im letzten Terminal eines Desktops: Hat die VM woanders noch Fenster, ist sie ab jetzt dort zu Hause
  * und dieser Desktop wieder frei. Ist gar nichts mehr offen, geht sie aus, still, wie ein Reiter beim letzten
  * exit. Nur einen Moment spaeter: vielleicht geht gleich noch etwas auf. */
@@ -3295,11 +3339,12 @@ function zuhause(m) {
 	/* Das anonyme Linux ist nur fuer den Tor Browser da: geht er zu, geht die ganze VM gleich mit aus, ohne Zwischenbild.
 	 * Ein kurzer Moment Geduld, falls er nur ein Fenster gegen ein neues tauscht (Neue Identitaet). */
 	if (privat(m.c)) {
-		const tor = d.list.some(w => /\bTor[ -]Browser/i.test(w.title));
+		const tor = d.list.some(w => torbrowser(m, w)), alt = m.torfenster ||= new Set();
 		if (d.list.length) d.hatte = true;
+		for (const id of alt) if (!d.list.some(w => w.id === id)) alt.delete(id);   /* zu gegangene vergessen */
 		if (tor) { m.torda = true; clearTimeout(m.torzu); m.torzu = 0; }
 		else if (m.torda && !m.torzu) m.torzu = setTimeout(() => {
-			if (on.get(m.c.id) === m && !d.list.some(w => /\bTor[ -]Browser/i.test(w.title))) kiosk(m.c) ? halt(m) : stop(m);
+			if (on.get(m.c.id) === m && !d.list.some(w => torbrowser(m, w))) kiosk(m.c) ? halt(m) : stop(m);
 		}, 600);
 		return;
 	}

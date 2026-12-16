@@ -470,7 +470,18 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   noch UDP, DNS oder ping, Zeitzone UTC, Rechnername `localhost`, kein sudo. Tab zu: nach 25 s faehrt es herunter.
 - Das anonyme Linux ist nur fuer den Tor Browser da: Waehrend es startet, steht dort nur „… startet, gleich geht der Tor
   Browser auf“ (kein „Desktop einrichten“, keine Shell), und schliesst man den Tor Browser, geht die ganze VM sofort aus,
-  ohne Zwischenbild (`zuhause()` in `vm.js`; die fluechtige hart, die mit Speicher sauber).
+  ohne Zwischenbild (`zuhause()` in `vm.js`; die fluechtige hart, die mit Speicher sauber). Erkannt wird er am Titel und
+  danach an seiner Fensternummer (`torbrowser()`): dwm schickt nur 60 Bytes des Titels, bei langen Seitentiteln
+  (outlook.com) fehlte hinten das „Tor Browser“, und die VM ging aus.
+- Ganz gross bleibt ganz gross: War ihr Fenster beim Booten maximiert, gehen „Tor verbindet“, der Tor Browser und alles
+  danach maximiert auf, dazwischen steht der Rahmen weiter („Tor Browser öffnet sich …“). Das gilt fuer jede VM, deren
+  dwm hier mitmacht, und wird gemerkt (`grossmerken()`: je VM `c.ganzgross`, sonst `localStorage.glappaGanzgross`): Was
+  man zuletzt gemacht hat (maximiert oder wieder klein), gilt beim naechsten Start auch fuer ihr erstes Fenster.
+- Verwackelter Takt: Der Filter des Hilfsprogramms (`FILTER` in `tools/vmturbo.py`) haelt jedes Paket, das die anonyme
+  VM hinausschickt, zufaellig bis zu 50 ms zurueck (`ZITTERN`), in der Reihenfolge, in der es kam. Wer die Leitung
+  beobachtet, sieht nicht genau den Takt des Browsers. Das ist eine kleine Zugabe, kein Schutz gegen jemanden, der den
+  Verkehr an beiden Enden von Tor vergleichen kann: Tor selbst verschiebt den Takt viel staerker. Der Durchsatz bleibt
+  (gemessen 127 statt 143 MB/s im Filter, Tor schafft weit weniger).
 - Warum eine schnelle VM und nicht die im Browser: Den Tor Browser gibt es fuer Linux nur in 64 Bit.
 - Er ist unveraendert (jede Extra-Haertung machte erkennbar), nur seine Leisten, Menues und eigenen Seiten
   tragen den glappa.de-Look (`userChrome.css`/`userContent.css`, nur `chrome://` und seine about:-Seiten,

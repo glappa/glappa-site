@@ -768,6 +768,7 @@ export default {
 	"DAS GING NICHT": "THAT DIDN'T WORK",
 	" STARTET …": " IS STARTING …",
 	"Gleich geht der Tor Browser auf.": "The Tor Browser opens in a moment.",
+	"Tor Browser öffnet sich …": "Tor Browser is opening …",
 	"Gleich geht hier ihr Bildschirm an.": "Its screen turns on here in a moment.",
 	"Zur Shell": "To the shell",
 	"Das erste Fenster braucht ein paar Sekunden, danach geht es schnell.": "The first window takes a few seconds, after that it's fast.",

@@ -55,6 +55,7 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .win.frei:not(.sel) .fr.an { border-color: var(--g5); }
 .win.frei:not(.sel) .fr.an > .fr-titel { color: var(--matt); background: color-mix(in srgb, var(--grund) 86%, transparent); border-color: var(--g5); }
 .fr.zieht > .fr-titel { cursor: grabbing; }
+.fr.warte > .fr-titel, .fr.warte > .fr-griff { pointer-events: none; }   /* nur ein Platzhalter, bis das naechste Fenster da ist (vm.js ausschnitt) */
 .fr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
 .fr-titel button { flex: none; display: grid; place-items: center; width: 26px; height: 18px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.1s, background 0.1s; }
 .fr-titel svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }

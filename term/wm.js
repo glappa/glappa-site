@@ -5,7 +5,7 @@
  * in zwei Listen: clients (Reihenfolge der Kacheln) und stack (Fokus, zuletzt
  * benutzt zuerst). Angepasst wird wie bei dwm im Quelltext, gleich hier oben.
  */
-import { TITEL, rahmen, kante } from "./rahmen.js";
+import { TITEL, rahmen, kante, klebt, platz } from "./rahmen.js";
 import { ort, t, wort } from "./sprache.js";
 const ALT = 1, SHIFT = 2, CTRL = 4;
 
@@ -190,6 +190,14 @@ export function focus(c) {
  * mitmacht, hat das je Fenster selbst (vm.js). Als PC (alspc) hat keins einen Rahmen: der bliebe sonst dort stehen,
  * wo das Fenster vorher war, und laege als leuchtende Linie quer ueber dem Bild. */
 const schwebt = c => visible(c) && !c.durchsichtig && (c.floating || !layout()[1]) && !pc?.c;
+/* Ganz gross (Knopf, Doppelklick, Alt+Pfeil hoch, an den oberen Rand gezogen, Alt+Umschalt+M)? Wer es wissen will
+ * (c.merkgross, eine VM), bekommt es nach jedem davon gesagt. gleichgross: so faengt es an, zurueck geht es wie sonst. */
+export const istgross = c => !!c.max || klebt({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight }, screen.clientWidth, screen.clientHeight, aussehen.luecke) === "oben";
+const gemerkt = c => c?.merkgross?.(istgross(c));
+export function gleichgross(c) {
+	const W = screen.clientWidth, H = screen.clientHeight, w = Math.round(W * 0.6), h = Math.round(H * 0.6);
+	if (W > 99 && H > 99) Object.assign(c, platz("oben", W, H, aussehen.luecke), { vor: { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h } });
+}
 function raender() {
 	for (const c of clients) {
 		if (!schwebt(c)) { c.fr?.weg(); c.fr = null; continue; }
@@ -199,8 +207,8 @@ function raender() {
 			c.fr = rahmen({ flaeche: () => screen, lage,
 				start: () => { c.max = false; focus(c); }, vorn: () => focus(c), vorher: () => { const v = c.vor; c.vor = null; return v; },
 				live: (r, art) => { setz(r); if (held && art === "zug") held.w = { c }; },
-				ende: (r, art, rand) => { if (!r) return; const v = lage(); setz(r); if (rand) c.vor = c.vorzug || v; c.vorzug = null; },
-				gross: () => { if (c.vor) { const v = c.vor; c.vor = null; setz(v); } else { c.vor = lage(); const g = aussehen.luecke; setz({ x: g, y: TITEL + g, w: screen.clientWidth - 2 * g, h: screen.clientHeight - TITEL - 2 * g }); } focus(c); },
+				ende: (r, art, rand) => { if (!r) return; const v = lage(); setz(r); if (rand) c.vor = c.vorzug || v; c.vorzug = null; if (art === "zug") gemerkt(c); },
+				gross: () => { if (c.vor) { const v = c.vor; c.vor = null; setz(v); } else { c.vor = lage(); const g = aussehen.luecke; setz({ x: g, y: TITEL + g, w: screen.clientWidth - 2 * g, h: screen.clientHeight - TITEL - 2 * g }); } focus(c); gemerkt(c); },
 				klein: () => klein(c),
 				rast: c.oben ? null : () => { c.floating = false; if (!layout()[1]) setlayout(0); arrange(); focus(c); },
 				zu: () => (c.weg || c.kill)(), menue: e => context({ c, title: c.title }, e) }, () => aussehen.luecke);
@@ -536,7 +544,7 @@ addEventListener("beforeunload", e => {
 		else hinweis(t("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM."), [t("Vollbild"), () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [[t("Als App"), installieren]] : []));
 	}, 400);
 });
-function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); } }
+function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); gemerkt(sel); } }
 /* Alt+Pfeil (rahmen.js kante): an die Seite, ganz gross, zurueck. Ein Fenster aus den Kacheln schwebt dafuer,
  * Alt+Pfeil runter legt es wieder hinein. Eine VM gibt es an ihr Fenster weiter, das gerade vorn ist. */
 function andocken(pfeil) {
@@ -550,6 +558,7 @@ function andocken(pfeil) {
 	else return pfeil === "unten" && schwebt(c) && klein(c);   /* noch weiter nach unten: weg, wie bei Windows */
 	arrange();
 	focus(c);
+	gemerkt(c);
 }
 function killclient() { if (sel && sel.kill) sel.kill(); }
 /* Wie bei dwm: noch ein Terminal, gleich hier daneben */
