@@ -164,7 +164,6 @@ export default {
 	"Internet aus": "internet off",
 	"über Tor": "via Tor",
 	"Tor": "Tor",
-	"Direkt": "Direct",
 	"Geht über Tor. Klick: direkt über den Glappa-Server, dann gehen auch Seiten, die Tor sperren": "Goes via Tor. Click: directly through the Glappa server, then sites that block Tor work too",
 	"Geht direkt über den Glappa-Server, Webseiten sehen seine Adresse. Klick: wieder über Tor": "Goes directly through the Glappa server, websites see its address. Click: back to Tor",
 	"An": "On",

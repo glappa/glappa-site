@@ -18,9 +18,17 @@ export default {
 	"WAN direkt": "WAN direct",
 	"WAN": "WAN",
 	"Schalte um …": "Switching …",
-	"Über Tor ins Internet: anonym, Webseiten sehen einen Tor-Ausgang": "To the internet via Tor: anonymous, websites see a Tor exit",
-	"Direkt über den Glappa-Server ins Internet (WAN): nicht anonym, Webseiten sehen seine Adresse, dafür gehen auch Seiten, die Tor sperren":
-		"Directly through the Glappa server (WAN): not anonymous, websites see its address, but sites that block Tor work too",
+	"Tor: gerade an (empfohlen). Die Server-VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang und nicht den Glappa-Server. Manche Seiten sperren Tor, etwa Outlook.com: dafür WAN.":
+		"Tor: on right now (recommended). The server VM goes to the internet anonymously through the Tor network, websites only see a Tor exit and not the Glappa server. Some sites block Tor, such as Outlook.com: use WAN for those.",
+	"Tor (empfohlen), Klick schaltet um: Die Server-VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu.":
+		"Tor (recommended), click to switch: the server VM then goes to the internet anonymously through the Tor network, websites only see a Tor exit. Open connections are closed.",
+	"WAN, Klick schaltet um: Die Server-VM geht dann direkt über den Glappa-Server ins Internet, nicht anonym, Webseiten sehen seine Adresse. Nur nehmen, wenn eine Seite Tor sperrt, etwa Outlook.com. Offene Verbindungen gehen dabei zu.":
+		"WAN, click to switch: the server VM then goes to the internet directly through the Glappa server, not anonymously, websites see its address. Only use it when a site blocks Tor, such as Outlook.com. Open connections are closed.",
+	"WAN: gerade an. Die Server-VM geht direkt über den Glappa-Server ins Internet, nicht anonym, Webseiten sehen seine Adresse. Interne Adressen des Servers und Port 25 bleiben gesperrt. Empfohlen ist Tor.":
+		"WAN: on right now. The server VM goes to the internet directly through the Glappa server, not anonymously, websites see its address. The server's internal addresses and port 25 stay blocked. Tor is recommended.",
+	"Weg ins Internet: gerade über Tor (anonym, empfohlen)": "Route to the internet: via Tor right now (anonymous, recommended)",
+	"Weg ins Internet: gerade direkt über den Glappa-Server (WAN, nicht anonym)": "Route to the internet: directly through the Glappa server right now (WAN, not anonymous)",
+	"über Tor (anonym, empfohlen)": "via Tor (anonymous, recommended)",
 	"Die Server-VM geht jetzt über Tor ins Internet (anonym).": "The server VM now goes to the internet via Tor (anonymous).",
 	"Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).":
 		"The server VM now goes to the internet directly through the Glappa server (WAN, not anonymous).",

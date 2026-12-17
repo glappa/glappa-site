@@ -92,9 +92,15 @@ symbol("netz", {
 						const b = Object.assign(knopf(v.netz ? t("An") : t("Aus"), async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? t("Dieser VM das Internet abdrehen") : t("Dieser VM das Internet wieder geben") });
 						b.setAttribute("aria-pressed", v.netz);
 						/* Die Server-VM: Tor oder WAN (direkt ueber den Glappa-Server). Der Weg, der gerade gilt, leuchtet, ein Klick auf
-						 * den anderen schaltet um, und darunter steht, was jetzt gilt (oder was schiefging) */
-						const weg = v.waehle && el("span", "weg", ...[[true, t("Tor"), t("Über Tor ins Internet: anonym, Webseiten sehen einen Tor-Ausgang")],
-							[false, t("WAN"), t("Direkt über den Glappa-Server ins Internet (WAN): nicht anonym, Webseiten sehen seine Adresse, dafür gehen auch Seiten, die Tor sperren")]].map(([tor, text, titel]) => {
+						 * den anderen schaltet um, und darunter steht, was jetzt gilt (oder was schiefging). Beim Drueberfahren sagt jeder
+						 * Knopf, ob er gerade gilt, was er bedeutet und dass Tor empfohlen ist. */
+						const erklaert = {
+							true: v.tor ? t("Tor: gerade an (empfohlen). Die Server-VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang und nicht den Glappa-Server. Manche Seiten sperren Tor, etwa Outlook.com: dafür WAN.")
+								: t("Tor (empfohlen), Klick schaltet um: Die Server-VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu."),
+							false: v.tor ? t("WAN, Klick schaltet um: Die Server-VM geht dann direkt über den Glappa-Server ins Internet, nicht anonym, Webseiten sehen seine Adresse. Nur nehmen, wenn eine Seite Tor sperrt, etwa Outlook.com. Offene Verbindungen gehen dabei zu.")
+								: t("WAN: gerade an. Die Server-VM geht direkt über den Glappa-Server ins Internet, nicht anonym, Webseiten sehen seine Adresse. Interne Adressen des Servers und Port 25 bleiben gesperrt. Empfohlen ist Tor.") };
+						const weg = v.waehle && el("span", "weg", ...[[true, t("Tor")], [false, t("WAN")]].map(([tor, text]) => {
+							const titel = erklaert[tor];
 							const k = Object.assign(knopf(text, async () => {
 								const satz = tor ? t("Die Server-VM geht jetzt über Tor ins Internet (anonym).") : t("Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).");
 								if (v.tor === tor) return void (msg.textContent = satz);
@@ -107,6 +113,7 @@ symbol("netz", {
 							k.setAttribute("aria-pressed", v.tor === tor);
 							return k;
 						}));
+						if (weg) weg.title = v.tor ? t("Weg ins Internet: gerade über Tor (anonym, empfohlen)") : t("Weg ins Internet: gerade direkt über den Glappa-Server (WAN, nicht anonym)");
 						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), weg ? el("span", "zwei", weg, b) : b);
 						z.dataset.id = v.id;
 						return z;

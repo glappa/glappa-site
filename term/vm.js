@@ -475,7 +475,7 @@ async function editfern(c) {
 	const klein = t => make("small", "", t), name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") }), [bildwahl, bildchen] = logowahl(c);
 	const mem = wahl(i.maxmem, 512, i.mem, mb, T("Arbeitsspeicher")), cpus = wahl(i.maxcpus, 1, i.cpus, n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne")), msg = make("p", "msg");
 	const tor = i.tor !== false, wegwahl = Object.assign(make("select", ""), { ariaLabel: T("Weg ins Internet") });
-	wegwahl.append(...[[true, T("über Tor (anonym)")], [false, T("direkt über den Glappa-Server (WAN, nicht anonym)")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w ? "tor" : "direkt", selected: w === tor })));
+	wegwahl.append(...[[true, T("über Tor (anonym, empfohlen)")], [false, T("direkt über den Glappa-Server (WAN, nicht anonym)")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w ? "tor" : "direkt", selected: w === tor })));
 	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
 	const box = make("div", "vmdaten",
 		...teil(T("Allgemein"),
