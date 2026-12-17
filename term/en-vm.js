@@ -13,7 +13,17 @@ export default {
 	" · im Browser": " · in the browser",
 	"nur über Tor": "only via Tor",
 	"über Tor": "via Tor",
-	"direkt über den Glappa-Server": "directly through the Glappa server",
+	"über Tor (anonym)": "via Tor (anonymous)",
+	"direkt über den Glappa-Server (WAN, nicht anonym)": "directly through the Glappa server (WAN, not anonymous)",
+	"WAN direkt": "WAN direct",
+	"WAN": "WAN",
+	"Schalte um …": "Switching …",
+	"Über Tor ins Internet: anonym, Webseiten sehen einen Tor-Ausgang": "To the internet via Tor: anonymous, websites see a Tor exit",
+	"Direkt über den Glappa-Server ins Internet (WAN): nicht anonym, Webseiten sehen seine Adresse, dafür gehen auch Seiten, die Tor sperren":
+		"Directly through the Glappa server (WAN): not anonymous, websites see its address, but sites that block Tor work too",
+	"Die Server-VM geht jetzt über Tor ins Internet (anonym).": "The server VM now goes to the internet via Tor (anonymous).",
+	"Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).":
+		"The server VM now goes to the internet directly through the Glappa server (WAN, not anonymous).",
 	"Weg ins Internet": "Route to the internet",
 	"Ins Internet": "To the internet",
 	" Direkt sehen Webseiten die Adresse des Glappa-Servers, dafür gehen auch Seiten, die Tor sperren (etwa Outlook.com). Gilt sofort.": " Directly, websites see the Glappa server's address, but sites that block Tor (like Outlook.com) work too. Applies at once.",

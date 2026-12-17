@@ -78,7 +78,7 @@ symbol("netz", {
 	tipp() {
 		const l = laufende().sort((a, b) => b.verkehr - a.verkehr);
 		return [[t("Dieser PC"), vomPC()], ...l.flatMap(v => !v.netz ? [[v.name, t("Internet aus")]]
-			: [[v.name, [v.werte.netz, v.tor && t("über Tor")].filter(Boolean).join(" · ") || v.weg], ...(v.werte.summe ? [["", v.werte.summe]] : [])])];
+			: [[v.name, [v.werte.netz, v.waehle ? v.weg : v.tor && t("über Tor")].filter(Boolean).join(" · ") || v.weg], ...(v.werte.summe ? [["", v.werte.summe]] : [])])];
 	},
 	tafel() {
 		const box = el("div", "inhalt");
@@ -91,11 +91,23 @@ symbol("netz", {
 					...l.map(v => {
 						const b = Object.assign(knopf(v.netz ? t("An") : t("Aus"), async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? t("Dieser VM das Internet abdrehen") : t("Dieser VM das Internet wieder geben") });
 						b.setAttribute("aria-pressed", v.netz);
-						/* Die Server-VM: ueber Tor oder direkt ueber den Glappa-Server */
-						const w = v.waehle && Object.assign(knopf(v.tor ? t("Tor") : t("Direkt"), async () => { w.disabled = true; msg.textContent = await v.waehle(!v.tor) || ""; neu(); w.disabled = false; }, "schalter" + (v.tor ? " an" : "")),
-							{ title: v.tor ? t("Geht über Tor. Klick: direkt über den Glappa-Server, dann gehen auch Seiten, die Tor sperren") : t("Geht direkt über den Glappa-Server, Webseiten sehen seine Adresse. Klick: wieder über Tor") });
-						w?.setAttribute("aria-pressed", v.tor);
-						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), w ? el("span", "zwei", w, b) : b);
+						/* Die Server-VM: Tor oder WAN (direkt ueber den Glappa-Server). Der Weg, der gerade gilt, leuchtet, ein Klick auf
+						 * den anderen schaltet um, und darunter steht, was jetzt gilt (oder was schiefging) */
+						const weg = v.waehle && el("span", "weg", ...[[true, t("Tor"), t("Über Tor ins Internet: anonym, Webseiten sehen einen Tor-Ausgang")],
+							[false, t("WAN"), t("Direkt über den Glappa-Server ins Internet (WAN): nicht anonym, Webseiten sehen seine Adresse, dafür gehen auch Seiten, die Tor sperren")]].map(([tor, text, titel]) => {
+							const k = Object.assign(knopf(text, async () => {
+								const satz = tor ? t("Die Server-VM geht jetzt über Tor ins Internet (anonym).") : t("Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).");
+								if (v.tor === tor) return void (msg.textContent = satz);
+								for (const x of weg.children) x.disabled = true;
+								msg.textContent = t("Schalte um …");
+								msg.textContent = await v.waehle(tor) || satz;
+								neu();
+								for (const x of weg.children) x.disabled = false;
+							}, "schalter" + (v.tor === tor ? " an" : "")), { title: titel });
+							k.setAttribute("aria-pressed", v.tor === tor);
+							return k;
+						}));
+						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), weg ? el("span", "zwei", weg, b) : b);
 						z.dataset.id = v.id;
 						return z;
 					}), msg, el("div", "knoepfe", ...(hier()?.ports ? [knopf(t("Offene Ports …"), () => hier().ports())] : []), ...(pc ? [] : [knopf(t("Hilfsprogramm einrichten"), () => spawn("vm-neu"))])));

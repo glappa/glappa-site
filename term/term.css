@@ -187,7 +187,9 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .tafel .posten b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tafel .posten small { grid-column: 2; grid-row: 2; font-size: 12px; line-height: 1.5; color: var(--matt); }
 .tafel .posten > button, .tafel .posten > .zwei { grid-column: 3; grid-row: 1 / span 2; }
-.tafel .posten > .zwei { display: flex; gap: 6px; }   /* die Server-VM: Tor/Direkt und An/Aus nebeneinander */
+.tafel .posten > .zwei, .tafel .posten .weg { display: flex; gap: 6px; }   /* die Server-VM: Tor, WAN und An/Aus nebeneinander */
+.tafel .posten .weg { gap: 0; } .popup.tafel .posten .weg .schalter { min-width: 44px; }
+.popup.tafel .posten .weg .schalter:first-child { border-right: 0; }
 .popup.tafel .schalter { min-width: 52px; text-align: center; } .popup.tafel .schalter.an { color: #000; background: var(--neon-green); }
 .tafel .balken { grid-column: 2; height: 4px; margin-top: 4px; background: linear-gradient(var(--neon-green) 0 0) 0 0 / calc(100% * var(--voll, 0)) 100% no-repeat var(--g3); }
 .tafel .knoepfe { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; } .tafel .knoepfe:empty { display: none; }

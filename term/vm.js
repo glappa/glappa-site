@@ -198,9 +198,11 @@ export function laufende() {
 	return [...on.values()].filter(m => m.ready).sort((a, b) => da(b) - da(a)).map(m => {
 		const { c } = m, t = Object.fromEntries((m.werte || "").split("|").map(z => z.trim()).filter(Boolean).map(z => [z.split(" ")[0], z])), x = m.mess, nur = k => t[k]?.slice(k.length + 1), pcnetz = turbine(c);
 		const nz = x?.netz;                   /* Datenverkehr, gezaehlt vom Hilfsprogramm (vmturbo.py zaehlen) */
-		const sertor = fern(c) && server.jetzt?.tor !== false;   /* die Server-VM: Tor (Vorgabe) oder direkt, das waehlt man */
-		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || sertor || !!t.Tor, verkehr: nz ? nz.ab_s + nz.auf_s : 0,
-			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor") : T("direkt über den Glappa-Server")) : pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
+		/* Die Server-VM: Tor (Vorgabe) oder direkt, das waehlt man, und es weiss nur shellgate. Ihre eigene Statuszeile sagt
+		 * immer "Tor an" (shellvm/root/etc/glappa/draht), darum zaehlt bei ihr t.Tor nicht. */
+		const sertor = fern(c) && server.jetzt?.tor !== false;
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || (fern(c) ? sertor : !!t.Tor), verkehr: nz ? nz.ab_s + nz.auf_s : 0,
+			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor (anonym)") : T("direkt über den Glappa-Server (WAN, nicht anonym)")) : pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
 			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`,
 				netz: nz ? `↓ ${tempo(nz.ab_s)} · ↑ ${tempo(nz.auf_s)}` : t["↓"], summe: nz ? T`seit dem Start ↓ ${menge(nz.ab)} · ↑ ${menge(nz.auf)}` : t["Σ"], platte: nur(T("Platte")) },
 			bearbeiten: hier(() => edit(c)), ports: pcnetz && !privat(c) ? hier(() => edit(c)) : undefined,
@@ -472,7 +474,7 @@ async function editfern(c) {
 	const klein = t => make("small", "", t), name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") }), [bildwahl, bildchen] = logowahl(c);
 	const mem = wahl(i.maxmem, 512, i.mem, mb, T("Arbeitsspeicher")), cpus = wahl(i.maxcpus, 1, i.cpus, n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne")), msg = make("p", "msg");
 	const tor = i.tor !== false, wegwahl = Object.assign(make("select", ""), { ariaLabel: T("Weg ins Internet") });
-	wegwahl.append(...[[true, T("über Tor")], [false, T("direkt über den Glappa-Server")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w ? "tor" : "direkt", selected: w === tor })));
+	wegwahl.append(...[[true, T("über Tor (anonym)")], [false, T("direkt über den Glappa-Server (WAN, nicht anonym)")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w ? "tor" : "direkt", selected: w === tor })));
 	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
 	const box = make("div", "vmdaten",
 		...teil(T("Allgemein"),
@@ -2094,7 +2096,8 @@ function verdrahte(m) {
 		else if (cmd === "ssh") m.sshlage = rest;   /* /etc/glappa/ssh: wie viele Schluessel, ob dropbear laeuft */
 		else if (cmd === "desk" && m.eins) desks(m, rest);
 		else if (cmd === "lage" && m.eins) { m.desk.lage = rest.split(" "); ausschnitt(m); }
-		else if (cmd === "stat") { m.werte = rest; werte(); }
+		/* Die Server-VM weiss nicht, ob ihr Ausgang gerade Tor oder direkt geht, und sagt immer "Tor an": hier richtigstellen */
+		else if (cmd === "stat") { m.werte = fern(m.c) && server.jetzt?.tor === false ? rest.replace(/\bTor an\b/, T("WAN direkt")) : rest; werte(); }
 		else if (cmd === "last") {                /* die Server-VM misst sich selbst */
 			const [cpu, ram, seit, daten] = rest.split(" ").map(Number);
 			m.mess = { cpu, ram, seit };
