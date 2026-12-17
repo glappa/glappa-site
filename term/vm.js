@@ -198,15 +198,19 @@ export function laufende() {
 	return [...on.values()].filter(m => m.ready).sort((a, b) => da(b) - da(a)).map(m => {
 		const { c } = m, t = Object.fromEntries((m.werte || "").split("|").map(z => z.trim()).filter(Boolean).map(z => [z.split(" ")[0], z])), x = m.mess, nur = k => t[k]?.slice(k.length + 1), pcnetz = turbine(c);
 		const nz = x?.netz;                   /* Datenverkehr, gezaehlt vom Hilfsprogramm (vmturbo.py zaehlen) */
-		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || fern(c) || !!t.Tor, verkehr: nz ? nz.ab_s + nz.auf_s : 0,
-			weg: privat(c) || fern(c) ? T("nur über Tor") : pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
+		const sertor = fern(c) && server.jetzt?.tor !== false;   /* die Server-VM: Tor (Vorgabe) oder direkt, das waehlt man */
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || sertor || !!t.Tor, verkehr: nz ? nz.ab_s + nz.auf_s : 0,
+			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor") : T("direkt über den Glappa-Server")) : pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
 			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`,
 				netz: nz ? `↓ ${tempo(nz.ab_s)} · ↑ ${tempo(nz.auf_s)}` : t["↓"], summe: nz ? T`seit dem Start ↓ ${menge(nz.ab)} · ↑ ${menge(nz.auf)}` : t["Σ"], platte: nur(T("Platte")) },
 			bearbeiten: hier(() => edit(c)), ports: pcnetz && !privat(c) ? hier(() => edit(c)) : undefined,
 			async schalte(an) {
 				try { if (pcnetz || fern(c)) await wirt(c).netz(c.id, an); } catch (e) { return e.message; }
 				m.netzaus = !an;
-			} };
+			},
+			/* Nur die Server-VM: ueber Tor oder direkt ueber den Glappa-Server. Privat surfen ist immer Tor, die schnellen VMs
+			 * gehen ohnehin direkt ueber den PC. */
+			waehle: fern(c) ? async tor => { try { await server.weg(c.id, tor); } catch (e) { return e.message; } } : undefined };
 	});
 }
 /* Datenverkehr lesbar: Tempo in Bit je Sekunde (wie bei Internetanschluessen) mit Bytes je Sekunde dahinter, Mengen in Bytes */
@@ -467,6 +471,8 @@ async function editfern(c) {
 	};
 	const klein = t => make("small", "", t), name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") }), [bildwahl, bildchen] = logowahl(c);
 	const mem = wahl(i.maxmem, 512, i.mem, mb, T("Arbeitsspeicher")), cpus = wahl(i.maxcpus, 1, i.cpus, n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne")), msg = make("p", "msg");
+	const tor = i.tor !== false, wegwahl = Object.assign(make("select", ""), { ariaLabel: T("Weg ins Internet") });
+	wegwahl.append(...[[true, T("über Tor")], [false, T("direkt über den Glappa-Server")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w ? "tor" : "direkt", selected: w === tor })));
 	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
 	const box = make("div", "vmdaten",
 		...teil(T("Allgemein"),
@@ -478,7 +484,8 @@ async function editfern(c) {
 			[T("Dateien vom PC"), T("ins Fenster ziehen"), klein(T(" (landen in ~/Downloads, heraus mit: runterladen DATEI), je Datei bis 4 GB"))],
 			[T("Zwischenablage"), T("gemeinsam mit dem PC"), klein(T(" Strg+C und Strg+V, im Terminal mit Umschalt. Die VM bekommt deinen Text nur, wenn du einfügst."))]),
 		...teil(T("Netzwerk"),
-			[T("Anschluss"), T("nur über Tor, ein eigener Container sperrt alles andere")], ["DNS", T("verschlüsselt (dnscrypt)")]),
+			[T("Ins Internet"), wegwahl, klein(T(" Direkt sehen Webseiten die Adresse des Glappa-Servers, dafür gehen auch Seiten, die Tor sperren (etwa Outlook.com). Gilt sofort."))],
+			[T("Anschluss"), T("nur über einen eigenen Container, der Server selbst und private Adressen bleiben gesperrt")], ["DNS", T("verschlüsselt (dnscrypt)")]),
 		...teil(T("Speicherort"),
 			[T("Wo"), T("auf dem Glappa-Server, hinter dem Passwort")],
 			[T("Daten"), T("deine Dateien (~) bleiben immer"), klein(T(" Programme, die du nachinstallierst, auch, bis es eine neue Fassung der VM gibt."))],
@@ -488,6 +495,7 @@ async function editfern(c) {
 		c.logo = bildwahl.value;
 		keep(c);
 		if (+mem.value !== i.mem || +cpus.value !== i.cpus) try { await server.stelle(+mem.value, +cpus.value); } catch (e) { msg.textContent = e.message; return; }
+		if ((wegwahl.value === "tor") !== tor) try { await server.weg(c.id, wegwahl.value === "tor"); } catch (e) { msg.textContent = e.message; return; }
 		draw();
 		show(m ? c.id : null);
 	};

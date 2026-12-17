@@ -12,7 +12,7 @@ import { t } from "./sprache.js";
 const WEG = "/api/shell/", WS = location.origin.replace(/^http/, "ws") + WEG;
 export const frei = () => localStorage.getItem("glappaServer") === "1" && /^(localhost|127\.0\.0\.1|home\.glappa\.de)$/.test(location.hostname);
 
-/* Zuletzt gehoert: { an, netz, mem, cpus, maxmem, maxcpus } */
+/* Zuletzt gehoert: { an, netz, tor, mem, cpus, maxmem, maxcpus } */
 export let jetzt = null;
 const merk = d => { if ("mem" in d) { const { type, ...rest } = d; jetzt = rest; } return d; };
 const schlecht = text => new Error(t(text)), zu = () => Object.assign(schlecht("Melde dich an der Server-VM an."), { anmelden: true });
@@ -31,6 +31,8 @@ export const frag = () => frage({ type: "info" }).catch(() => null);
 export const aus = () => frage({ type: "aus" });
 export const stelle = (mem, cpus) => frage({ type: "stelle", mem, cpus });
 export const netz = (id, an) => frage({ type: "netz", an });
+/* Ins Internet ueber Tor (Vorgabe) oder direkt ueber den Glappa-Server (shell-egress/weiche.py) */
+export const weg = (id, tor) => frage({ type: "weg", tor });
 export const neu = () => frage({ type: "neu" });
 
 /* Passwort gegen den Ausweis tauschen. Gibt einen Satz, wenn es nicht ging. */

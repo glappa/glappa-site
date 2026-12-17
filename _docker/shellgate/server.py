@@ -18,19 +18,22 @@ Protokoll (JSON-Textframes). Ohne gueltigen Ausweis legt der Server mit Code 440
     {"type":"aus"}       ausschalten, fuer alle
     {"type":"stelle", "mem":MB, "cpus":N}     Arbeitsspeicher und Kerne, gilt sofort
     {"type":"netz", "an":bool}   ihr Internet (den Egress-Proxy) anhalten und wieder starten
+    {"type":"weg", "tor":bool}   ins Internet ueber Tor (Vorgabe) oder direkt ueber die Adresse des Servers (weiche.py)
     {"type":"neu"}       wegwerfen samt allen Dateien, das naechste "an" legt sie frisch an
   Server -> Client:
-    {"type":"info",  "an":bool, "netz":bool, "mem":MB, "cpus":N, "maxmem":MB, "maxcpus":N}
+    {"type":"info",  "an":bool, "netz":bool, "tor":bool, "mem":MB, "cpus":N, "maxmem":MB, "maxcpus":N}
     {"type":"bereit", ...}                    wie info, nach "an"
     {"type":"aus"}       die VM ist aus (hier, auf einem anderen Geraet oder in ihr selbst)
     {"type":"fehler", "msg":"..."}
 """
 
 import asyncio
+import io
 import ipaddress
 import json
 import logging
 import os
+import tarfile
 import threading
 import time
 
@@ -73,6 +76,11 @@ WAN_NETWORK    = os.environ.get('SHELL_WAN_NETWORK', 'glappa-shell-wan')
 EGRESS_IMAGE   = os.environ.get('SHELL_EGRESS_IMAGE', 'glappa-shell-egress:latest')
 EGRESS_NAME    = os.environ.get('SHELL_EGRESS_CONTAINER', 'glappa-shell-egress')
 PROXY_PORT     = int(os.environ.get('SHELL_PROXY_PORT', '8118'))
+# Tor oder direkt: steht im Egress-Container, dort liest es die Weiche (shell-egress/weiche.py) jede Sekunde
+WEG_DATEI      = '/var/lib/glappa/weg'
+# Was der Gast an Docker-Standardrechten nicht braucht. NET_RAW (rohe Pakete, ARP) war Teil frueherer Ausbrueche aus
+# Containern, MKNOD legt Geraetedateien an. Ein Gast ohne genau diese Liste entsteht beim naechsten Einschalten neu.
+GAST_CAP_DROP  = ('MKNOD', 'NET_RAW')
 # KEIN fest codiertes Subnetz mehr (siehe ensure_networks()) — ein hart
 # codierter Wert (10.89.7.0/24) hat auf der VPS mit einem bereits
 # existierenden Docker-Netz kollidiert ("Pool overlaps with other one on
@@ -88,6 +96,7 @@ _bereit: set = set()                  # davon die, bei denen sie schon laeuft
 _last_used = time.monotonic()         # seit wann das keine mehr ist
 _netz_aus = False                     # jemand hat ihr auf der Seite das Internet abgedreht, gilt bis zum Ausschalten
 _guest_lock = threading.Lock()        # Wecken, Schlafenlegen und Umbauen nie gleichzeitig
+_weg = None                           # 'tor' oder 'direkt', wie es im Egress steht. None: noch nicht gelesen
 
 
 def ensure_networks() -> None:
@@ -205,6 +214,67 @@ def _check_egress_listening(c) -> None:
               PROXY_PORT, EGRESS_NAME)
 
 
+def lies_weg(c) -> 'str | None':
+    """Tor oder direkt, wie es im Egress-Container steht. get_archive geht auch, wenn er gerade steht. Fehlt die Datei:
+    Tor (die Vorgabe der Weiche). None: liess sich nicht lesen."""
+    try:
+        stuecke, _ = c.get_archive(WEG_DATEI)
+        with tarfile.open(fileobj=io.BytesIO(b''.join(stuecke))) as t:
+            f = t.extractfile(t.getmembers()[0])
+            return 'direkt' if f and f.read().strip() == b'direkt' else 'tor'
+    except docker.errors.NotFound:
+        return 'tor'
+    except (APIError, DockerException, tarfile.TarError, IndexError, OSError):
+        log.exception('Weg ins Internet nicht lesbar')
+        return None
+
+
+def schreibe_weg(c, weg: str) -> None:
+    """Stellt die Weiche im Egress um (auch, wenn er gerade steht). Sie merkt es binnen einer Sekunde und schliesst alle
+    Verbindungen, die noch ueber den anderen Weg laufen."""
+    inhalt = (weg + '\n').encode()
+    puffer = io.BytesIO()
+    with tarfile.open(fileobj=puffer, mode='w') as t:
+        info = tarfile.TarInfo(os.path.basename(WEG_DATEI))
+        info.size, info.mode, info.mtime = len(inhalt), 0o644, int(time.time())
+        t.addfile(info, io.BytesIO(inhalt))
+    try:
+        ok = c.put_archive(os.path.dirname(WEG_DATEI), puffer.getvalue())
+    except docker.errors.NotFound:
+        ok = False
+    if not ok:
+        raise RuntimeError('Der Ausgang der VM kennt die Wahl Tor/direkt noch nicht. Auf dem Server einmal restart.sh --pull.')
+
+
+def _weg_anwenden(c) -> None:
+    """Der Egress soll den gewaehlten Weg haben, auch ein frisch angelegter. Weiss shellgate noch keinen (gerade
+    gestartet), uebernimmt es den, der im Egress steht."""
+    global _weg
+    if _weg is None:
+        _weg = lies_weg(c)
+    elif lies_weg(c) != _weg:
+        try:
+            schreibe_weg(c, _weg)
+        except (RuntimeError, APIError, DockerException) as e:
+            log.warning('Weg %s nicht gesetzt: %s', _weg, e)
+
+
+def _merke_weg(c) -> None:
+    """Gleich wird dieser Egress weggeworfen: seinen Weg merken, damit der neue ihn bekommt."""
+    global _weg
+    if _weg is None:
+        _weg = lies_weg(c)
+
+
+def waehle_weg(tor: bool) -> None:
+    global _weg
+    with _guest_lock:
+        neu = 'tor' if tor else 'direkt'
+        schreibe_weg(client.containers.get(EGRESS_NAME), neu)
+        _weg = neu
+        log.info('Die VM geht jetzt %s ins Internet', 'ueber Tor' if tor else 'direkt')
+
+
 def ensure_egress() -> 'docker.models.containers.Container':
     """Stellt sicher, dass der EINE dauerhafte Egress-Proxy laeuft, an BEIDEN
     Netzen haengt, im LAN auf der GEPINNTEN IP sitzt (s. pinned_egress_ip)
@@ -239,10 +309,12 @@ def ensure_egress() -> 'docker.models.containers.Container':
         if c.attrs.get('Image') != egress_image.id:
             log.warning('Egress-Proxy %s laeuft mit altem Image (%s, aktuell %s) — neu anlegen',
                         EGRESS_NAME, (c.attrs.get('Image') or '?')[:19], egress_image.id[:19])
+            _merke_weg(c)
             c.remove(force=True)
         elif LAN_NETWORK not in nets or WAN_NETWORK not in nets:
             log.warning('Egress-Proxy %s haengt nicht an beiden Netzen (%s) — neu anlegen',
                         EGRESS_NAME, sorted(nets))
+            _merke_weg(c)
             c.remove(force=True)
         else:
             if c.status != 'running':
@@ -262,6 +334,7 @@ def ensure_egress() -> 'docker.models.containers.Container':
                 client.api.disconnect_container_from_network(c.id, LAN_NETWORK)
                 _connect_egress_lan(c, pinned)
             _check_egress_listening(c)
+            _weg_anwenden(c)
             return c
     except docker.errors.NotFound:
         pass
@@ -284,6 +357,7 @@ def ensure_egress() -> 'docker.models.containers.Container':
     )
     _connect_egress_lan(c, pinned)
     _check_egress_listening(c)
+    _weg_anwenden(c)
     return c
 
 
@@ -365,7 +439,8 @@ def auskunft() -> dict:
         (mem, cpus), an = grenzen(c), c.status == 'running'
     except docker.errors.NotFound:
         mem, cpus, an = MEM, CPUS, False
-    return {'type': 'info', 'an': an, 'netz': not _netz_aus, 'mem': mem, 'cpus': cpus, 'maxmem': MAX_MEM, 'maxcpus': MAX_CPUS}
+    return {'type': 'info', 'an': an, 'netz': not _netz_aus, 'tor': _weg != 'direkt', 'mem': mem, 'cpus': cpus,
+            'maxmem': MAX_MEM, 'maxcpus': MAX_CPUS}
 
 
 def stelle(mem: int, cpus: int) -> None:
@@ -470,17 +545,18 @@ def spawn_guest_container() -> 'docker.models.containers.Container':
         erreichbar = nets == {LAN_NETWORK} and egress_ok
         if erreichbar and container.status == 'running':
             return container              # gibt es ein neues Image, kommt es beim naechsten Einschalten dran, nicht mitten in der Arbeit
-        locked = container.attrs.get('Image') == guest_image.id and erreichbar
+        rechte = sorted(x.upper().removeprefix('CAP_') for x in (container.attrs.get('HostConfig') or {}).get('CapDrop') or [])
+        locked = container.attrs.get('Image') == guest_image.id and erreichbar and rechte == sorted(GAST_CAP_DROP)
         if not locked:
             # Installierte Pakete in der alten Kiste gehen beim Neuaufbau
             # verloren — bewusster Preis dafuer, dass Image-Aenderungen
             # wirklich ankommen. Die Dateien in /home ziehen mit um.
             log.warning('Gast-Container %s passt nicht zum aktuellen Stand '
-                        '(Image %s, erwartet %s; Netze=%s; Egress-Adresse aktuell=%s) '
+                        '(Image %s, erwartet %s; Netze=%s; Egress-Adresse aktuell=%s; ohne Rechte %s) '
                         '— wird EINMALIG neu angelegt.',
                         GUEST_CONTAINER_NAME,
                         (container.attrs.get('Image') or '?')[:19],
-                        guest_image.id[:19], sorted(nets), egress_ok)
+                        guest_image.id[:19], sorted(nets), egress_ok, rechte)
             mem, cpus = grenzen(container)
             container.stop(timeout=10)
             if any(m.get('Name') == HOME_VOLUME for m in container.attrs.get('Mounts') or []):
@@ -518,6 +594,8 @@ def spawn_guest_container() -> 'docker.models.containers.Container':
         # Mount — root IM Gast ist weiterhin kein Root auf dem Host. Die
         # Netz-Sperre kommt aus der Topologie (internes Netz), NICHT aus
         # Capabilities: der Gast braucht so gerade KEIN NET_ADMIN.
+        # Zwei Standardrechte weniger (GAST_CAP_DROP): NET_RAW und MKNOD.
+        cap_drop=list(GAST_CAP_DROP),
         pids_limit=1024,          # zaehlt Threads mit, LibreWolf allein braucht ein paar hundert
         shm_size='256m',          # ueber /dev/shm reden die Prozesse von LibreWolf, mit 64 MB stuerzen Tabs ab
         mem_limit=mem << 20,
@@ -571,6 +649,9 @@ async def handle(ws) -> None:
                     await sende(ws, await asyncio.to_thread(auskunft))
                 elif was == 'netz':
                     await asyncio.to_thread(netz, msg.get('an') is True)
+                    await sende(ws, await asyncio.to_thread(auskunft))
+                elif was == 'weg':                # alles ausser False heisst Tor: im Zweifel der sichere Weg
+                    await asyncio.to_thread(waehle_weg, msg.get('tor') is not False)
                     await sende(ws, await asyncio.to_thread(auskunft))
                 elif was == 'info':
                     await sende(ws, await asyncio.to_thread(auskunft))

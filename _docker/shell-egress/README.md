@@ -27,8 +27,15 @@ Ausgang diesen Proxy-Container.
 ## Was das bewirkt
 
 - **Web/HTTPS** (`curl`, `wget`, `apt`, `pip`, …) laeuft ueber `http_proxy`
-  → privoxy → **Tor**. Ziel-IP ist ein Tor-Exit, nicht die VPS-IP; DNS wird
-  am Exit aufgeloest (kein DNS-Leak).
+  → privoxy → Weiche (`weiche.py`) → **Tor**. Ziel-IP ist ein Tor-Exit, nicht
+  die VPS-IP; DNS wird am Exit aufgeloest (kein DNS-Leak).
+- **Tor oder direkt:** Im Terminal (Internet-Symbol oder "Bearbeiten" der
+  Server-VM) laesst sich die Weiche auf "direkt" stellen, dann geht es ueber
+  die Adresse des VPS (z.B. fuer Outlook.com, das Tor sperrt). Auch dann nur
+  zu oeffentlichen Adressen: localhost, private Netze, Docker-Netze,
+  link-local (Metadaten des Anbieters) und Port 25 bleiben zu. Der Weg steht
+  in `/var/lib/glappa/weg` im Egress, shellgate schreibt ihn; beim Umschalten
+  gehen offene Verbindungen des alten Wegs sofort zu.
 - **Suche** nur ueber deine eigene, tracking-freie SearXNG: der Befehl
   `such <begriff>` im Gast fragt `search.glappa.de` (JSON) ab. `*.glappa.de`
   geht per privoxy-Regel **direkt** (nicht ueber Tor) → schnell.

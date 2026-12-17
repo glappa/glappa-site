@@ -5,7 +5,8 @@ Bild, Ton, Fenster und Dateien. Ein- und ausschalten macht die Schwester shellga
   Browser <--WebSocket, HTTP--> displaygate --TCP im internen Docker-Netz--> Gast-Container (shellvm/)
 
 Ein eigener Dienst, weil shellgate den docker.sock braucht, also praktisch Root auf dem Host ist. Dieser hier braucht
-nichts davon und laeuft ohne root. Alle Ports im Gast sind nur im internen Netz zu erreichen.
+nichts davon und laeuft ohne root. Alle Ports im Gast sind nur im internen Netz zu erreichen. Umgekehrt lauscht displaygate
+nur auf der Seite zum Apache (tuer()), nicht im internen Netz: der Gast kommt nicht an ihn heran.
 
 Das Passwort nimmt nur POST /anmelden an. Wer es weiss, bekommt einen Ausweis als Cookie (zugang.py), alles andere
 verlangt den. Das Passwort steht nie in einer URL und nie im Browser.
@@ -34,10 +35,13 @@ nachgemachten Seite abfischen. Sobald es einen gibt, oeffnet das Passwort nichts
 """
 
 import asyncio
+import fcntl
 import json
 import logging
 import os
 import secrets
+import socket
+import struct
 import time
 import urllib.parse
 
@@ -65,6 +69,26 @@ LOCKOUT_SECS = 300    # ... bevor die IP fuer 5 Minuten gesperrt wird
 
 _fails: dict[str, tuple[int, float]] = {}   # ip -> (Anzahl, Zeitpunkt des ersten Fehlversuchs)
 _kanaele: set = set()                       # offene WebSockets
+
+
+def tuer() -> str:
+    """Wo displaygate lauscht: nur an der Schnittstelle mit der Default-Route. Das ist das default-Netz von Compose, ueber
+    das Apache und die veroeffentlichten Ports kommen. Die zum Gast (glappa-shell-lan, internal) hat keine. Lauschte er
+    auch dort, kaeme der Gast am Apache vorbei an ihn heran: mit selbst gesetztem X-Forwarded-For (jede Anfrage eine neue
+    Adresse, die Bremse fuer falsche Passwoerter liefe ins Leere) und gefaelschtem Origin. DISPLAYGATE_BIND legt sie fest."""
+    if os.environ.get('DISPLAYGATE_BIND'):
+        return os.environ['DISPLAYGATE_BIND']
+    try:
+        with open('/proc/net/route') as f:
+            for z in f.read().splitlines()[1:]:
+                t = z.split()
+                if len(t) > 7 and t[1] == t[7] == '00000000' and int(t[3], 16) & 1:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:   # SIOCGIFADDR: die IPv4 dieser Schnittstelle
+                        return socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack('256s', t[0][:15].encode()))[20:24])
+    except (OSError, ValueError):
+        pass
+    log.warning('Keine Schnittstelle mit Default-Route: lausche auf allen, auch der Gast erreicht mich dann direkt')
+    return '0.0.0.0'
 
 
 def besucher(headers, sonst) -> str:
@@ -333,8 +357,9 @@ async def handle_ws(ws) -> None:
 
 
 async def main() -> None:
-    log.info('displaygate: WebSocket auf 0.0.0.0:%d, HTTP auf 0.0.0.0:%d, VM %s', WS_PORT, HTTP_PORT, GAST)
-    async with await asyncio.start_server(handle_http, '0.0.0.0', HTTP_PORT, limit=1 << 20), websockets.serve(handle_ws, '0.0.0.0', WS_PORT, max_size=None):
+    hier = tuer()
+    log.info('displaygate: WebSocket auf %s:%d, HTTP auf %s:%d, VM %s', hier, WS_PORT, hier, HTTP_PORT, GAST)
+    async with await asyncio.start_server(handle_http, hier, HTTP_PORT, limit=1 << 20), websockets.serve(handle_ws, hier, WS_PORT, max_size=None):
         await asyncio.Future()
 
 

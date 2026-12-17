@@ -6,11 +6,15 @@
 # drei kleine, quelloffene Dienste unter supervisord:
 #
 #   tor            -> anonymisierter SOCKS-Ausgang (127.0.0.1:9050, nur
-#                     containerintern fuer privoxy erreichbar)
+#                     containerintern erreichbar)
 #   privoxy        -> HTTP/HTTPS-Proxy auf :8118, leitet ALLES per
-#                     forward-socks5t an Tor weiter (remote DNS ueber Tor,
+#                     forward-socks5t an die Weiche weiter (der Name geht mit,
 #                     kein DNS-Leak) — AUSSER *.glappa.de, das geht direkt
 #                     (eigene Infrastruktur, kein Tracking, schneller)
+#   weiche         -> 127.0.0.1:9060 (weiche.py): je nach /var/lib/glappa/weg
+#                     unveraendert an Tor (Vorgabe) oder direkt ueber die
+#                     Adresse des Servers, dann nur zu oeffentlichen Adressen.
+#                     Umschalten macht shellgate (Knopf in der Seite).
 #   dnscrypt-proxy -> DNS auf :53, loest verschluesselt via DoH ueber
 #                     No-Log-Resolver auf (statt im Klartext zum ISP-DNS)
 #
@@ -26,18 +30,21 @@ RUN apk add --no-cache \
         privoxy \
         dnscrypt-proxy \
         supervisor \
+        python3 \
         ca-certificates
 
 # Verzeichnisse anlegen; Tor-DataDirectory MUSS dem tor-User gehoeren, sonst
 # verweigert tor den Start ("not owned by this user"). Der tor-User kommt aus
 # dem apk-Paket.
-RUN mkdir -p /var/log/privoxy /var/cache/dnscrypt-proxy /var/lib/tor \
-    && chown -R tor:tor /var/lib/tor
+# /var/lib/glappa/weg: Tor oder direkt (weiche.py), schreibt nur shellgate (root), lesen darf jeder.
+RUN mkdir -p /var/log/privoxy /var/cache/dnscrypt-proxy /var/lib/tor /var/lib/glappa /etc/glappa \
+    && chown -R tor:tor /var/lib/tor \
+    && chmod 755 /var/lib/glappa
 
 # privoxy: die vom Paket mitgelieferte Config als Basis NEHMEN (damit die
 # confdir/actionsfile-Verweise sicher stimmen) und nur das Noetige aendern —
-# auf allen Interfaces lauschen (der Gast erreicht uns hier) und ALLES ueber
-# Tor forwarden, *.glappa.de direkt.
+# auf allen Interfaces lauschen (der Gast erreicht uns hier) und ALLES an die
+# Weiche (weiche.py, dahinter Tor oder direkt) forwarden, *.glappa.de direkt.
 #   Alpines privoxy-Paket liefert seine Config-Dateien bewusst als *.new aus
 #   (Alpines conffile-Schutzkonvention: eigene Aenderungen ueberleben ein
 #   Paket-Upgrade, weil die "config" selbst nie vom Paket ueberschrieben
@@ -58,7 +65,7 @@ RUN mv /etc/privoxy/config.new /etc/privoxy/config \
         'enable-remote-toggle 0' \
         'enable-remote-http-toggle 0' \
         'enable-edit-actions 0' \
-        'forward-socks5t / 127.0.0.1:9050 .' \
+        'forward-socks5t / 127.0.0.1:9060 .' \
         'forward   .glappa.de/   .' \
         'forward    glappa.de/   .' \
         >> /etc/privoxy/config \
@@ -80,6 +87,7 @@ RUN mv /etc/privoxy/config.new /etc/privoxy/config \
 COPY torrc                /etc/tor/torrc
 COPY dnscrypt-proxy.toml  /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 COPY supervisord.conf     /etc/supervisord.conf
+COPY weiche.py            /etc/glappa/weiche.py
 
 # :53 DNS (dnscrypt) und :8118 HTTP-Proxy (privoxy) — nur innerhalb des
 # internen Docker-Netzes erreichbar (kein Host-Port-Mapping).
