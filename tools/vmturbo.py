@@ -60,7 +60,8 @@ WIN = sys.platform == 'win32'
 # Treiber-CD), Pinning unter Windows  5 Windows mit virtio-vga und Grafiktreiber beim Setup  6 VMs aus dem Virtual Machine Manager,
 # weitere und vorhandene Platten, Windows-Konto  7 SSH-Pruefung und Weiterleitung am Router, aktualisiert sich selbst
 # 8 verwackelter Takt der anonymen VM (ZITTERN)  9 Kaefig: QEMU eingesperrt (bubblewrap, seccomp), Steuerung nur mit Schluessel
-WERKZEUGE = 9
+# 10 Tastenfang unter Windows: Strg+W, Strg+T ... und im Vollbild Alt+Tab, Windows-Taste gehen an die VM (vmnetz.py Tastenfang)
+WERKZEUGE = 10
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -1682,6 +1683,7 @@ class Turbo:
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
                 'werkzeuge': WERKZEUGE, **self.start_art(),
+                'tasten': WIN,                                       # /netz/tasten: der Tastenfang (vmnetz.py)
                 'libvirt': bool(w.qemu) and self.lv_da(),
                 'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos,

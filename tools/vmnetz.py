@@ -10,6 +10,9 @@ fuer ihn, mehr nicht, und es braucht nur Python, keine Admin-Rechte:
   * Jeder Port, auf dem in der VM jemand lauscht, ist unter der Adresse dieses PCs offen,
     auf allen Geraeten im lokalen Netz. Schliesst sich die VM, ist alles wieder zu.
 
+Unter Windows faengt es ausserdem die Tasten ab, die der Browser sonst fuer sich behielte (Strg+W, Strg+T ...), solange
+eine VM in terminal.html den Fokus hat, und gibt sie ihr (Tastenfang).
+
 Wer darf: nur Seiten aus ERLAUBT. Andere Seiten im selben Browser werden abgewiesen, sonst
 koennte jede Webseite ueber diesen PC ins lokale Netz. Gelauscht wird nur auf der Adresse im
 lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche erkannt wird.
@@ -757,6 +760,223 @@ router = Router()
 atexit.register(router.alle_zu)
 
 
+# ── Tasten, die der Browser fuer sich behaelt, gehoeren der VM (nur unter Windows) ──
+# Firefox laesst Strg+W, Strg+T, Strg+N, Strg+Tab ... keiner Seite (reserved="true"), auch nicht im Vollbild, Chrome und Edge nur
+# im Vollbild (Keyboard Lock). Eine echte VM-Software faengt sie mit einem Tastatur-Haken von Windows ab, das macht dieses Programm
+# fuer terminal.html (term/fang.js). Die Seite meldet ueber /netz/tasten alle paar hundert Millisekunden, ob bei ihr eine VM den
+# Fokus hat ("fenster", im Vollbild "voll", sonst "aus") und wie ihr Tab heisst. Geschluckt wird nur, solange die Meldung
+# hoechstens 3 s alt ist und das Fenster vorn mit diesem Titel anfaengt, also genau dieser Tab im Vordergrund ist. Die Taste geht
+# dann an die Seite, und die gibt sie der VM. Der Haken haengt nur, solange eine Seite verbunden ist.
+#   fenster: Strg+W, T, N, Tab, Bild auf, Bild ab, F4 und Strg+Umschalt+P, Q (AltGr ist Strg+Alt und zaehlt nicht)
+#   voll:    dazu die Windows-Tasten, Alt+Tab, Alt+F4, Alt+Leertaste, Alt+Esc, Esc (auch mit Strg) und F11.
+#            Esc 1,5 s gedrueckt halten gibt alles frei und verlaesst das Vollbild, wie in Chrome.
+# Nie: was andere Programme einspielen (LLKHF_INJECTED), Strg+Alt+Entf, Windows+L, Strg+Umschalt+Esc (Task-Manager).
+FANG_STRG = {0x57, 0x54, 0x4E, 0x09, 0x21, 0x22, 0x73}         # mit Strg: W T N Tab Bild-auf Bild-ab F4
+FANG_UMSCHALT = {0x50, 0x51}                                    # mit Strg+Umschalt: P (privates Fenster) Q (beenden)
+FANG_ALT = {0x09, 0x73, 0x20, 0x1B}                             # im Vollbild mit Alt: Tab F4 Leertaste Esc
+FANG_VOLL = {0x5B, 0x5C, 0x1B, 0x7A}                            # im Vollbild immer: Windows links und rechts, Esc, F11
+FANG_ALLE = FANG_STRG | FANG_UMSCHALT | FANG_ALT | FANG_VOLL
+# Windows-Tastencode -> (KeyboardEvent.code, X-Keysym), so nimmt sie noVNC (rfb.sendKey)
+TASTE = {0x57: ('KeyW', 0x77), 0x54: ('KeyT', 0x74), 0x4E: ('KeyN', 0x6E), 0x50: ('KeyP', 0x70), 0x51: ('KeyQ', 0x71),
+         0x09: ('Tab', 0xFF09), 0x21: ('PageUp', 0xFF55), 0x22: ('PageDown', 0xFF56), 0x73: ('F4', 0xFFC1), 0x1B: ('Escape', 0xFF1B),
+         0x7A: ('F11', 0xFFC8), 0x20: ('Space', 0x20), 0x5B: ('MetaLeft', 0xFFEB), 0x5C: ('MetaRight', 0xFFEC)}
+ESC_HALTEN = 1.5
+WM_AN, WM_AUS = 0x8001, 0x8002                                  # an den Faden des Hakens: (neu) einhaengen, aushaengen
+
+
+class Tastenfang:
+    def __init__(self):
+        self.seiten, self.lock, self.post = {}, threading.Lock(), queue.Queue()
+        self.geschluckt = {}         # vk -> (Seite, Keysym): ihr Druck gehoert der VM, also auch das Loslassen
+        self.esc = 0.0               # seit wann Esc (geschluckt) gehalten wird
+        self.esc_frei = False        # Esc wurde lange genug gehalten: bis zum Loslassen gehoert es wieder dem Browser
+        self.faden, self.tid, self.u32 = None, 0, None
+        self.test = os.environ.get('GLAPPA_TASTEN_TEST') == '1'     # auch eingespielte Tasten (SendInput): nur fuer Tests
+
+    def seite(self, ws):
+        """Eine Seite haengt sich an (/netz/tasten) und meldet, bis sie geht. Laeuft im Faden ihrer Anfrage"""
+        if not self.starten():
+            return
+        with self.lock:
+            self.seiten[ws] = {'art': 'aus', 'titel': '', 'zeit': 0.0}
+        try:
+            while True:
+                d = json.loads(ws.recv() or b'{}')
+                art, titel = d.get('art'), str(d.get('titel') or '')[:200]
+                neu = {'art': art if art in ('fenster', 'voll') else 'aus', 'titel': titel if len(titel) >= 3 else '', 'zeit': time.monotonic()}
+                with self.lock:
+                    war = self.seiten.get(ws, {}).get('art')
+                    self.seiten[ws] = neu
+                if war == 'aus' and neu['art'] != 'aus':
+                    self.melde(WM_AN)      # jedes Mal neu einhaengen: Windows wirft einen Haken still hinaus, der einmal zu langsam war
+        except (ConnectionError, OSError, ValueError, AttributeError):
+            pass
+        finally:
+            with self.lock:
+                self.seiten.pop(ws, None)
+                leer = not self.seiten
+            if leer:
+                self.melde(WM_AUS)
+
+    def melde(self, was):
+        if self.tid:
+            self.u32.PostThreadMessageW(self.tid, was, 0, 0)
+
+    def starten(self):
+        with self.lock:
+            if not self.faden:
+                self.bereit = threading.Event()
+                self.faden = threading.Thread(target=self.schleife, daemon=True)
+                self.faden.start()
+                threading.Thread(target=self.senden, daemon=True).start()
+        return self.bereit.wait(5) and bool(self.tid)
+
+    def senden(self):
+        """Was der Haken geschluckt hat, an die Seite. Nicht im Haken selbst: der muss sofort zurueck"""
+        while True:
+            s, b = self.post.get()
+            if s is None:                          # die Maskentaste (s. pruefe), nach dem Haken, nicht in ihm
+                self.maske()
+                continue
+            try:
+                s.send(b, 1)
+            except OSError:
+                pass
+
+    def schick(self, s, keysym, code, unten):
+        self.post.put((s, json.dumps({'k': keysym, 'c': code, 'd': 1 if unten else 0}).encode()))
+
+    def wer(self):
+        """(Seite, Art) der Seite, der gerade die Tasten gehoeren, sonst (None, None)"""
+        jetzt, vorn = time.monotonic(), None
+        for s, z in list(self.seiten.items()):
+            if z['art'] == 'aus' or not z['titel'] or jetzt - z['zeit'] > 3:
+                continue
+            if vorn is None:
+                vorn = self.vorn()
+            if vorn.startswith(z['titel']):
+                return s, z['art']
+        return None, None
+
+    def pruefe(self, vk, flags, unten):
+        """Im Haken: gehoert dieser Tastendruck der VM? Dann geht er an die Seite und nicht an Windows. Muss schnell sein"""
+        if flags & 0x10 and not self.test:                     # LLKHF_INJECTED: hat ein Programm eingespielt
+            return False
+        if vk == 0x1B and self.esc_frei:
+            self.esc_frei = unten
+            return False
+        if vk in self.geschluckt:
+            s, keysym = self.geschluckt[vk]
+            if unten:                                           # gehalten: die VM wiederholt selbst
+                if vk == 0x1B and self.esc and time.monotonic() - self.esc >= ESC_HALTEN:
+                    del self.geschluckt[vk]
+                    self.esc, self.esc_frei = 0.0, True
+                    self.schick(s, keysym, 'Escape', False)
+                    self.post.put((s, b'{"raus": 1}'))
+                    return False                                # diese Wiederholung bekommt der Browser: er verlaesst das Vollbild
+                return True
+            del self.geschluckt[vk]
+            if vk == 0x1B:
+                self.esc = 0.0
+            self.schick(s, keysym, TASTE[vk][0], False)
+            return True
+        if not unten or vk not in FANG_ALLE:
+            return False
+        s, art = self.wer()
+        if s is None:
+            return False
+        strg, alt, umschalt = (bool(self.u32.GetAsyncKeyState(k) & 0x8000) for k in (0x11, 0x12, 0x10))
+        if not (strg and not alt and (vk in FANG_STRG or umschalt and vk in FANG_UMSCHALT)
+                or art == 'voll' and (vk in FANG_VOLL or alt and vk in FANG_ALT)):
+            return False
+        code, keysym = TASTE[vk]
+        if umschalt and keysym < 0x100:
+            keysym = ord(chr(keysym).upper())
+        self.geschluckt[vk] = (s, keysym)
+        if vk == 0x1B:
+            self.esc = time.monotonic()
+        self.schick(s, keysym, code, True)
+        if alt:                                # sonst saehe Windows beim Loslassen ein Alt allein und schaltete das Fenster ins Menue
+            self.post.put((None, b''))
+        return True
+
+    def schleife(self):
+        """Der Faden mit dem Haken. Windows ruft ihn ueber die Nachrichtenschleife dieses Fadens auf"""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32, k32 = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True)
+            ergebnis = ctypes.c_ssize_t
+            HOOKPROC = ctypes.WINFUNCTYPE(ergebnis, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+            class KBD(ctypes.Structure):
+                _fields_ = [('vk', wintypes.DWORD), ('scan', wintypes.DWORD), ('flags', wintypes.DWORD), ('zeit', wintypes.DWORD),
+                            ('extra', ctypes.c_size_t)]
+            u32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
+            u32.SetWindowsHookExW.restype = wintypes.HHOOK
+            u32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+            u32.CallNextHookEx.restype = ergebnis
+            u32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+            u32.GetMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT)
+            u32.PeekMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT)
+            u32.PostThreadMessageW.argtypes = (wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+            u32.GetForegroundWindow.restype = wintypes.HWND
+            u32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+            u32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
+            u32.GetAsyncKeyState.restype = ctypes.c_short
+            k32.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
+            k32.GetModuleHandleW.restype = wintypes.HMODULE
+            puffer = ctypes.create_unicode_buffer(512)
+            self.vorn = lambda: puffer.value if u32.GetWindowTextW(u32.GetForegroundWindow(), puffer, 512) > 0 else ''
+
+            class KI(ctypes.Structure):
+                _fields_ = [('vk', wintypes.WORD), ('scan', wintypes.WORD), ('flags', wintypes.DWORD), ('zeit', wintypes.DWORD), ('extra', ctypes.c_size_t)]
+
+            class MI(ctypes.Structure):                 # nur, damit die Eingabe so gross ist, wie Windows sie erwartet
+                _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG), ('daten', wintypes.DWORD), ('flags', wintypes.DWORD), ('zeit', wintypes.DWORD),
+                            ('extra', ctypes.c_size_t)]
+
+            class EINGABE(ctypes.Structure):
+                class _U(ctypes.Union):
+                    _fields_ = [('ki', KI), ('mi', MI)]
+                _anonymous_ = ('u',)
+                _fields_ = [('art', wintypes.DWORD), ('u', _U)]
+            u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(EINGABE), ctypes.c_int)
+            # vkE8 ist keiner Taste zugeordnet (so macht es auch AutoHotkey): Druecken und Loslassen zwischen Alt und dem Loslassen
+            # von Alt, und Windows haelt das nicht mehr fuer ein Alt allein. Der Browser bekommt eine Taste ohne Bedeutung.
+            maske = (EINGABE * 2)(EINGABE(art=1, ki=KI(vk=0xE8)), EINGABE(art=1, ki=KI(vk=0xE8, flags=2)))
+            self.maske = lambda: u32.SendInput(2, maske, ctypes.sizeof(EINGABE))
+
+            def haken(n, w, l):
+                try:
+                    if n == 0:
+                        k = ctypes.cast(l, ctypes.POINTER(KBD)).contents
+                        if self.pruefe(k.vk, k.flags, w in (0x100, 0x104)):     # WM_KEYDOWN, WM_SYSKEYDOWN
+                            return 1
+                except Exception:          # noqa: BLE001 - ein Fehler hier darf nie die Tastatur festhalten
+                    pass
+                return u32.CallNextHookEx(None, n, w, l)
+            self.proc, msg, da = HOOKPROC(haken), wintypes.MSG(), None
+            u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)     # die Nachrichtenschlange anlegen, bevor jemand etwas schickt
+            self.u32, self.tid = u32, k32.GetCurrentThreadId()
+        except (ImportError, AttributeError, OSError):
+            return
+        finally:
+            self.bereit.set()
+        while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message in (WM_AN, WM_AUS) and da:
+                u32.UnhookWindowsHookEx(da)
+                da = None
+            if msg.message == WM_AUS:              # keine Seite mehr: was noch gehalten wird, laesst man bei Windows los
+                self.geschluckt.clear()
+                self.esc = 0.0
+            if msg.message == WM_AN:
+                da = u32.SetWindowsHookExW(13, self.proc, k32.GetModuleHandleW(None), 0)     # WH_KEYBOARD_LL
+
+
+TASTEN = Tastenfang()
+
+
 def upgrade(h):
     """Aus der HTTP-Anfrage einen WebSocket machen"""
     key = base64.b64encode(hashlib.sha1((h.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
@@ -774,6 +994,12 @@ def handle(h, erlaubt):
     if origin not in erlaubt and not (origin is None and h.headers.get('Sec-Fetch-Site') == 'same-origin'):
         h.close_connection = True
         h.send_error(403)
+        return True
+    if h.path == '/netz/tasten' and h.headers.get('Upgrade', '').lower() == 'websocket':
+        if not WIN:                               # nur Windows hat hier einen Tastatur-Haken
+            h.send_error(404)
+            return True
+        TASTEN.seite(upgrade(h))
         return True
     if h.path.startswith('/netz/turbo/'):        # schnelle VMs: echtes QEMU auf diesem PC (vmturbo.py daneben)
         try:

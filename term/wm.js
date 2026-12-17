@@ -540,8 +540,9 @@ function fullscreen() {
  * In einem gewoehnlichen Tab gehoert es dem Browser, die Seite bekommt das Druecken nie zu sehen. Damit es nicht aus
  * Versehen alles schliesst, waehrend man in einer VM tippt, fragt der Browser dann nach. Bleibt man, bekommt die VM ihr
  * Strg+W (c.strgw), und wir sagen, wie es ohne Nachfrage geht: in Chrome und Edge im Vollbild oder als App. Firefox laesst
- * Strg+W keiner Seite (reserved="true"), schliesst aber angeheftete Tabs damit nicht. Die Seite sieht dann nur, wie W bei
- * gedrueckter Strg-Taste losgelassen wird, ohne dass es gedrueckt wurde: das ist das geschluckte Strg+W, die VM bekommt es
+ * Strg+W keiner Seite (reserved="true"), auch nicht im Vollbild: dort faengt es unter Windows das Hilfsprogramm ab (fang.js),
+ * dann kommt diese Nachfrage gar nicht erst. Angeheftete Tabs schliesst Firefox mit Strg+W nicht. Die Seite sieht dann nur, wie
+ * W bei gedrueckter Strg-Taste losgelassen wird, ohne dass es gedrueckt wurde: das ist das geschluckte Strg+W, die VM bekommt es
  * gleich. Ist im Fenster noch ein Tab, der nicht angeheftet ist, springt Firefox stattdessen dorthin. */
 let strg = false, wunten = false, geschickt = 0, app = null;
 const firefox = /Firefox\//.test(navigator.userAgent);
@@ -564,8 +565,8 @@ addEventListener("beforeunload", e => {
 	e.preventDefault();
 	setTimeout(() => {                        /* laeuft nur, wenn man geblieben ist */
 		strgw(c);
-		if (firefox) hinweis(t("Strg+W gehört in Firefox dem Browser. Heftest du diesen Tab an (Rechtsklick auf den Tab, „Tab anheften“), geht es ohne Nachfrage an die VM. "
-			+ "Am besten in einem eigenen Fenster: sonst springt Firefox bei Strg+W zum ersten Tab, der nicht angeheftet ist."));
+		if (firefox) hinweis(t("Strg+W gehört in Firefox dem Browser, keine Webseite kommt daran. Unter Windows fängt es das Hilfsprogramm für die VM ab, "
+			+ "dazu Strg+T und Strg+N, im Vollbild auch Alt+Tab und die Windows-Taste."), [t("Hilfsprogramm einrichten"), () => spawn("vm-neu")]);
 		else hinweis(t("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM."), [t("Vollbild"), () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [[t("Als App"), installieren]] : []));
 	}, 400);
 });

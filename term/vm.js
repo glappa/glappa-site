@@ -28,6 +28,7 @@ import * as ssh from "./ssh.js";
 import * as server from "./server.js";
 import { fremd, quelle } from "./ton.js";
 import { oeffnen as schluessel } from "./schluessel.js";
+import "./fang.js";                       /* Strg+W, Strg+T ... und im Vollbild Alt+Tab an die VM (Hilfsprogramm, Windows) */
 import { t as T, wort, ort } from "./sprache.js";   /* T: hier heissen viele lokale Werte t */
 
 const systems = {
@@ -526,7 +527,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 9;                          /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 10;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	const recht = i ? "granted" : await turbo.erlaubt();
@@ -2006,6 +2007,8 @@ function makefast(m) {
 	const d = m.desk = { name: "vm-desktop", title: m.c.name, vm: m.c, m, el: m.el, box: m.el, grab: false, selbst: true, list: [], active: 0, now: 0, want: null,
 		refit() {},
 		strgw() { const r = m.rfb; if (!r) return; r.sendKey(0xFFE3, "ControlLeft", true); r.sendKey(0x77, "KeyW"); r.sendKey(0xFFE3, "ControlLeft", false); },
+		/* eine Taste, die das Hilfsprogramm dem Browser abgefangen hat (fang.js) */
+		taste(keysym, code, unten) { m.rfb?.sendKey(keysym, code, unten); },
 		kill: () => stop(m),
 		focus() {
 			setcur(m.c);

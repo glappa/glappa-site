@@ -20,8 +20,8 @@ export default {
 	"Programme (Alt+P)": "Programs (Alt+P)",
 	"Vollbild (Alt+Umschalt+F)": "Fullscreen (Alt+Shift+F)",
 	"Zurück ins Fenster": "Back to the window",
-	"Strg+W gehört in Firefox dem Browser. Heftest du diesen Tab an (Rechtsklick auf den Tab, „Tab anheften“), geht es ohne Nachfrage an die VM. Am besten in einem eigenen Fenster: sonst springt Firefox bei Strg+W zum ersten Tab, der nicht angeheftet ist.":
-		"In Firefox, Ctrl+W belongs to the browser. Pin this tab (right-click the tab, “Pin Tab”) and it goes to the VM without asking. Best in a window of its own: otherwise Firefox jumps to the first unpinned tab on Ctrl+W.",
+	"Strg+W gehört in Firefox dem Browser, keine Webseite kommt daran. Unter Windows fängt es das Hilfsprogramm für die VM ab, dazu Strg+T und Strg+N, im Vollbild auch Alt+Tab und die Windows-Taste.":
+		"In Firefox, Ctrl+W belongs to the browser, no web page can get it. On Windows the helper program catches it for the VM, along with Ctrl+T and Ctrl+N, and in fullscreen also Alt+Tab and the Windows key.",
 	"Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.":
 		"Ctrl+W actually belongs to the browser here. In fullscreen or as an app it goes to the VM without asking.",
 	"Vollbild": "Fullscreen",
