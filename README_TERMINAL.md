@@ -646,7 +646,8 @@ Darum geht alles genauso: einzelne Fenster auf beliebigen Desktops, `Alt+P`, Ter
 `runterladen` heraus (je bis 4 GB), Zwischenablage, Ton, Ein und Aus, RAM und Kerne unter "Bearbeiten".
 
 **Hinein:** SUPER Secret Page, Pilz oben rechts, PIN, darunter "Server-VM freischalten" und ihr Passwort. Ab da
-steht sie auf diesem Geraet dort und in der Uebersicht, bis man sich abmeldet oder 90 Tage nicht da war. Das
+steht sie auf diesem Geraet in der Uebersicht, bis man sich abmeldet oder 90 Tage nicht da war. Die Karte auf der
+Secret Page zeigt sich trotzdem jedes Mal erst nach der PIN beim Pilz. Das
 Passwort speichert der Browser nie: Er bekommt einen unterschriebenen Ausweis als Cookie (HttpOnly, nur fuer
 `/api/shell`), den `_docker/shellgate/zugang.py` prueft. Ein neues Passwort sperrt alle Geraete aus.
 
