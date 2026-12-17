@@ -20,6 +20,9 @@ export default {
 	"Programme (Alt+P)": "Programs (Alt+P)",
 	"Vollbild (Alt+Umschalt+F)": "Fullscreen (Alt+Shift+F)",
 	"Zurück ins Fenster": "Back to the window",
+	"Neue Fassung: F5": "New version: F5",
+	"Auf dem Server liegt eine neue Fassung dieser Seite, hier läuft noch die alte. Neu laden holt sie. Schnelle VMs und die Server-VM laufen dabei weiter, Privat surfen und VMs im Browser gehen aus.":
+		"There is a new version of this page on the server, the old one is still running here. Reloading gets it. Fast VMs and the server VM keep running, Private browsing and VMs in the browser are switched off.",
 	"Strg+W gehört in Firefox dem Browser, keine Webseite kommt daran. Unter Windows fängt es das Hilfsprogramm für die VM ab, dazu Strg+T und Strg+N, im Vollbild auch Alt+Tab und die Windows-Taste.":
 		"In Firefox, Ctrl+W belongs to the browser, no web page can get it. On Windows the helper program catches it for the VM, along with Ctrl+T and Ctrl+N, and in fullscreen also Alt+Tab and the Windows key.",
 	"Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM.":
