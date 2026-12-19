@@ -527,9 +527,11 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 10;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 11;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
+	/* Startet es gerade mit der neuen Fassung neu, ist es ein paar Sekunden weg: das ist kein Fehler (still: nur ein Hinweis) */
+	if (!i && neustartet()) return { k: "H1", still: true, titel: T("Das Hilfsprogramm aktualisiert sich gerade."), ursache: T("Das dauert ein paar Sekunden, deine VMs laufen dabei weiter.") };
 	const recht = i ? "granted" : await turbo.erlaubt();
 	if (!i && recht === "denied") return { k: "H2", titel: T("Dein Browser verbietet dieser Seite den Zugriff auf das Hilfsprogramm"),
 		ursache: T("Die Frage nach dem Zugriff auf Geräte im lokalen Netzwerk wurde einmal abgelehnt. Seitdem lässt der Browser die Seite nicht mehr hin."),
@@ -568,36 +570,49 @@ async function diagnose(i) {
 				schritte: [[win ? T("In WSL (dort gibt es KVM, am schnellsten):") : mac ? T("Mit Homebrew:") : T("Installieren:"), ...befehl(win ? "wsl sudo apt install qemu-system-x86 qemu-utils ovmf swtpm" : mac ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils ovmf swtpm")],
 					[T("Dann das Hilfsprogramm neu starten.")]] };
 	}
-	if ((i.werkzeuge || 0) < WERKZEUGE) return i.aktualisieren
-		/* Es kann sich selbst aktualisieren: gleich anstossen, ohne dass jemand etwas tun muss (aktualisiere) */
-		? (aktualisiere(), { k: "H3", titel: T("Das Hilfsprogramm holt sich die neue Fassung"),
-			ursache: T("Es lief noch in einer älteren Fassung. Jetzt lädt es die neue, prüft sie und startet damit neu, das dauert ein paar Sekunden. Deine VMs laufen dabei weiter."),
-			schritte: [[T("Geht es nicht von selbst weiter:"), button(T("Nochmal versuchen"), () => aktualisiere(true))],
-				[T("Oder die neue Fassung von Hand holen, das ersetzt die alte:"), ...befehl(einbefehl(win, mac).alles)]] })
-		/* Aeltere Fassungen koennen das noch nicht, und neu starten hilft dort nicht: es startet wieder dieselbe Datei */
-		: { k: "H3", titel: T("Das Hilfsprogramm ist veraltet"),
+	if ((i.werkzeuge || 0) < WERKZEUGE) {
+		/* Aeltere Fassungen koennen sich nicht selbst aktualisieren, und neu starten hilft dort nicht: es startet wieder dieselbe Datei */
+		if (!i.aktualisieren) return { k: "H3", titel: T("Das Hilfsprogramm ist veraltet"),
 			ursache: T("Es läuft noch in einer älteren Fassung, die sich nicht selbst aktualisieren kann. Neu starten hilft nicht, es startet wieder dieselbe Datei."),
 			schritte: [[T("Einmal die neue Fassung holen und einrichten, das ersetzt die alte, deine VMs laufen weiter. Danach hält es sich selbst auf dem neuesten Stand:"), ...befehl(einbefehl(win, mac).alles)]] };
+		/* Es kann es: gleich anstossen, ohne dass jemand etwas tun muss. Solange es laeuft, ist das kein Fehler, nur ein Hinweis */
+		aktualisiere();
+		const hand = [T("Oder die neue Fassung von Hand holen, das ersetzt die alte:"), ...befehl(einbefehl(win, mac).alles)];
+		if (neufassung.fehler) return { k: "H3", titel: T("Das Hilfsprogramm konnte sich nicht aktualisieren"), ursache: neufassung.fehler,
+			schritte: [[T("Es versucht es in ein paar Minuten von selbst wieder. Gleich jetzt:"), button(T("Nochmal versuchen"), () => aktualisiere(true))], hand] };
+		/* Geholt, aber nicht neu gestartet: so ging es unter Windows bis Fassung 10 (vmturbo.py neu_starten). Die neue liegt schon auf
+		 * der Platte; ueber den Link gestartet, loest sie die alte ab (vmnetz.py aelteres_abloesen). Das geht nur nach einem Klick. */
+		if (i.neustart || neufassung.ok && !neustartet()) return { k: "H3", titel: T("Das Hilfsprogramm muss einmal neu starten"),
+			ursache: T("Die neue Fassung liegt schon auf deinem PC, aber das Hilfsprogramm läuft noch mit der alten: Ältere Fassungen konnten sich unter Windows nicht selbst neu starten. Deine VMs laufen dabei weiter.") + (i.neustart ? " (" + i.neustart + ")" : ""),
+			schritte: [...(i.link && /^(wsl|windows)$/.test(i.system) && !turbo.fern() ? [[T("Ein Klick, dann löst die neue Fassung die alte ab:"),
+				button(T("Jetzt neu starten"), () => { neufassung.seit = Date.now(); turbo.wecken(true); }),
+				klein(T(" Fragt der Browser, ob er „Glappa Hilfsprogramm“ öffnen darf: „Öffnen“."))]] : []), hand] };
+		return { k: "H3", still: true, titel: T("Das Hilfsprogramm aktualisiert sich gerade."), ursache: T("Das dauert ein paar Sekunden, deine VMs laufen dabei weiter.") };
+	}
+	neufassung.ok = false;
+	neufassung.fehler = "";
 	return null;
 }
 /* Ein veraltetes Hilfsprogramm, das es kann, holt sich die neue Fassung selbst (vmturbo.py selbst_aktualisieren) und startet damit
- * neu. Angestossen von diagnose(), hoechstens jede Minute (jetzt: sofort, der Knopf). Ging es nicht, sagt es eine Meldung. */
-let neufassung = 0;
+ * neu. Angestossen von diagnose(), hoechstens jede Minute, nach einem Fehler alle zehn (jetzt: sofort, der Knopf). Danach (ok) nicht
+ * mehr von selbst: dann fehlt nur der Neustart. seit: wann er angestossen wurde, solange (neustartet) ist es kein Fehler, wenn es fehlt. */
+const neufassung = { zuletzt: 0, ok: false, seit: 0, fehler: "" };
+const neustartet = () => neufassung.ok && Date.now() - neufassung.seit < 25000;
 function aktualisiere(jetzt) {
-	if (!jetzt && Date.now() - neufassung < 60000) return;
-	neufassung = Date.now();
+	if (!jetzt && (neufassung.ok || Date.now() - neufassung.zuletzt < (neufassung.fehler ? 600000 : 60000))) return;
+	Object.assign(neufassung, { zuletzt: Date.now(), fehler: "" });
 	turbo.schick("aktualisieren", { mindestens: WERKZEUGE }).then(r => {
-		if (!r.fehler) return;
-		neufassung = Date.now() + 9 * 60000;   /* ging nicht: von selbst erst in zehn Minuten wieder, der Knopf geht immer */
-		note(T("Das Hilfsprogramm konnte sich nicht aktualisieren: ") + r.fehler);
+		Object.assign(neufassung, r.fehler ? { ok: false, fehler: r.fehler } : { ok: true, seit: Date.now(), fehler: "" });
 	});
 }
-/* Die Diagnose als Kasten. Sieht alle 2 Sekunden nach und ruft weiter(), sobald es geht */
+/* Die Diagnose als Kasten. Sieht alle 2 Sekunden nach und ruft weiter(), sobald es geht. still: kein Fehler, nur eine Zeile, dass
+ * gleich alles geht (das Hilfsprogramm aktualisiert sich) */
 function hilfebox(d, weiter) {
-	const box = make("div", "hilfe", make("p", "kennung", T("Fehler ") + d.k), make("h4", "", d.titel), make("p", "", make("b", "", T("Woran es liegt: ")), d.ursache),
-		make("p", "", make("b", "", T("So behebst du es:"))), make("ol", "", ...d.schritte.map(s => make("li", "", ...s))),
-		make("p", "msg", T("Ich sehe alle paar Sekunden nach. Sobald es geht, geht es hier von selbst weiter.")));
-	box.setAttribute("role", "alert");
+	const box = d.still ? make("div", "hilfe still", make("p", "", make("b", "", d.titel), " ", d.ursache))
+		: make("div", "hilfe", make("p", "kennung", T("Fehler ") + d.k), make("h4", "", d.titel), make("p", "", make("b", "", T("Woran es liegt: ")), d.ursache),
+			make("p", "", make("b", "", T("So behebst du es:"))), make("ol", "", ...d.schritte.map(s => make("li", "", ...s))),
+			make("p", "msg", T("Ich sehe alle paar Sekunden nach. Sobald es geht, geht es hier von selbst weiter.")));
+	box.setAttribute("role", d.still ? "status" : "alert");
 	(async () => {
 		for (;;) {
 			await new Promise(r => setTimeout(r, 2500));
@@ -605,7 +620,7 @@ function hilfebox(d, weiter) {
 			const neu = await diagnose(await turbo.frag());
 			if (!box.isConnected) return;
 			if (!neu) return weiter ? weiter() : box.remove();
-			if (neu.k !== d.k) return box.replaceWith(hilfebox(neu, weiter));
+			if (neu.k !== d.k || neu.titel !== d.titel) return box.replaceWith(hilfebox(neu, weiter));
 		}
 	})();
 	return box;
@@ -646,7 +661,7 @@ async function editfast(c, auf = "Allgemein") {
 	if (!turbo.jetzt) turbo.wecken();             /* laeuft es nicht, gleich starten lassen (geht nur hier, direkt nach dem Klick) */
 	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag(), d = await diagnose(i);
 	if (d && d.k !== "H3") return sheet(T("BEARBEITEN"), T`„${c.name}“ lässt sich gerade nicht einstellen.`, hilfebox(d, () => editfast(c, auf)), button(T("Zurück"), () => show(null), "leise"));
-	if (d) note(T`Fehler ${d.k}: ${d.titel}. Unter Neue VM steht, wie du es neu startest.`);
+	if (d && !d.still) note(T`Fehler ${d.k}: ${d.titel}. Unter Neue VM steht, wie du es neu startest.`);
 	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", fenster = art === "windows", basis = !!sys.basis, anon = privat(c), bleibt = !anon && !c.fluechtig;
 	const wi = i.windows || {};                   /* was eine Windows-VM auf diesem PC bekommt (vmturbo.py windows) */
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
@@ -1290,6 +1305,7 @@ function choose() {
 	const eigen = karte("eigenes", systems.eigenes, () => eigenes());
 	let alt;
 	const zeige = i => {
+		if (!i && neustartet()) return;       /* startet gerade mit der neuen Fassung neu: die Karten bleiben, wie sie sind */
 		const da = i && !i.fehlt, neu = JSON.stringify(i && [i.fehlt, i.hinweis, i.accel, i.isos, i.basen, i.libvirt]), fokus = wahl.contains(document.activeElement);
 		if (neu === alt) return;              /* die zweite Antwort sagt meist dasselbe */
 		alt = neu;

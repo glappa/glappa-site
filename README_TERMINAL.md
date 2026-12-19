@@ -352,7 +352,13 @@ Hilfsprogramm kann (H3), stoesst sie ohne Klick `POST /netz/turbo/aktualisieren`
 Minute, nach einem Fehler erst nach zehn). Es holt `vmnetz.py` und `vmturbo.py` von `https://home.glappa.de/tools/`, sonst von
 GitHub (`NEU_VON`), nimmt sie nur, wenn beide vollstaendig und Python sind und mindestens die verlangte Fassung haben (nie eine
 aeltere), legt die alten als `.alt` daneben und startet sich mit `os.execv` neu: derselbe Prozess, auch fuer systemd, die VMs laufen
-weiter. Nicht aus einem Git-Ordner und nicht im Testserver (`selbst_ordner()`). Fruehere Fassungen koennen das nicht, neu starten
+weiter. Windows kennt kein echtes exec: dort startet es einen neuen Prozess (`GLAPPA_NEUSTART`, der wartet, bis der Port frei ist)
+und endet. Bis Fassung 10 scheiterte das unter Windows still (ohne Konsole, pythonw, ist `sys.stdout` None): die neue Fassung lag
+auf der Platte, im Speicher lief die alte. Ab Fassung 11 loest ein neu gestartetes Hilfsprogramm ein aelteres laufendes ab
+(`aelteres_abloesen()` in `vmnetz.py`), darum zeigt H3 dann „Jetzt neu starten“ (der Link `glappa-hilfe://`). Liegt die neue
+Fassung schon da, laedt es sie nicht nochmal (`platten_fassung()`). Solange das Aktualisieren laeuft, zeigt die Seite keinen
+Fehler, nur eine ruhige Zeile (`still` in `diagnose()`), den Kasten erst, wenn es scheitert oder nach 25 s nicht neu gestartet ist.
+Nicht aus einem Git-Ordner und nicht im Testserver (`selbst_ordner()`). Fruehere Fassungen koennen das nicht, neu starten
 holte dort keinen neuen Code (es startet wieder dieselbe Datei): H3 zeigt fuer sie einmal den Befehl unten.
 
 **Einrichten mit einem Befehl** (`einbefehl()` in `vm.js`, steht bei H0, H3 und in der Anleitung): laedt `vmnetz.py` und

@@ -474,6 +474,12 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .hilfe .befehl, .vmdaten .befehl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; }
 .hilfe .befehl code, .vmdaten .befehl code { padding: 2px 6px; background: var(--grund); border: 1px solid var(--g5); user-select: all; overflow-wrap: anywhere; }
 .card .hilfe .msg { opacity: 0.75; font-size: 0.9em; }
+/* Kein Fehler, nur ein Hinweis, dass es gleich geht (das Hilfsprogramm aktualisiert sich): eine ruhige Zeile */
+.card .hilfe.still { padding: 6px 12px; border-color: var(--g5); background: none; font-size: 0.9em; }
+.card .hilfe.still p { margin: 0; }
+.hilfe.still b::before { content: ""; display: inline-block; width: 0.6em; height: 0.6em; margin-right: 0.5em; border-radius: 50%; background: var(--neon-cyan); animation: hilfepuls 1.2s ease-in-out infinite; }
+@keyframes hilfepuls { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .hilfe.still b::before { animation: none; } }
 /* Grafikkarten im Blatt Bearbeiten */
 .vmdaten .karten { margin-top: 6px; }
 .vmdaten .karte { padding: 5px 0; border-top: 1px solid var(--g3); }

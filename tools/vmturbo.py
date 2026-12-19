@@ -61,7 +61,8 @@ WIN = sys.platform == 'win32'
 # weitere und vorhandene Platten, Windows-Konto  7 SSH-Pruefung und Weiterleitung am Router, aktualisiert sich selbst
 # 8 verwackelter Takt der anonymen VM (ZITTERN)  9 Kaefig: QEMU eingesperrt (bubblewrap, seccomp), Steuerung nur mit Schluessel
 # 10 Tastenfang unter Windows: Strg+W, Strg+T ... und im Vollbild Alt+Tab, Windows-Taste gehen an die VM (vmnetz.py Tastenfang)
-WERKZEUGE = 10
+# 11 startet nach dem Aktualisieren auch unter Windows wirklich neu (neu_starten), ein neues loest ein aelteres laufendes ab
+WERKZEUGE = 11
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -1236,13 +1237,17 @@ def selbst_aktualisieren(mindestens):
     ordner, nicht = selbst_ordner()
     if nicht:
         return 0, nicht
+    # Liegt die neue Fassung schon da (geholt, aber der Neustart kam nicht), nicht nochmal laden: nur neu starten
+    da = platten_fassung(ordner)
+    if da > WERKZEUGE and da >= mindestens:
+        return da, ''
     gruende = []
     for von in NEU_VON:
         try:
             neu = {}
             for name in ('vmnetz.py', 'vmturbo.py'):
                 frage = urllib.request.Request(von + name, headers={'User-Agent': 'glappa-hilfe', 'Cache-Control': 'no-cache'})
-                with urllib.request.urlopen(frage, timeout=30) as r:
+                with urllib.request.urlopen(frage, timeout=30, context=TLS) as r:     # TLS: sonst scheitert home.glappa.de an abgelaufenen Zwischenzertifikaten von Windows
                     neu[name] = r.read(8 << 20)
                 compile(neu[name], name, 'exec')          # ganz angekommen und Python: sonst startete es nicht mehr
                 if b'\ndef handle(' not in neu[name]:
@@ -1264,17 +1269,59 @@ def selbst_aktualisieren(mindestens):
     return 0, 'Die neue Fassung ließ sich nicht holen (' + '; '.join(gruende) + ').'
 
 
+def platten_fassung(ordner):
+    """Welche Fassung (WERKZEUGE) in ordner liegt, 0: keine, die vollstaendig und Python ist. Ist sie neuer als die laufende,
+    wurde sie schon geholt, und es fehlt nur der Neustart."""
+    try:
+        for name in ('vmnetz.py', 'vmturbo.py'):
+            with open(os.path.join(ordner, name), 'rb') as f:
+                inhalt = f.read(8 << 20)
+            compile(inhalt, name, 'exec')
+        m = re.search(rb'^WERKZEUGE = (\d+)', inhalt, re.M)
+        return int(m[1]) if m else 0
+    except (OSError, ValueError, SyntaxError):
+        return 0
+
+
+NEUSTART_FEHLER = ''           # ging neu_starten schief, warum (info, die Seite zeigt es bei Fehler H3)
+
+
 def neu_starten():
-    """Dieses Programm mit dem Code, der jetzt auf der Platte liegt, neu starten: derselbe Prozess (auch fuer systemd), die VMs
-    laufen weiter, das neue nimmt sie auf (finden()). Weiterleitungen am Router macht es zu, die Seite oeffnet sie gleich neu."""
+    """Dieses Programm mit dem Code, der jetzt auf der Platte liegt, neu starten. Die VMs laufen weiter, das neue nimmt sie auf
+    (finden()). Weiterleitungen am Router macht es zu, die Seite oeffnet sie gleich neu.
+    Linux und Mac: os.execv, derselbe Prozess (auch fuer systemd). Windows kennt kein echtes exec: dort ein neuer Prozess, und
+    dieser endet gleich; das neue wartet, bis der Port frei ist (GLAPPA_NEUSTART, vmnetz.py). Laeuft unter Windows ohne Fenster
+    (pythonw), ist sys.stdout None: frueher scheiterte es daran still, und das alte lief mit dem alten Code weiter."""
+    global NEUSTART_FEHLER
+    NEUSTART_FEHLER = ''
     try:
         import vmnetz
         vmnetz.router.alle_zu()
     except Exception:          # noqa: BLE001 - neu starten geht trotzdem
         pass
-    sys.stdout.flush()
-    haupt = os.path.abspath(sys.modules['__main__'].__file__)
-    os.execv(sys.executable, [sys.executable, haupt, *sys.argv[1:]])
+    try:
+        for s in (sys.stdout, sys.stderr):
+            if s:
+                s.flush()
+        haupt = os.path.abspath(sys.modules['__main__'].__file__)
+        if not WIN:
+            os.execv(sys.executable, [sys.executable, haupt, *sys.argv[1:]])
+        py = sys.executable
+        if os.path.exists(os.path.join(os.path.dirname(py), 'pythonw.exe')):
+            py = os.path.join(os.path.dirname(py), 'pythonw.exe')      # ohne Fenster, wie der Autostart
+        umgebung = {**os.environ, 'GLAPPA_NEUSTART': str(os.getpid())}
+        art = 0x00000008 | 0x00000200 | 0x08000000                     # DETACHED, NEW_GROUP, NO_WINDOW (wie vmnetz.loslaufen)
+        for weg in (0x01000000, 0):                                     # BREAKAWAY_FROM_JOB, falls es in einem Job steckt
+            try:
+                subprocess.Popen([py, haupt, *sys.argv[1:]], creationflags=art | weg, close_fds=True, env=umgebung, cwd=os.path.dirname(haupt),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                break
+            except OSError:
+                if not weg:
+                    raise
+        os._exit(0)
+    except Exception as e:     # noqa: BLE001 - dann laeuft das alte weiter, und die Seite erfaehrt, warum
+        NEUSTART_FEHLER = f'Neustart ging nicht: {e}'[:200]
 
 
 class Turbo:
@@ -1708,6 +1755,8 @@ class Turbo:
             out = {'link': False, 'anmeldung': False}
         out['beenden'] = os.path.basename(getattr(sys.modules['__main__'], '__file__', '') or '') == 'vmnetz.py'
         out['aktualisieren'] = not selbst_ordner()[1]
+        if NEUSTART_FEHLER:
+            out['neustart'] = NEUSTART_FEHLER
         return out
 
     def karten(self):

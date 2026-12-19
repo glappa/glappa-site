@@ -24,10 +24,20 @@ den Fortschritt bis zum Ende lesen und die Datei abholen. Dazu prueft sie,
 ob die Seite von AUSSEN mit gueltigem Zertifikat erreichbar ist.
 
 ── Wann eine Mail kommt ──────────────────────────────────────────────
-  * Stoerung: erst wenn auch ein zweiter Durchlauf 90 s spaeter scheitert
-    (der Watchdog startet den Container manchmal gerade neu).
-  * Erinnerung: alle WACHE_ERINNERUNG_H Stunden (Vorgabe 12), solange es hakt.
-  * Entwarnung: sobald es wieder laeuft, mit der Dauer der Stoerung.
+Gestoert ist ein Lauf erst, wenn auch ein zweiter Durchlauf 90 s spaeter
+scheitert (der Watchdog startet den Container manchmal gerade neu).
+  * Stoerung: erst, wenn sie anhaelt — jeder Lauf dazwischen gestoert, seit
+    WACHE_MELDEN_NACH_MIN Minuten (Vorgabe 60). Ist es nur YouTubes
+    Bot-Check (Sperre der Server-IP, geht meist nach Minuten von selbst
+    vorbei), erst nach WACHE_BOTCHECK_MELDEN_NACH_MIN (Vorgabe 240).
+    Laeuft es vorher wieder, kommt gar keine Mail (steht nur im Log).
+  * Erinnerung: alle WACHE_ERINNERUNG_H Stunden (Vorgabe 24), solange es hakt.
+  * Entwarnung: nur nach einer Stoerungs-Mail, und erst wenn es
+    WACHE_ENTWARNUNG_NACH_MIN Minuten (Vorgabe 60) am Stueck wieder laeuft.
+    Hakt es vorher wieder, ist das dieselbe Stoerung (keine neue Mail).
+  * Hoechstens WACHE_MAX_MAILS_TAG Mails in 24 h (Vorgabe 3).
+Frueher kam jede kurze Bot-Check-Sperre als Mail, eine halbe Stunde spaeter
+die Entwarnung, und das mehrmals am Tag (2026-12-19 geaendert).
 Ging eine Mail nicht raus, versucht der naechste Lauf es erneut.
 
 ── Einstellungen ─────────────────────────────────────────────────────
@@ -44,8 +54,12 @@ Passwort gehoeren nie auf GitHub. Umgebungsvariablen gehen vor (zum Testen).
   WACHE_URL           https://127.0.0.1:8080  (Funktionstest, lokal)
   WACHE_PUBLIC_URL    https://home.glappa.de:8080  (Erreichbarkeit + Zertifikat)
   WACHE_TESTVIDEO     https://www.youtube.com/watch?v=jNQXAC9IVRw
-  WACHE_ERINNERUNG_H  12
-  WACHE_NACHPRUEFEN_S 90   (0 = sofort melden)
+  WACHE_MELDEN_NACH_MIN           60   (0 = gleich beim ersten gestoerten Lauf)
+  WACHE_BOTCHECK_MELDEN_NACH_MIN  240
+  WACHE_ENTWARNUNG_NACH_MIN       60   (0 = gleich beim ersten guten Lauf)
+  WACHE_ERINNERUNG_H              24
+  WACHE_MAX_MAILS_TAG             3    (0 = keine Grenze)
+  WACHE_NACHPRUEFEN_S 90   (0 = nicht nachpruefen)
   WACHE_CONTAINER     glappa
 
 Nur Python-Bordmittel — auf dem VPS muss nichts installiert werden.
@@ -84,7 +98,11 @@ DEFAULTS = {
     'WACHE_URL': 'https://127.0.0.1:8080',
     'WACHE_PUBLIC_URL': 'https://home.glappa.de:8080',
     'WACHE_TESTVIDEO': 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
-    'WACHE_ERINNERUNG_H': '12',
+    'WACHE_MELDEN_NACH_MIN': '60',
+    'WACHE_BOTCHECK_MELDEN_NACH_MIN': '240',
+    'WACHE_ENTWARNUNG_NACH_MIN': '60',
+    'WACHE_ERINNERUNG_H': '24',
+    'WACHE_MAX_MAILS_TAG': '3',
     'WACHE_NACHPRUEFEN_S': '90',
     'WACHE_CONTAINER': 'glappa',
 }
@@ -514,20 +532,34 @@ def versuche_mail(conf: dict, st: dict, betreff: str, text: str) -> bool:
     if not mail_bereit(conf):
         log('KEINE MAIL: Mail-Zugang fehlt — einmal "python3 scripts/downloader-wache.py --setup" ausfuehren.')
         return False
+    jetzt = time.time()
+    st['mails'] = [t for t in st.get('mails') or [] if jetzt - t < 86400]
+    grenze = int(conf['WACHE_MAX_MAILS_TAG'] or 0)
+    if grenze and len(st['mails']) >= grenze:
+        log(f'KEINE MAIL: schon {len(st["mails"])} in 24 h (WACHE_MAX_MAILS_TAG={grenze}) — ein spaeterer Lauf schickt sie.')
+        return False
     try:
         sende_mail(conf, betreff, text)
         log(f'Mail verschickt: {betreff}')
-        st['last_mail'] = time.time()
+        st['last_mail'] = jetzt
+        st['mails'].append(jetzt)
         return True
     except Exception as e:
         log(f'Mail ging NICHT raus ({kurz(e)}) — naechster Lauf versucht es wieder.')
         return False
 
 
+def nur_botcheck(probleme: list) -> bool:
+    """Ist es nur YouTubes Bot-Check (Sperre der Server-IP)? Der geht meist von selbst vorbei."""
+    return bool(probleme) and all(re.search(r'bot-check|not a bot', p, re.I) for p in probleme)
+
+
 # ── Ein Wachgang ───────────────────────────────────────────────────
 def wachgang(conf: dict) -> int:
     st = load_state()
-    now = time.time()
+    # Beginn dieses Laufs: cron startet ihn alle 30 min, daran gemessen sind die
+    # Abstaende genau (das Ende schwankt mit Download und Nachpruefen).
+    start = time.time()
     erg = durchlauf(conf)
     nach = int(conf['WACHE_NACHPRUEFEN_S'] or 0)
     if not erg['ok'] and nach > 0:
@@ -536,15 +568,29 @@ def wachgang(conf: dict) -> int:
         erg = durchlauf(conf)
     now = time.time()
     st['last_check'] = now
+    minuten = lambda k: float(conf[k] or 0) * 60
+    if 'gemeldet' not in st:       # Zustand von vor 2026-12-19: gemeldet war, wofuer eine Mail rausging
+        st['gemeldet'] = st.get('status') == 'fail' and bool(st.get('last_alarm'))
 
     if erg['ok']:
         log('OK. ' + ' '.join(erg['info']))
-        if st.get('status') == 'fail':
-            # Eckdaten der Stoerung festhalten: geht die Entwarnung jetzt
-            # nicht raus, schickt sie der naechste Lauf mit denselben Daten.
-            st['ausfall'] = {'von': st.get('since') or now, 'bis': now,
-                             'fehler': st.get('last_error') or '?'}
-            st['mail_pending'] = 'ok'
+        if st.get('status') == 'fail' and not st['gemeldet']:
+            # Kuerzer als die Schwelle, niemand weiss davon: leise vorbei.
+            log(f'Stoerung nach {dauer(start - (st.get("since") or start))} vorbei, ohne Mail '
+                f'(gemeldet wird erst, was laenger anhaelt). Zuletzt: {st.get("last_error")}')
+            st.update(status='ok', since=None, last_error=None, ok_since=None)
+        elif st.get('status') == 'fail':
+            st['ok_since'] = st.get('ok_since') or start
+            if start - st['ok_since'] >= minuten('WACHE_ENTWARNUNG_NACH_MIN'):
+                # Eckdaten der Stoerung festhalten: geht die Entwarnung jetzt
+                # nicht raus, schickt sie der naechste Lauf mit denselben Daten.
+                st['ausfall'] = {'von': st.get('since') or now, 'bis': st['ok_since'],
+                                 'fehler': st.get('last_error') or '?'}
+                st['mail_pending'] = 'ok'
+                st.update(status='ok', since=None, last_error=None, ok_since=None, gemeldet=False)
+            else:
+                log(f'Laeuft wieder seit {zeit(st["ok_since"])}; die Entwarnung kommt, wenn es '
+                    f'{conf["WACHE_ENTWARNUNG_NACH_MIN"]} min am Stueck so bleibt.')
         if st.get('mail_pending') == 'ok':
             a = st.get('ausfall') or {'von': now, 'bis': now, 'fehler': '?'}
             text = (f'Der Downloader laeuft wieder (geprueft {zeit(now)}).\n\n'
@@ -555,31 +601,41 @@ def wachgang(conf: dict) -> int:
             if versuche_mail(conf, st, '[glappa] Downloader laeuft wieder', text):
                 st['mail_pending'] = None
                 st.pop('ausfall', None)
-        st.update(status='ok', since=None, last_error=None)
         save_state(st)
         return 0
 
     fehltext = ' | '.join(erg['probleme'])
     log('STOERUNG: ' + fehltext)
-    neu = st.get('status') != 'fail'
-    if neu:
-        st.update(status='fail', since=now, last_alarm=None)
+    if st.get('status') != 'fail' or not st.get('since'):
+        st.update(status='fail', since=start, last_alarm=None, gemeldet=False)
+    st['ok_since'] = None          # lief es zwischendurch wieder, ohne dass die Entwarnung kam: dieselbe Stoerung
     st['last_error'] = fehltext
-    faellig = (neu or st.get('mail_pending') == 'fail'
-               or now - (st.get('last_alarm') or 0) >= float(conf['WACHE_ERINNERUNG_H']) * 3600)
+    bot = nur_botcheck(erg['probleme'])
+    schwelle = minuten('WACHE_BOTCHECK_MELDEN_NACH_MIN' if bot else 'WACHE_MELDEN_NACH_MIN')
+    lang = start - st['since']
+    if st['gemeldet']:
+        art = 'immer noch gestoert'
+        faellig = (st.get('mail_pending') == 'fail'
+                   or now - (st.get('last_alarm') or 0) >= float(conf['WACHE_ERINNERUNG_H']) * 3600)
+    else:
+        art = 'gestoert'
+        faellig = lang >= schwelle
+        if not faellig:
+            log(f'Noch keine Mail: gestoert seit {dauer(lang)}, gemeldet wird ab {dauer(schwelle)} am Stueck'
+                + (' (YouTube-Bot-Check, geht meist von selbst vorbei).' if bot else '.'))
     if faellig:
-        art = 'gestoert' if neu or not st.get('last_alarm') else 'immer noch gestoert'
         text = (f'Der Downloader ({conf["WACHE_PUBLIC_URL"] or conf["WACHE_URL"]}) ist {art}.\n\n'
-                f'Seit: {zeit(st["since"])} (Dauer bisher {dauer(now - st["since"])})\n'
+                f'Seit: {zeit(st["since"])} (Dauer bisher {dauer(now - st["since"])}, jede Pruefung dazwischen gestoert)\n'
                 f'Geprueft: {zeit(now)} — zweimal im Abstand von {nach} s\n\n'
                 'Was nicht geht:\n' + '\n'.join('  * ' + p for p in erg['probleme']) + '\n\n'
                 'Was hilft:\n' + ratschlag(erg['probleme']) + '\n\n'
                 + (f'/healthz: {json.dumps(erg["puls"])}\n' if erg['puls'] else '')
-                + docker_infos(conf))
+                + docker_infos(conf) + '\n\n'
+                f'Die naechste Mail kommt, wenn es {conf["WACHE_ENTWARNUNG_NACH_MIN"]} min am Stueck wieder '
+                f'laeuft, sonst als Erinnerung in {conf["WACHE_ERINNERUNG_H"]} h.\n')
         kurztitel = re.sub(r'\s+', ' ', erg['probleme'][0])[:70]
         if versuche_mail(conf, st, f'[glappa] Downloader {art}: {kurztitel}', text):
-            st['last_alarm'] = now
-            st['mail_pending'] = None
+            st.update(last_alarm=now, gemeldet=True, mail_pending=None)
         else:
             st['mail_pending'] = 'fail'
     save_state(st)
@@ -760,6 +816,11 @@ def status() -> int:
     print(f'Zustand:      {st.get("status", "?")}')
     if st.get('since'):
         print(f'gestoert seit: {zeit(st["since"])}  ({st.get("last_error")})')
+        print(f'gemeldet:     {"ja" if st.get("gemeldet") else "noch nicht"}'
+              + (f', laeuft wieder seit {zeit(st["ok_since"])}' if st.get('ok_since') else ''))
+    print(f'Mails:        ab {conf["WACHE_MELDEN_NACH_MIN"]} min Stoerung am Stueck (Bot-Check: '
+          f'{conf["WACHE_BOTCHECK_MELDEN_NACH_MIN"]} min), Entwarnung nach {conf["WACHE_ENTWARNUNG_NACH_MIN"]} min, '
+          f'Erinnerung alle {conf["WACHE_ERINNERUNG_H"]} h, hoechstens {conf["WACHE_MAX_MAILS_TAG"]} in 24 h')
     if st.get('last_check'):
         print(f'letzte Pruefung: {zeit(st["last_check"])}')
     if st.get('last_mail'):

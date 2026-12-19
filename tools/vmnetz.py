@@ -1185,6 +1185,38 @@ def abloesen():
         time.sleep(0.25)
 
 
+def fassung_hier():
+    """WERKZEUGE der vmturbo.py neben diesem Programm, ohne sie zu laden (0: keine)"""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vmturbo.py'), 'rb') as f:
+            m = re.search(rb'^WERKZEUGE = (\d+)', f.read(8 << 20), re.M)
+        return int(m[1]) if m else 0
+    except OSError:
+        return 0
+
+
+def aelteres_abloesen():
+    """Laeuft schon ein Hilfsprogramm, aber ein aelteres als dieses, beenden und selbst laufen. Unter Windows startete das
+    Aktualisieren bis Fassung 10 nicht neu (sys.stdout war None): die neue Fassung lag schon auf der Platte, im Speicher lief die
+    alte. Startet die Seite dann dieses hier ueber den Link, loest es das alte ab. True: der Port ist jetzt frei.
+    Nur unter Windows: unter Linux startet es sich mit execv neu, und ein Dienst (systemd) bliebe sonst angehalten."""
+    if not WIN:
+        return False
+    hier = fassung_hier()
+    try:
+        c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=60)
+        c.request('GET', '/netz/turbo/info', headers={'Origin': sorted(ERLAUBT)[0]})
+        r = c.getresponse()
+        alt = json.loads(r.read(1 << 20)) if r.status == 200 else {}
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    if not isinstance(alt.get('werkzeuge'), int) or alt['werkzeuge'] >= hier or not alt.get('beenden'):
+        return False
+    print(f'Es laeuft noch Fassung {alt["werkzeuge"]}, diese ist {hier}: loese sie ab.', flush=True)
+    abloesen()
+    return not laeuft_schon()
+
+
 def loslaufen():
     """Nach --einrichten gleich starten, ohne Fenster und unabhaengig von diesem Aufruf (der Dienst unter Linux startet sich selbst)"""
     if laeuft_schon():
@@ -1229,7 +1261,12 @@ if __name__ == '__main__':
         print('Fertig.' + ((' Es laeuft jetzt' if laeuft_schon() else ' Es laeuft noch nicht (python3 vmnetz.py startet es von Hand)') +
                            ', und die Seite startet es selbst, wenn sie es braucht.' if an else ''))
         sys.exit(0)
-    if laeuft_schon():                       # schon da (der Link oder der Autostart kam doppelt): nichts zu tun
+    if os.environ.pop('GLAPPA_NEUSTART', ''):    # vom alten gestartet (vmturbo.neu_starten unter Windows): warten, bis es weg ist
+        for _ in range(80):
+            if not laeuft_schon():
+                break
+            time.sleep(0.25)
+    if laeuft_schon() and not aelteres_abloesen():   # schon da (der Link oder der Autostart kam doppelt): nichts zu tun
         print(f'Laeuft schon auf Port {PORT}.', flush=True)
         sys.exit(0)
     try:
