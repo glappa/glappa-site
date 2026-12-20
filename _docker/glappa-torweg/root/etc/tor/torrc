@@ -1,0 +1,10 @@
+# Tor im Tor-Router (glappa-torweg): nimmt den ganzen Verkehr einer VM an (TransPort, DNSPort), keinen SOCKS-Anschluss.
+TransPort 10.0.2.2:9040
+DNSPort 10.0.2.2:9053
+VirtualAddrNetworkIPv4 10.192.0.0/10
+AutomapHostsOnResolve 1
+SocksPort 0
+User tor
+DataDirectory /var/lib/tor
+AvoidDiskWrites 1
+Log notice stdout

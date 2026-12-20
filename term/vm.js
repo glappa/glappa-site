@@ -193,6 +193,7 @@ const state = c => {
 	if (fern(c)) return T("aus") + (server.jetzt?.an ? T(" (läuft noch)") : "") + T(" · auf dem Server · 🔒");
 	return T("aus") + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? T(" (läuft noch)") : lv(c) ? " · libvirt" : turbine(c) ? T(" · auf deinem PC") : T(" · im Browser")) + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
+let torfrage = 0;
 /* Fuer die Symbole in der Leiste (symbole.js): die VMs, die laufen, zuerst die, die man gerade ansieht */
 export function laufende() {
 	const da = m => (sel === m.desk ? 4 : 0) + (m.desk?.tags & seen() ? 2 : 0) + (m.c.id === curid ? 1 : 0);
@@ -203,11 +204,13 @@ export function laufende() {
 		 * immer "Tor an" (shellvm/root/etc/glappa/draht), darum zaehlt bei ihr t.Tor nicht. */
 		const sertor = fern(c) && server.jetzt?.tor !== false;
 		/* Glappa-Linux (64-Bit) schaltet selbst zwischen Tor und direkt (torweg), sobald seine Grundplatte das kann: dann hat es
-		 * beim Verbinden gesagt, was gilt (m.torweg) */
-		const tw = typeof m.torweg === "boolean";
-		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || (fern(c) ? sertor : tw ? m.torweg : !!t.Tor), verkehr: nz ? nz.ab_s + nz.auf_s : 0,
+		 * beim Verbinden gesagt, was gilt (m.torweg). Die anderen schnellen VMs ueber ihren Tor-Router (st: wie weit Tor dort ist) */
+		const tw = typeof m.torweg === "boolean", st = torhelfer(c) ? turbo.jetzt?.laufen?.[c.id]?.tor : undefined, ht = st != null;
+		if (ht && st >= 0 && st < 100 && Date.now() - torfrage > 2000) { torfrage = Date.now(); turbo.frag(); }   /* bis Tor verbunden ist, oefter nachsehen */
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || (fern(c) ? sertor : tw ? m.torweg : torhelfer(c) ? ht : !!t.Tor), verkehr: nz ? nz.ab_s + nz.auf_s : 0,
 			ueber: fern(c) ? "server" : "pc",
-			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor (anonym)") : T("direkt über den Glappa-Server (WAN, nicht anonym)")) : tw && m.torweg ? T("über deinen PC, alles über Tor (anonym)")
+			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor (anonym)") : T("direkt über den Glappa-Server (WAN, nicht anonym)"))
+				: tw && m.torweg || ht ? T("über deinen PC, alles über Tor (anonym)") + (st < 0 ? T(" · der Tor-Router ist gestört") : ht && st < 100 ? T` · Tor verbindet … ${st} %` : "")
 				: pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
 			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`,
 				netz: nz ? `↓ ${tempo(nz.ab_s)} · ↑ ${tempo(nz.auf_s)}` : t["↓"], summe: nz ? T`seit dem Start ↓ ${menge(nz.ab)} · ↑ ${menge(nz.auf)}` : t["Σ"], platte: nur(T("Platte")) },
@@ -216,10 +219,39 @@ export function laufende() {
 				try { if (pcnetz || fern(c)) await wirt(c).netz(c.id, an); } catch (e) { return e.message; }
 				m.netzaus = !an;
 			},
-			/* Die Server-VM: ueber Tor oder direkt ueber den Glappa-Server. Glappa-Linux (64-Bit): alles ueber Tor oder direkt ueber
-			 * den PC. Privat surfen ist immer Tor, die anderen schnellen VMs (Mint, Windows ...) gehen direkt ueber den PC. */
-			waehle: fern(c) ? async tor => { try { await server.weg(c.id, tor); } catch (e) { return e.message; } } : tw ? tor => torweg(m, tor) : undefined };
+			/* Tor oder direkt: die Server-VM ueber den Glappa-Server, alle schnellen VMs ueber deinen PC (torschalte). Privat surfen
+			 * ist immer Tor */
+			waehle: fern(c) ? async tor => { try { await server.weg(c.id, tor); } catch (e) { return e.message; } }
+				: tw || torhelfer(c) && (turbo.jetzt?.werkzeuge || 0) >= 13 ? tor => torschalte(c, tor) : undefined };
 	});
+}
+/* ── Tor oder direkt (WAN), fuer jede VM, die es kann. Wer es macht, haengt an der VM:
+ *  - Server-VM: shellgate (server.weg). Privat surfen: immer Tor.
+ *  - Glappa-Linux (64-Bit): in ihr selbst (/etc/glappa/torweg ueber den Draht), m.torweg sagt, was gilt.
+ *  - jede andere schnelle VM (Mint, Ubuntu, Debian, Windows, eigene ISOs): ihr eigener Tor-Router, den das Hilfsprogramm daneben
+ *    startet (vmturbo.py torweg_an). Die VM braucht dafuer nichts, sie merkt nicht einmal das Umschalten.
+ *  - VMs im Browser und aus dem Virtual Machine Manager: nicht (vor ihnen steht kein Filter des Hilfsprogramms).
+ * c.tor merkt sich die Wahl je VM: sie gilt beim Start und sofort, wenn die VM laeuft. ── */
+const torselbst = c => c.os === "glappa64";
+const torhelfer = c => turbine(c) && !privat(c) && !lv(c) && !torselbst(c);
+const torist = c => {
+	const m = on.get(c.id);
+	if (torselbst(c) && typeof m?.torweg === "boolean") return m.torweg;
+	if (torhelfer(c) && m && turbo.jetzt?.laufen?.[c.id]) return turbo.jetzt.laufen[c.id].tor != null;
+	return !!c.tor;
+};
+/* Umschalten: liefert nichts, wenn es geklappt hat (oder die VM aus ist: dann beim naechsten Start), sonst was schiefging */
+async function torschalte(c, an) {
+	const m = on.get(c.id);
+	c.tor = an;
+	keep(c);
+	if (!m?.ready) return "";
+	if (torselbst(c)) return typeof m.torweg === "boolean" ? torweg(m, an) : T("Das kann diese VM erst nach dem nächsten Start (mit der neuen Grundplatte).");
+	if ((turbo.jetzt?.werkzeuge || 0) < 13) return T("Dafür braucht es die neue Fassung des Hilfsprogramms (Neue VM, dort steht, wie).");
+	if (an && !turbo.jetzt?.torweg) { try { if (!await turbo.hole("torweg", () => {}, () => false)) return T("Der Tor-Router ließ sich nicht laden."); } catch (e) { return e.message; } }
+	const r = await turbo.schick("tor", { id: c.id, an });
+	await turbo.frag();
+	return r.fehler || "";
 }
 /* Glappa-Linux (64-Bit): die ganze VM ueber Tor oder direkt (/etc/glappa/torweg in der VM, ueber den Draht). Wartet auf ihre
  * Antwort ("torweg an|aus|fehler"), liefert nichts, wenn es geklappt hat, sonst was schiefging. */
@@ -773,6 +805,17 @@ async function editfast(c, auf = "Allgemein") {
 	const nicwahl = auswahl("nic", [["virtio", T("virtio-net: am schnellsten (Linux)")], ["e1000", T("Intel PRO/1000 (e1000): Windows, ältere Linux")], ["e1000e", T("Intel 82574L (e1000e): Windows ab 8")], ["rtl8139", T("Realtek RTL8139: sehr alte Systeme")], ["vmxnet3", "VMware vmxnet3"], ["aus", T("keine: die VM hat kein Netz")]], T("Netzwerkkarte"));
 	const mac = Object.assign(make("input", "kurz"), { value: hw.mac, placeholder: T("52:54:00:12:34:56 (Vorgabe von QEMU)"), maxLength: 17, ariaLabel: T("MAC-Adresse") });
 	const kabel = Object.assign(make("input", ""), { type: "checkbox", checked: !m?.netzaus, disabled: !m });
+	/* Tor oder direkt (torschalte): gilt sofort, wenn sie laeuft, sonst beim naechsten Start */
+	const torwahl = Object.assign(make("select", ""), { ariaLabel: T("Weg ins Internet") });
+	torwahl.append(...[["wan", T("direkt über deinen PC (WAN)")], ["tor", T("alles über Tor (anonym)")]].map(([w, text]) => Object.assign(make("option", "", text), { value: w, selected: (w === "tor") === torist(c) })));
+	torwahl.onchange = async () => {
+		const an = torwahl.value === "tor";
+		torwahl.disabled = true;
+		const f = await torschalte(c, an);
+		torwahl.disabled = false;
+		if (f) { note(f); torwahl.value = torist(c) ? "tor" : "wan"; }
+		else note(!on.get(c.id)?.ready ? T("Gilt beim nächsten Start.") : an ? T("Die VM geht jetzt nur noch über Tor ins Internet. Tor braucht ein paar Sekunden, bis es verbunden ist.") : T("Die VM geht jetzt wieder direkt über deinen PC ins Internet."));
+	};
 	kabel.onchange = async () => { try { await turbo.netz(c.id, kabel.checked); m.netzaus = !kabel.checked; note(kabel.checked ? T("Kabel steckt wieder.") : T("Kabel gezogen: die VM ist ohne Netz.")); } catch (e) { note(e.message); kabel.checked = !kabel.checked; } };
 	const ports = Object.assign(make("input", ""), { value: (c.ports || []).join(", "), placeholder: T("keine, z. B. 22, 8000"), maxLength: 60, ariaLabel: T("Im lokalen Netz offene Ports") });
 	const [lanip, ...offen] = (m?.lanline || "").split(" ");
@@ -873,6 +916,9 @@ async function editfast(c, auf = "Allgemein") {
 			anon ? null : [T("MAC-Adresse"), mac, " ", button(T("Neu"), () => { mac.value = zufallsmac(); }, "leise"), nachher],
 			[T("Kabel eingesteckt"), make("label", "haken", kabel, m ? T(" gilt sofort") : T(" (geht, wenn sie läuft)"))],
 			[T("Anschluss"), anon ? T("nur über Tor, eine Firewall sperrt alles andere") : T("über deinen PC (NAT), volles Internet")],
+			!anon && [T("Weg ins Internet"), torwahl, klein(m ? T(" gilt sofort") : T(" gilt beim nächsten Start")), make("br"),
+				klein(torselbst(c) ? T("Über Tor: Tor läuft in der VM, die Firewall lässt nur noch Tor hinaus.")
+					: T("Über Tor: Das Hilfsprogramm startet für diese VM einen eigenen kleinen Tor-Router, durch den alles geht. In der VM braucht es nichts dafür. Was nicht über Tor geht (UDP, IPv6), ist gesperrt, offene Ports und der gemeinsame Ordner gehen dann nicht."))],
 			[T("Abgeschottet"), T("an diesen PC und andere VMs kommt sie nicht"), klein(T(" (ein Filter vor QEMUs NAT, auch über 10.0.2.2 nicht)"))],
 			[T("Lokales Netz"), ...(anon ? fest(T("gesperrt"), T("sie kommt nur ins Internet")) : [haken("lan", T("Geräte im lokalen Netz erreichbar (Router, NAS, Drucker)")), nachher])],
 			[T("IP-Adresse"), "10.0.2.15/24", klein(T(" (per DHCP)"))],
@@ -1654,13 +1700,21 @@ async function startturbo(m) {
 		if (!await turbo.hole("virtio", p => card(m, T`Lade die Treiber für Windows (virtio-win), nur dieses eine Mal … ${p}`), gone)) return;
 		card(m, T("Startet …"));
 	}
+	/* Ueber Tor: der Tor-Router muss da sein, und das Hilfsprogramm muss ihn kennen. Sonst ginge sie ungewollt direkt hinaus */
+	if (torhelfer(c) && c.tor) {
+		if ((info.werkzeuge || 0) < 13) throw new Error(T("Diese VM geht über Tor, dafür braucht es die neue Fassung des Hilfsprogramms (Neue VM, dort steht, wie). Oder unter Bearbeiten, Netzwerk, WAN wählen."));
+		if (!info.torweg) {
+			if (!await turbo.hole("torweg", p => card(m, T`Lade den Tor-Router, nur dieses eine Mal … ${p}`), gone)) return;
+			card(m, T("Startet …"));
+		}
+	}
 	const hz = await turbo.hertz();
 	let r;
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, T("Startet …")); }
 		r = await turbo.schick("start", { id: c.id, mem: c.mem || turbo.speicher(info), cpus: c.cpus || turbo.kerne(info),
 			platte: (c.disk || 65536) >> 10, iso, profil: profil(c), bild, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
-			hw: c.hw || {}, loadvm: laden.get(c.id),
+			hw: c.hw || {}, loadvm: laden.get(c.id), tor: torhelfer(c) && !!c.tor,
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
@@ -2128,8 +2182,11 @@ function verdrahte(m) {
 		}
 		else if (cmd === "ssh") m.sshlage = rest;   /* /etc/glappa/ssh: wie viele Schluessel, ob dropbear laeuft */
 		else if (cmd === "torweg") {                /* Glappa-Linux (64-Bit): geht alles ueber Tor? (torweg) */
+			const erst = typeof m.torweg !== "boolean";
 			if (rest === "an" || rest === "aus") m.torweg = rest === "an";
 			const w = m.torwarte; m.torwarte = null; w?.(rest);
+			/* Beim ersten Melden: was man fuer diese VM gewaehlt hat (c.tor, auch im Bearbeiten-Blatt), gilt; ohne Wahl bleibt ihre */
+			if (erst && !w && typeof m.torweg === "boolean") { if (typeof m.c.tor !== "boolean") { m.c.tor = m.torweg; keep(m.c); } else if (m.c.tor !== m.torweg) torweg(m, m.c.tor); }
 		}
 		else if (cmd === "desk" && m.eins) desks(m, rest);
 		else if (cmd === "lage" && m.eins) { m.desk.lage = rest.split(" "); ausschnitt(m); }

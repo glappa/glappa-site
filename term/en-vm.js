@@ -18,8 +18,25 @@ export default {
 	"WAN direkt": "WAN direct",
 	"WAN": "WAN",
 	"Schalte um …": "Switching …",
-	"Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Firefox ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.":
-		"Tor: on right now. The whole VM goes to the internet anonymously through the Tor network, websites only see a Tor exit, not your address. Anything that cannot go through Tor (UDP, IPv6) is blocked. Firefox is not the Tor Browser here, and some sites block Tor: use WAN for those.",
+	" gilt beim nächsten Start": " applies at the next start",
+	" · der Tor-Router ist gestört": " · the Tor router is not working",
+	" · Tor verbindet … {0} %": " · Tor is connecting … {0} %",
+	"Das kann diese VM erst nach dem nächsten Start (mit der neuen Grundplatte).": "This VM can do that after its next start (with the new base image).",
+	"Dafür braucht es die neue Fassung des Hilfsprogramms (Neue VM, dort steht, wie).": "That needs the new version of the helper program (New VM shows how).",
+	"Der Tor-Router ließ sich nicht laden.": "The Tor router could not be loaded.",
+	"Diese VM geht über Tor, dafür braucht es die neue Fassung des Hilfsprogramms (Neue VM, dort steht, wie). Oder unter Bearbeiten, Netzwerk, WAN wählen.":
+		"This VM goes through Tor, which needs the new version of the helper program (New VM shows how). Or choose WAN under Edit, Network.",
+	"Lade den Tor-Router, nur dieses eine Mal … {0}": "Loading the Tor router, just this once … {0}",
+	"direkt über deinen PC (WAN)": "directly through your PC (WAN)",
+	"alles über Tor (anonym)": "everything through Tor (anonymous)",
+	"Gilt beim nächsten Start.": "Applies at the next start.",
+	"Die VM geht jetzt nur noch über Tor ins Internet. Tor braucht ein paar Sekunden, bis es verbunden ist.": "The VM now goes to the internet only through Tor. Tor needs a few seconds to connect.",
+	"Die VM geht jetzt wieder direkt über deinen PC ins Internet.": "The VM now goes to the internet directly through your PC again.",
+	"Über Tor: Tor läuft in der VM, die Firewall lässt nur noch Tor hinaus.": "Through Tor: Tor runs inside the VM, the firewall only lets Tor out.",
+	"Über Tor: Das Hilfsprogramm startet für diese VM einen eigenen kleinen Tor-Router, durch den alles geht. In der VM braucht es nichts dafür. Was nicht über Tor geht (UDP, IPv6), ist gesperrt, offene Ports und der gemeinsame Ordner gehen dann nicht.":
+		"Through Tor: the helper program starts a small Tor router of its own for this VM, and everything goes through it. Nothing is needed inside the VM. Anything that cannot go through Tor (UDP, IPv6) is blocked, and open ports and the shared folder do not work then.",
+	"Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Der Browser in der VM ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.":
+		"Tor: on right now. The whole VM goes to the internet anonymously through the Tor network, websites only see a Tor exit, not your address. Anything that cannot go through Tor (UDP, IPv6) is blocked. The browser in the VM is not the Tor Browser, and some sites block Tor: use WAN for those.",
 	"Tor, Klick schaltet um: Die ganze VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu. Bleibt auch nach einem Neustart der VM.":
 		"Tor, click to switch: the whole VM then goes to the internet anonymously through the Tor network, websites only see a Tor exit. Open connections are closed. Stays on after the VM restarts.",
 	"WAN, Klick schaltet um: Die VM geht dann wieder direkt über deinen PC ins Internet (mit seinem VPN, falls er eins hat), nicht anonym.":

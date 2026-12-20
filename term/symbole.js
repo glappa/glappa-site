@@ -97,7 +97,7 @@ symbol("netz", {
 						 * dass Tor empfohlen ist. */
 						const ampc = v.ueber === "pc";
 						const erklaert = ampc ? {
-							true: v.tor ? t("Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Firefox ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.")
+							true: v.tor ? t("Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Der Browser in der VM ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.")
 								: t("Tor, Klick schaltet um: Die ganze VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu. Bleibt auch nach einem Neustart der VM."),
 							false: v.tor ? t("WAN, Klick schaltet um: Die VM geht dann wieder direkt über deinen PC ins Internet (mit seinem VPN, falls er eins hat), nicht anonym.")
 								: t("WAN: gerade an. Die VM geht direkt über deinen PC ins Internet, mit seinem VPN, falls er eins hat. Nicht anonym: Webseiten sehen die Adresse deines Anschlusses oder VPNs.") } : {

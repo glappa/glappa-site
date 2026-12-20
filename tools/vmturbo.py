@@ -63,17 +63,21 @@ WIN = sys.platform == 'win32'
 # 10 Tastenfang unter Windows: Strg+W, Strg+T ... und im Vollbild Alt+Tab, Windows-Taste gehen an die VM (vmnetz.py Tastenfang)
 # 11 startet nach dem Aktualisieren auch unter Windows wirklich neu (neu_starten), ein neues loest ein aelteres laufendes ab
 # 12 holt eine neuere veroeffentlichte Grundplatte (FERTIG) beim Start einer VM im Hintergrund, der naechste Start zieht um
-WERKZEUGE = 12
+# 13 Tor fuer jede VM: eigener Tor-Router daneben (torweg_an), im Betrieb umschaltbar (/netz/turbo/tor), auch beim Start (tor)
+WERKZEUGE = 13
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
     ('https://home.glappa.de/tools/', 'https://raw.githubusercontent.com/glappa/glappa-site/main/tools/')
 BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
+ROUTER = ('torweg',)                    # der Tor-Router der VMs (torweg_an): liegt wie die Grundplatten in basis/
 ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
 FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4778a1650ef02bada40bbdb42', 418),
           'privat64': ('caddf3b2967b', '256b9ae7a249f4925cf562b6a6996fe4e915f9182003f14c19a92df2cff7d3c1', 444),
+          # der Tor-Router der VMs (_docker/glappa-torweg, torweg_an): 26 MB, kommt erst, wenn eine VM ueber Tor soll
+          'torweg': ('028fa1b701d7', '31940075aa87480a3370321469d47c8c384a4a3ee312cbf23fa49f72d8c7c22c', 25),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
@@ -513,13 +517,15 @@ while weg < 3:                                   # QEMU (oder sein Kaefig) laeuf
 # (10.0.2.0/24, ausser DNS, DHCP und dem gemeinsamen Ordner), Docker und andere virtuelle Netze, link-local, Multicast;
 # im Modus "zu" auch das lokale Netz, dann kommt sie nur ins Internet. Was keine neue Verbindung oeffnet, geht trotzdem durch:
 # TCP ohne SYN (die Antworten in Verbindungen, die ueber offene Ports von aussen kamen), ICMPv6 (Nachbarn, Router).
-#   glappa-filter AB EIN MODUS ERLAUBT EXTRA ZITTERN   AB, EIN: Unix-Socket oder Port von QEMU. ERLAUBT: "10.0.2.4:445,...".
+#   glappa-filter AB EIN MODUS ERLAUBT EXTRA ZITTERN TOR   AB, EIN: Unix-Socket oder Port von QEMU. ERLAUBT: "10.0.2.4:445,...".
 #   EXTRA: weitere Adressen dieses PCs, mit Komma. ZITTERN: hoechstens so viele ms haelt er jedes Paket zurueck (anonymes Linux).
+#   TOR: die Datei .ID.tor. Gibt es sie, geht alles ueber den Tor-Router der VM (torweg(), Turbo.torweg_an).
 #   Unter Windows ohne WSL laeuft dasselbe als Thread im Hilfsprogramm (laufen()).
-FILTER = r'''import collections, os, random, socket, struct, sys, threading, time
+FILTER = r'''import collections, json, os, random, socket, struct, sys, threading, time
 NETZ4, ROUTER4, DNS4 = 0x0a000200, 0x0a000202, 0x0a000203          # was QEMU der VM spielt: 10.0.2.0/24, Router, DNS
 DNS6 = bytes.fromhex('fec00000000000000000000000000003')
 V4 = (bytes(10) + b'\xff\xff', bytes.fromhex('0064ff9b0000000000000000'))   # IPv4 in IPv6 verpackt: zaehlt wie IPv4
+ROUTER_MAC = bytes.fromhex('52550a000202')                         # QEMUs Router, und der Tor-Router an seiner Stelle
 I32, H16 = struct.Struct('>I').unpack_from, struct.Struct('>H').unpack_from
 VIRTUELL = ('docker', 'br-', 'veth', 'virbr', 'vnet', 'lxc', 'lxd', 'cni', 'flannel', 'podman', 'vboxnet', 'vmnet')
 
@@ -659,6 +665,64 @@ def verbinden(wo):
             time.sleep(0.25)
 
 
+def torweg(datei, gw):
+    """Alles ueber Tor (Turbo.torweg_an im Hilfsprogramm): in DATEI steht, wo der Tor-Router der VM lauscht (gw, ein Netz wie
+    -netdev stream: 4 Bytes Laenge, dann das Paket) und wo QEMU dem Filter gibt, was ihr NAT der VM schickt, und von ihm
+    nimmt, was die VM bekommt (ab, ein: filter-redirector auf queue=tx). Solange es die Datei gibt, gehen die Pakete der VM an
+    den Router statt an QEMUs NAT (gw[0]), was von dort kommt, an die VM, und was QEMUs NAT ihr schickt, faellt weg. Der
+    Router spielt QEMUs Netz mit denselben Adressen: die VM merkt nichts vom Umschalten, nur offene Verbindungen reissen ab."""
+    an = None
+    while True:
+        try:
+            with open(datei) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = None
+        if an and (not d or any(s.fileno() < 0 for s in an)):
+            gw[0] = None
+            for s in an:
+                s.close()
+            an = None
+        if d and not an:
+            teile = [verbinden(str(d[k])) for k in ('gw', 'ab', 'ein')]
+            if all(teile):
+                an = teile
+                g, a, e = teile
+
+                def zur_vm():
+                    try:
+                        while b := g.recv(1 << 18):
+                            e.sendall(b)
+                    except OSError:
+                        pass
+                    g.close()
+
+                def weg_damit():
+                    try:
+                        while a.recv(1 << 18):
+                            pass
+                    except OSError:
+                        pass
+                    a.close()
+                threading.Thread(target=zur_vm, daemon=True).start()
+                threading.Thread(target=weg_damit, daemon=True).start()
+                gw[0] = g
+            else:
+                for s in teile:
+                    if s:
+                        s.close()
+        time.sleep(0.5)
+
+
+def zum_router(gut):
+    """Die Pakete der VM fuer den Tor-Router: jedes, das an eine einzelne Adresse geht, an seine. QEMUs NAT hat fuer jede
+    seiner Adressen eine eigene (52:55 und die IP), die VM kennt noch die alten."""
+    out = bytearray()
+    for p in (p for s in gut for p in stuecke(s)):
+        out += p if p[4] & 1 else p[:4] + ROUTER_MAC + p[10:]
+    return bytes(out)
+
+
 def stuecke(x):
     """Die einzelnen Pakete (4 Bytes Laenge, dann das Paket) in einem Stueck, wie es aus QEMU kommt"""
     i = 0
@@ -668,7 +732,7 @@ def stuecke(x):
         i = j
 
 
-def laufen(ab, ein, modus, erlaubt='', extra='', zittern=''):
+def laufen(ab, ein, modus, erlaubt='', extra='', zittern='', tor=''):
     """Lesen und Zurueckgeben in zwei Threads: QEMU schreibt AB, bevor es EIN wieder liest. Wartete das Lesen auf das
     Zurueckgeben, hingen beide. Staut es sich bei QEMU, gehen Pakete verloren wie in einem vollen Netz.
     zittern (ms): Jedes Paket wartet zufaellig bis zu so lange, bevor es hinausgeht, in der Reihenfolge, in der es kam. So
@@ -680,6 +744,9 @@ def laufen(ab, ein, modus, erlaubt='', extra='', zittern=''):
         return
     raus, platz, menge = collections.deque(), threading.Condition(), [0]
     z, zufall, zuletzt = min(max(int(zittern or 0), 0), 500) / 1000, random.SystemRandom(), [0.0]
+    gw = [None]                                                 # solange alles ueber Tor geht: der Router der VM (torweg)
+    if tor:
+        threading.Thread(target=torweg, args=(tor, gw), daemon=True).start()
 
     def zurueck():
         while True:
@@ -725,7 +792,12 @@ def laufen(ab, ein, modus, erlaubt='', extra='', zittern=''):
             if von < i:
                 gut.append(rest[von:i])
             rest = rest[i:]
-            if gut and menge[0] < 32 << 20:
+            if gut and gw[0]:
+                try:
+                    gw[0].sendall(zum_router(gut))
+                except OSError:
+                    pass
+            elif gut and menge[0] < 32 << 20:
                 with platz:
                     if z:
                         t = time.monotonic()
@@ -752,7 +824,7 @@ if __name__ == '__main__':
         os.setsid()
     except (AttributeError, OSError):
         pass
-    laufen(*sys.argv[2:8])
+    laufen(*sys.argv[2:9])
 '''
 
 
@@ -1379,7 +1451,7 @@ class Turbo:
         return gefunden
 
     def __init__(self):
-        self.wirt, self.vms, self.laden, self.lock = None, {}, {}, threading.Lock()
+        self.wirt, self.vms, self.laden, self.lock, self.torgw = None, {}, {}, threading.Lock(), {}
 
     def w(self, neu=False):
         if neu or not self.wirt:
@@ -1419,6 +1491,10 @@ class Turbo:
                     self.zuschauen(vm, sanft=f'/{m[1]}.qcow2' in z)
                 elif os.path.exists(w.p(f'{m[1]}.fluechtig')):
                     self.zuschauen(vm, i=m[1])
+        for z in (r.stdout or '').splitlines():   # Tor-Router, deren VM nicht mehr laeuft
+            t = re.search(r'-name glappa-tor-([a-z0-9]+) ', z)
+            if t and t[1] not in self.vms and hier in z.replace('\\', '/'):
+                self.tor_stopp(t[1])
         self.lv_finden()
         for f in os.listdir(w.ordner) if os.path.isdir(w.ordner) else []:    # Reste von fluechtigen VMs, falls der PC dabei ausging
             if f.endswith('.fluechtig') and f[:-10] not in self.vms and time.time() - os.path.getmtime(w.p(f)) > 60:
@@ -1494,7 +1570,7 @@ class Turbo:
             os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
         ab, ein = (w.q(f'.{i}.lauf', 'ab'), w.q(f'.{i}.lauf', 'ein')) if w.wsl or not WIN else (str(4500 + n), str(4600 + n))
         with open(w.p(f'.{i}.sperre'), 'w') as f:
-            json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen()), str(zittern)], f)
+            json.dump([ab, ein, 'lan' if lan else 'zu', ','.join(erlaubt), ','.join(self.pc_adressen()), str(zittern), w.q(f'.{i}.tor')], f)
         if w.wsl or not WIN:                  # ein Filter von vorher (selbe VM) bekaeme sonst die neuen Anschluesse
             lauf(w.cmd(['pkill', '-f', f'[g]lappa-filter {ab} ']), timeout=10)
         return sperre_argumente(ab, ein)
@@ -1632,7 +1708,7 @@ class Turbo:
         w = self.wirt
         try:
             with open(w.p(f'.{i}.sperre')) as f:
-                args = [str(x) for x in json.load(f)][:6]
+                args = [str(x) for x in json.load(f)][:7]
         except (OSError, ValueError):
             return
         if w.wsl or not WIN:
@@ -1662,6 +1738,157 @@ class Turbo:
         r = self.qmp(vm, ('object-add', {'qom-type': 'filter-redirector', 'id': 'sperre', 'netdev': 'netz', 'queue': 'rx', 'outdev': 'sperre-ab', 'indev': 'sperre-ein'}))
         if r is not None:
             self.abschotten(vm, i)
+
+    # ── Tor fuer jede VM: ihr eigener Tor-Router (_docker/glappa-torweg), eine winzige VM daneben ──
+    # Der Router spielt der VM QEMUs Netz (10.0.2.2, 10.0.2.3, DHCP, dieselbe MAC) und schickt alles durch Tor. Dazwischen
+    # steht ihr Filter (FILTER, torweg()): gibt es .ID.tor, gehen ihre Pakete an den Router statt an QEMUs NAT, und was der
+    # Router antwortet, gibt QEMU ihr ueber einen zweiten filter-redirector (queue=tx). Darum braucht die VM nichts dafuer, und
+    # es laesst sich im Betrieb umschalten. Jede VM bekommt einen eigenen Router, also auch eigene Tor-Kanaele.
+    def tor_pfade(self, i, n):
+        """(Router-LAN, tx-Umleitung ab, ein, serielle Ausgabe des Routers): Unix-Sockets unter Linux und WSL, sonst Ports"""
+        w = self.wirt
+        if w.wsl or not WIN:
+            return w.q(f'.{i}.tor.lauf', 'lan'), w.q(f'.{i}.lauf', 'tab'), w.q(f'.{i}.lauf', 'tein'), w.q(f'.{i}.tor.lauf', 'tor.log')
+        return str(5100 + n), str(5200 + n), str(5300 + n), w.q(f'.{i}.tor.log')
+
+    def tor_argumente(self, i, n):
+        """Die tx-Umleitung fuer QEMU (von Anfang an, wenn die VM ueber Tor startet). Vor dem Zaehler (position head): so
+        zaehlt er, was die VM vom Router bekommt"""
+        _, tab, tein, _ = self.tor_pfade(i, n)
+        adr = lambda x: f'host=127.0.0.1,port={x}' if x.isdigit() else f'path={x}'
+        return ['-chardev', f'socket,id=tor-ab,{adr(tab)},server=on,wait=off', '-chardev', f'socket,id=tor-ein,{adr(tein)},server=on,wait=off',
+                '-object', 'filter-redirector,id=torweg,netdev=netz,queue=tx,outdev=tor-ab,indev=tor-ein']
+
+    def tor_lebt(self, i):
+        w = self.wirt
+        if w.wsl or not WIN:                  # [-]: pgrep findet sich nicht selbst
+            return lauf(w.cmd(['pgrep', '-f', f'[-]name glappa-tor-{i} ']), timeout=10).returncode == 0
+        g = self.torgw.get(i)
+        return bool(g and g.poll() is None)
+
+    def tor_router(self, i, n):
+        """Startet den Tor-Router der VM i, wenn er nicht schon laeuft. None oder was fehlt"""
+        w, v = self.wirt, self.fassung('torweg')
+        if not v:
+            return 'Der Tor-Router liegt noch nicht auf diesem PC.'
+        if self.tor_lebt(i):
+            return None
+        lan, _, _, log = self.tor_pfade(i, n)
+        exe = self.eigenes() or w.qemu
+        k = w.q('basis', f'torweg-{v}')
+        hw = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx']}.get(w.accel, ['-accel', 'tcg', '-cpu', 'max'])
+        stream = f'addr.type=unix,addr.path={lan}' if not lan.isdigit() else f'addr.type=inet,addr.host=127.0.0.1,addr.port={lan}'
+        argv = [exe, '-name', f'glappa-tor-{i}', '-machine', 'q35', *hw, '-smp', '1', '-m', '256', '-nodefaults', '-display', 'none', '-no-reboot',
+                '-kernel', f'{k}/vmlinuz', '-initrd', f'{k}/initramfs', '-append', 'console=ttyS0 quiet rdinit=/init',
+                '-netdev', 'user,id=netz,net=10.99.0.0/24', '-device', 'virtio-net-pci,netdev=netz,mac=52:54:00:99:00:01',
+                '-netdev', f'stream,id=lan,server=on,{stream}', '-device', 'virtio-net-pci,netdev=lan,mac=52:55:0a:00:02:02', '-serial', f'file:{log}']
+        if w.wsl or not WIN:                  # ein alter Socket von vorher: dann lauschte der neue Router nicht
+            lauf(w.cmd(['sh', '-c', 'mkdir -p "$(dirname "$1")" && rm -f "$1" "$2"', 'sh', lan, log]), timeout=10)
+        try:
+            p = subprocess.Popen(w.cmd(self.kaefig(f'{i}.tor', argv, exe)), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=open(w.p(f'.{i}.tor.qemu.log'), 'w'), creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
+        except OSError as e:
+            return f'Der Tor-Router startet nicht: {e}'
+        self.torgw[i] = p
+        threading.Thread(target=self.tor_wache, args=(i, p), daemon=True).start()
+        for _ in range(40):                   # bis er lauscht (der Filter wartet sonst selbst noch eine Minute)
+            time.sleep(0.25)
+            if p.poll() is not None:
+                return 'Der Tor-Router startet nicht: ' + open(w.p(f'.{i}.tor.qemu.log')).read()[-200:]
+            if lan.isdigit() and not frei(int(lan)) or not lan.isdigit() and lauf(w.cmd(['test', '-S', lan]), timeout=10).returncode == 0:
+                break
+        return None
+
+    def tor_wache(self, i, p):
+        """Geht die VM aus (oder startet sie gar nicht erst), hat ihr Router nichts mehr zu tun"""
+        anfang = time.time()
+        while True:
+            time.sleep(5)
+            if self.torgw.get(i) is not p or not self.tor_lebt(i):
+                return
+            vm = self.vms.get(i)
+            if vm and self.lebt(vm) or not vm and time.time() - anfang < 90:
+                continue
+            return self.tor_stopp(i)
+
+    def tor_stopp(self, i):
+        w = self.wirt
+        if w.wsl or not WIN:
+            lauf(w.cmd(['pkill', '-f', f'[-]name glappa-tor-{i} ']), timeout=10)
+        g = self.torgw.pop(i, None)
+        if g and g.poll() is None:
+            g.terminate()
+
+    def tor_stand(self, i):
+        """Wie weit Tor im Router von VM i ist: 0 bis 100 (verbunden), -1: ging nicht. None: sie geht nicht ueber Tor"""
+        w = self.wirt
+        if not os.path.exists(w.p(f'.{i}.tor')):
+            return None
+        try:
+            with open(w.p(f'.{i}.tor.lauf', 'tor.log') if w.wsl or not WIN else w.p(f'.{i}.tor.log'), errors='replace') as f:
+                t = f.read()[-20000:]
+        except OSError:
+            return 0
+        if 'TORWEG FEHLER' in t:
+            return -1
+        m = re.findall(r'Bootstrapped (\d+)%', t)
+        return int(m[-1]) if m else 0
+
+    def torweg_an(self, i, vm):
+        """Eine laufende VM ab jetzt ueber Tor: Router starten, tx-Umleitung in QEMU einbauen (QMP), dann .ID.tor fuer den Filter"""
+        w = self.wirt
+        f = self.tor_router(i, vm['n'])
+        if f:
+            return f
+        objekte = self.qmp(vm, ('qom-list', {'path': '/objects'}))
+        if objekte is None:
+            return 'Die VM antwortet nicht.'
+        if not any(o.get('name') == 'torweg' for o in objekte):
+            _, tab, tein, _ = self.tor_pfade(i, vm['n'])
+            for k, x in (('tor-ab', tab), ('tor-ein', tein)):
+                adr = {'type': 'inet', 'data': {'host': '127.0.0.1', 'port': x}} if x.isdigit() else {'type': 'unix', 'data': {'path': x}}
+                self.qmp(vm, ('chardev-add', {'id': k, 'backend': {'type': 'socket', 'data': {'addr': adr, 'server': True, 'wait': False}}}))
+            if self.qmp(vm, ('object-add', {'qom-type': 'filter-redirector', 'id': 'torweg', 'netdev': 'netz', 'queue': 'tx',
+                                            'outdev': 'tor-ab', 'indev': 'tor-ein', 'position': 'head'})) is None:
+                return 'QEMU kann die Umleitung nicht einbauen.'
+        self.tor_datei(i, vm['n'])
+        return None
+
+    def tor_datei(self, i, n):
+        lan, tab, tein, _ = self.tor_pfade(i, n)
+        with open(self.wirt.p(f'.{i}.tor'), 'w') as f:
+            json.dump({'gw': lan, 'ab': tab, 'ein': tein}, f)
+
+    def torweg_aus(self, i, vm):
+        """Wieder direkt: der Filter gibt die Pakete wieder QEMUs NAT, dann Umleitung raus und Router aus"""
+        try:
+            os.remove(self.wirt.p(f'.{i}.tor'))
+        except OSError:
+            pass
+        time.sleep(0.8)                       # der Filter sieht alle halbe Sekunde nach
+        self.qmp(vm, ('object-del', {'id': 'torweg'}), ('chardev-remove', {'id': 'tor-ab'}), ('chardev-remove', {'id': 'tor-ein'}))
+        self.tor_stopp(i)
+        return None
+
+    def tor(self, d):
+        """Die Seite (Internet-Fenster, Bearbeiten): VM ueber Tor oder direkt"""
+        i = str(d.get('id', ''))
+        vm = self.vms.get(i)
+        if not vm or not self.lebt(vm):
+            return {'fehler': 'Die VM ist aus. Die Wahl gilt beim nächsten Einschalten.'}
+        if vm.get('lv'):
+            return {'fehler': 'Diese VM betreibt der Virtual Machine Manager, ihr Netz macht er.'}
+        if vm.get('privat'):
+            return {'fehler': 'Privat surfen geht immer über Tor.'}
+        try:                                  # ihr Filter kann Tor erst, wenn ein Hilfsprogramm ab 13 ihn gestartet hat
+            with open(self.wirt.p(f'.{i}.sperre')) as f:
+                neu = len(json.load(f)) >= 7
+        except (OSError, ValueError):
+            neu = False
+        if not neu:
+            return {'fehler': 'Das geht bei dieser VM erst, wenn du sie einmal aus- und wieder einschaltest.'}
+        f = self.torweg_an(i, vm) if d.get('an') else self.torweg_aus(i, vm)
+        return {'fehler': f} if f else {'ok': bool(d.get('an'))}
 
     def lebt(self, vm):
         if vm.get('lv'):                      # libvirt weiss, ob sie laeuft
@@ -1717,12 +1944,15 @@ class Turbo:
         w = self.w(neu)
         self.lv_finden()
         with self.lock:
-            for i in [i for i, vm in self.vms.items() if not self.lebt(vm)]:
+            tot = [i for i, vm in self.vms.items() if not self.lebt(vm)]
+            for i in tot:
                 del self.vms[i]
+        for i in tot:                         # ihr Tor-Router hat nichts mehr zu tun
+            self.tor_stopp(i)
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
-                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''),
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
@@ -1737,14 +1967,15 @@ class Turbo:
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
-                'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
+                'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN + ROUTER else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
                            **({} if self.treiber() else {'virtio': TREIBER[2]})} if w.qemu else {},
                 'schnell': bool(self.eigenes()), 'karte': self.karte().get('name', ''),
                 'fassungen': {f[:-6]: open(w.p(f[:-6] + '.stand') if os.path.exists(w.p(f[:-6] + '.stand')) else w.p(f)).read().strip()
                               for f in os.listdir(w.ordner) if f.endswith('.basis')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'draht': [d.split('-')[1] for d in (os.listdir(w.p('basis')) if w.qemu and os.path.isdir(w.p('basis')) else [])
                           if '-' in d and os.path.exists(w.p('basis', d, 'draht'))],   # Grundplatten, deren dwm die Webseite steuern kann
-                'basen': {n: self.fassung(n) for n in BASEN if self.fassung(n)} if w.qemu else {}}
+                'basen': {n: self.fassung(n) for n in BASEN if self.fassung(n)} if w.qemu else {},
+                'torweg': bool(w.qemu and self.fassung('torweg'))}      # der Tor-Router liegt hier (sonst laden: torweg)
 
     def start_art(self):
         """Startet die Seite es selbst (Link glappa-hilfe://), startet es mit der Anmeldung, kann sie es beenden (nur vmnetz.py, nicht
@@ -1825,9 +2056,9 @@ class Turbo:
                     raise
                 z.update(teil=None, fertig=da[-1])
                 return
-            ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'treiber' if art == 'virtio' else 'iso', name)
+            ziel = self.wirt.p('basis' if art in BASEN + ROUTER else '' if art in FERTIG else 'treiber' if art == 'virtio' else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
-            if os.path.exists(ziel) or (self.fertig_da(art) if art in BASEN else art in FERTIG and self.eigenes()):
+            if os.path.exists(ziel) or (self.fertig_da(art) if art in BASEN + ROUTER else art in FERTIG and self.eigenes()):
                 z.update(teil=None, fertig=name)
                 return
             h, teil = hashlib.sha256(), ziel + '.teil'
@@ -2089,6 +2320,17 @@ class Turbo:
             if nic != 'aus':                    # abgeschottet: an diesen PC und andere VMs kommt sie nicht (FILTER), anonym nur ins Internet,
                 geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, ['10.0.2.4:445'] if smb else [],   # und dort mit
                                        ZITTERN if weg else 0)   # verwackeltem Takt
+            tor = bool(d.get('tor')) and nic != 'aus' and not weg   # alles ueber ihren Tor-Router (torweg_an), von Anfang an
+            if tor:
+                f = self.tor_router(i, n)
+                if f:
+                    return {'fehler': f, 'laden': 'torweg'}
+                geraete += self.tor_argumente(i, n)
+                self.tor_datei(i, n)
+            else:
+                if os.path.exists(w.p(f'.{i}.tor')):
+                    os.remove(w.p(f'.{i}.tor'))
+                self.tor_stopp(i)
             if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
                 geraete += ['-chardev', f'socket,id=zab,{lauscht("zab", 4100 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
                             '-chardev', f'socket,id=zauf,{lauscht("zauf", 4000 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
@@ -3736,7 +3978,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'werkzeug', 'libvirt', 'platten'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

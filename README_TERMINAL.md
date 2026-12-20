@@ -505,6 +505,21 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   WAN ist der normale Weg ueber den PC (und sein VPN). Die Seite erfaehrt beim Verbinden, was gilt (`torweg an|aus` auf
   `hallo`); aeltere Grundplatten antworten nicht, dann gibt es die Knoepfe nicht. Mint, Ubuntu, Debian und Windows
   haben keinen Draht dafuer, dort gibt es den Schalter nicht.
+- **Tor fuer jede schnelle VM** (Mint, Ubuntu, Debian, Windows, eigene ISOs; Glappa-Linux macht es selbst, s. o.): im
+  Internet-Fenster Tor/WAN, im Bearbeiten-Blatt unter Netzwerk „Weg ins Internet“ (gemerkt als `c.tor`, gilt sofort oder
+  beim naechsten Start). Das Hilfsprogramm (ab 13) startet dafuer je VM einen eigenen Tor-Router: eine winzige VM ohne Platte
+  (`_docker/glappa-torweg`, 26 MB, Release wie die Grundplatten, `torweg` in `FERTIG`, kommt erst beim ersten Mal). Er spielt
+  der VM QEMUs Netz mit denselben Adressen (10.0.2.2 Router mit QEMUs MAC, 10.0.2.3 DNS, DHCP per dnsmasq) und schickt
+  jedes TCP an Tors TransPort, DNS an seinen DNSPort, alles andere weist er ab; Tor selbst darf nur an oeffentliche
+  Adressen. Dazwischen steht der Filter der VM (`FILTER`, `torweg()`): gibt es `.ID.tor`, gehen ihre Pakete an den Router
+  (`-netdev stream`, Ziel-MAC auf seine umgeschrieben) statt an QEMUs NAT, und was der Router antwortet, gibt QEMU ihr ueber
+  einen zweiten `filter-redirector` auf `queue=tx` (im Betrieb per QMP eingebaut, `position=head`, damit der Zaehler den
+  Verkehr sieht). Darum braucht die VM nichts dafuer und merkt das Umschalten nicht, nur offene Verbindungen reissen ab.
+  Der Router liegt im Kaefig wie QEMU (`.ID.tor.lauf`), meldet „Bootstrapped NN%“ auf der seriellen Schnittstelle (Stand
+  `tor` je VM in `info`), und ein Waechter beendet ihn, sobald die VM aus ist. Mit Tor gehen offene Ports und der
+  gemeinsame Ordner nicht. VMs im Browser und aus dem Virtual Machine Manager haben keinen Filter davor, also keinen
+  Schalter. Getestet mit einem Alpine-ISO ohne alles: live umgeschaltet (IsTor true, Ping gesperrt, Adresse 10.0.2.15
+  blieb), zurueck auf WAN, und mit gemerktem Tor gestartet (DHCP schon vom Router).
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf

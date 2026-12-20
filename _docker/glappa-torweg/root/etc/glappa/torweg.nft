@@ -1,0 +1,32 @@
+# Der Tor-Router (init): was von der VM kommt (@LAN@), geht an Tor oder wird abgewiesen. Tor selbst darf ueber @WAN@ ins
+# Internet, aber nicht an private Adressen (dahinter laege der PC: QEMUs NAT macht 10.99.0.2 zu seinem 127.0.0.1).
+table inet torweg {
+	chain umlenken {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "@LAN@" udp dport 53 redirect to :9053
+		iifname "@LAN@" meta nfproto ipv4 meta l4proto tcp redirect to :9040
+	}
+	chain herein {
+		type filter hook input priority filter; policy drop;
+		iif lo accept
+		ct state established,related accept
+		iifname "@LAN@" tcp dport 9040 accept
+		iifname "@LAN@" udp dport { 67, 9053 } accept
+		iifname "@LAN@" icmp type echo-request accept
+		iifname "@LAN@" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, echo-request } accept
+		iifname "@LAN@" meta l4proto tcp reject with tcp reset
+		iifname "@LAN@" reject
+	}
+	chain weiter {
+		type filter hook forward priority filter; policy drop;
+		iifname "@LAN@" meta l4proto tcp reject with tcp reset
+		iifname "@LAN@" reject
+	}
+	chain hinaus {
+		type filter hook output priority filter; policy accept;
+		oifname "@WAN@" udp dport 67 accept
+		oifname "@WAN@" meta skuid != "tor" drop
+		oifname "@WAN@" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+		oifname "@WAN@" meta nfproto ipv6 drop
+	}
+}
