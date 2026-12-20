@@ -543,6 +543,29 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Getestet am 2026-12-20 mit einem eigenen harmlosen Testprogramm (Dateien, Registry samt Autostart, `cmd /c whoami`, DNS, HTTP,
   HTTPS): alles stand im Bericht, „Auffaellig“ nannte genau den Autostart; ein Lauf von 30 s dauert rund 3 min, der Bericht
   davon rund 100 s (Procmon als CSV, Sysmon lesen). Einrichten von Null: rund 20 min.
+- **Analyse-VM ab Hilfsprogramm 15** (die Seite verlangt 15, aeltere aktualisieren sich selbst; mit 12 blieb sie bei
+  „Downloading Windows analysis“ haengen, weil die Seite das Aktualisieren nicht verlangte und das alte Hilfsprogramm das
+  Windows-ISO nicht kannte; jetzt kommt nach 12 s ein Fehler statt ewigen Wartens). Getarnt wie ein selbst gebauter PC
+  (`tarnung()`, `tarn_argumente()`: SMBIOS/ACPI eines Bretts, SATA-SSD und DVD-Brenner mit echten Modellnamen, Intel-Netzkarte
+  mit Hersteller-MAC, VGA ohne virtio, CPU ohne Hypervisor-Bit, gewoehnlicher Rechner- und Benutzername, keine Gasttreiber);
+  der Agent spricht deshalb ueber QEMUs Netz (`guestfwd` 10.0.2.5:8080 → Anschluss `analyse` hinter dem Pfoertner) statt ueber
+  virtio. Netz normal ueber den PC, Tor zuschaltbar. Neue Analyse wie bei any.run: **Datei oder Link** (Adresse im Browser der
+  VM: Chrome, Edge oder Firefox, ueber eine Verknuepfung, die der Explorer oeffnet, also ohne Adminrechte), Startordner,
+  Befehlszeile, Dauer, Rechte, Maus wie von Hand; dann die Live-Ansicht im Fenster der VM (Prozessbaum mit Zaehlern, HTTP,
+  Verbindungen, DNS, Dateien, Urteil, „+60 s“, „Stopp“) und der Bericht mit Urteil, Verhalten (MITRE), VM-Erkennung, Datei
+  (PE-Kopf, Abschnitte, Importe), abgelegten Dateien mit SHA-256 und Defender-Meldungen. Verbindungen kommen aus Sysmon, sonst
+  aus Process Monitor („TCP Connect“), „Mehr“ zaehlt, was Sysmon je Ereignis aufgezeichnet hat. **Ausstatten** (Agent ab
+  Fassung 5, eigener Prozess, `ausstatten.log`): Chrome, Firefox, 7-Zip, VLC, Notepad++, Acrobat Reader, LibreOffice, je die
+  neueste vom Hersteller (sonst winget); die Benutzerkontensteuerung sagt von selbst Ja, SmartScreen, Smart App Control und
+  Safe Browsing aus, kein Sperrbildschirm, Bildschirm bleibt an, Updater aus. Dokumente gehen mit ihrem Programm auf (PDF im
+  Acrobat Reader, Office in LibreOffice, Archive in 7-Zip). Erst danach und nach 15 min Laufzeit nimmt die Wache den sauberen
+  Stand auf (vorher Esc, damit kein Startmenue offen bleibt). Als PC: **Zwischenablage** in beide Richtungen und **Dateien**
+  nach Downloads ueber den Agent (`/netz/turbo/ablage`, `DATEI`), ab 256 MB als CD. Analyse-VMs aus Hilfsprogramm 14 (Agent
+  ueber virtio) koennen das nicht mehr: Fehler A1 mit Knopf „Windows neu einrichten“ (`analyseneu`, das ISO bleibt). Falle:
+  was `Copy-Item` von der CD holt, ist schreibgeschuetzt, dann kann sich der Agent nicht erneuern, nicht einmal als
+  Administrator (das Einrichten und der Agent nehmen den Schutz jetzt ab; die Wache gibt nach 3 Versuchen auf). Getestet am
+  2026-12-20: Live-Ansicht und Bericht mit dem harmlosen Testprogramm, Agent-Update 4 → 5 mit Ausstatten, Zwischenablage mit
+  Umlauten in beide Richtungen, zwei gleichnamige Dateien nach Downloads.
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf

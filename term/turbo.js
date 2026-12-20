@@ -78,18 +78,32 @@ export const speicher = i => Math.max(2048, Math.min(8192, Math.floor(i.ram / 4 
 export const RAM = i => [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536].filter(v => v <= i.ram - 1024);
 export const BESCHLEUNIGT = { kvm: "KVM", get whpx() { return T("Windows-Hypervisor (WHPX)"); }, hvf: "Hypervisor.framework (HVF)", get tcg() { return T("ohne, nur nachgemacht (langsam)"); } };
 
-/* Das Betriebssystem auf den PC holen, falls es dort noch fehlt. art: mint, ubuntu, debian.
- * sag(text) bekommt den Fortschritt. Gibt den Dateinamen. */
+/* Das Betriebssystem auf den PC holen, falls es dort noch fehlt. art: mint, ubuntu, debian, windows-eval ...
+ * sag(text, anteil) bekommt den Fortschritt: Prozent, GB, Tempo und Restzeit, anteil von 0 bis 1 (null: noch unbekannt).
+ * Gibt den Dateinamen. Kennt das Hilfsprogramm art nicht (zu alt), kommt ein Fehler statt ewigen Wartens. */
 export async function hole(art, sag, gone) {
-	await schick("laden", { art });
+	const r = await schick("laden", { art });
+	const alt = T("Das kann dein Hilfsprogramm noch nicht laden, es ist zu alt. Es aktualisiert sich von selbst, sobald du „Neue VM“ öffnest; dort steht auch, wie es von Hand geht.");
+	if (r?.ok === false) throw new Error(alt);
+	const seit = Date.now(), proben = [];
 	for (;;) {
 		const i = await frag();
 		const z = i?.laden?.[art];
 		if (!i || gone()) return null;
 		if (z?.fehler) throw new Error(T("Laden ging nicht: ") + z.fehler);
 		if (z?.fertig) return z.fertig;
-		if (z && z.ganz) sag(T`${Math.round(z.teil / z.ganz * 100)} % (${(z.teil / 1e9).toFixed(1)} von ${(z.ganz / 1e9).toFixed(1)} GB)`);
-		else sag("…");
+		if (!z && Date.now() - seit > 12000) throw new Error(alt);
+		if (z?.pruefganz) sag(T`Prüft, was beim letzten Mal schon ankam … ${Math.round(z.pruefen / z.pruefganz * 100)} %`, z.pruefen / z.pruefganz);
+		else if (z?.ganz) {
+			/* Tempo ueber die letzten 15 Sekunden, daraus die Restzeit */
+			const jetzt = Date.now();
+			proben.push([jetzt, z.teil]);
+			while (proben.length > 2 && jetzt - proben[0][0] > 15000) proben.shift();
+			const [t0, n0] = proben[0], tempo = jetzt > t0 ? (z.teil - n0) / ((jetzt - t0) / 1000) : 0;
+			const rest = tempo > 0 ? (z.ganz - z.teil) / tempo : 0;
+			const gb = n => (n / 1e9).toFixed(1), noch = rest > 5400 ? T`noch etwa ${Math.round(rest / 3600)} h` : rest >= 90 ? T`noch etwa ${Math.round(rest / 60)} min` : rest > 0 ? T`noch etwa ${Math.max(5, Math.round(rest / 5) * 5)} s` : T("Restzeit wird gemessen …");
+			sag(T`${Math.floor(z.teil / z.ganz * 100)} % · ${gb(z.teil)} von ${gb(z.ganz)} GB` + (tempo > 0 ? ` · ${(tempo / 1e6).toFixed(1)} MB/s · ` + noch : ""), z.teil / z.ganz);
+		} else sag(T("Verbindet mit dem Server …"), null);
 		await new Promise(r => setTimeout(r, 1000));
 	}
 }
@@ -118,17 +132,24 @@ export function gib(id, file, nr, von, sag) {
 }
 /* Die Analyse-VM (vmturbo.py analyse_los): ein Programm hineingeben, es laeuft dort sekunden lang. Den Stand fragen (mit dem
  * Bericht, sobald er da ist), Bildschirmfotos aus dem Lauf als Adresse fuer <img> */
-export function probe(id, file, sekunden, sag) {
+export function probe(id, file, sekunden, sag, einstellungen = {}) {
 	return new Promise(ok => {
-		const x = new XMLHttpRequest();
-		x.open("POST", base + "probe?" + new URLSearchParams({ id, name: file.name, sekunden }));
+		const x = new XMLHttpRequest();   /* file null: eine Adresse (einstellungen.link), die der Browser in Windows oeffnet */
+		x.open("POST", base + "probe?" + new URLSearchParams({ id, name: file?.name || "", sekunden, ...einstellungen }));
 		x.upload.onprogress = e => e.lengthComputable && sag?.(Math.round(e.loaded / e.total * 100));
 		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { ok({ fehler: T("Das Hilfsprogramm kennt das noch nicht, hol dir die neue Fassung.") }); } };
 		x.onerror = () => ok({ fehler: T("Die Datei kam nicht an.") });
-		x.send(new Blob([file], { type: "text/plain" }));
+		x.send(file ? new Blob([file], { type: "text/plain" }) : "");
 	});
 }
-export const analyse = id => fetch(base + "analyse?" + new URLSearchParams({ id }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "nichts" }));
+/* Zwischenablage der Analyse-VM, ueber ihren Agent (sie hat keinen Gasttreiber dafuer): Text hinein, und was dort zuletzt kopiert
+ * wurde, wenn es neuer ist als n ({ n, text }) */
+export const ablagerein = (id, text) => schick("ablage", { id, text });
+export const kopiert = (id, n) => fetch(base + "ablage?" + new URLSearchParams({ id, n }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ n }));
+export const analyseneu = id => schick("analyseneu", { id });
+export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchParams({ id, ab }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "nichts" }));
+/* Waehrend es laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie "Stop" und "Add time" bei any.run */
+export const steuer = (id, was, sekunden) => schick("analysesteuer", { id, was, sekunden });
 export const analysebild = (id, nr, n) => fetch(base + "analysebild?" + new URLSearchParams({ id, nr, n })).then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
 /* Ihr Netzwerkkabel ziehen und wieder stecken */
 export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }
@@ -402,7 +423,11 @@ function ablage(box, r, on) {
 		feld.value = "";
 		r.focus();
 		text = text.replace(/\r\n?/g, "\n").slice(0, 300000);   /* QEMU nimmt hoechstens 1 MB */
-		if (text && text !== gleich) { gleich = text; r.clipboardPasteFrom(text); await warte(150); }   /* bis der Agent in der VM Bescheid weiss */
+		if (text && text !== gleich) {
+			gleich = text;
+			if (on.ablage) { const x = await on.ablage(text); if (x?.fehler) on.fehler?.(x.fehler); }   /* die Analyse-VM: ueber ihren Agent */
+			else { r.clipboardPasteFrom(text); await warte(150); }   /* bis der Agent in der VM Bescheid weiss */
+		}
 		if (n !== lauf) return;
 		const strg = [0xFFE3, "ControlLeft"], shift = [0xFFE1, "ShiftLeft"], v = [umschalt ? 0x56 : 0x76, "KeyV"];
 		r.sendKey(...strg, true);
@@ -446,7 +471,18 @@ function ablage(box, r, on) {
 	/* Auf dem PC weitergemacht: was dort kopiert wird, ist ab jetzt das Neuere */
 	const weg = () => { gedrueckt.clear(); offen = null; };
 	addEventListener("blur", weg);
-	r.addEventListener("disconnect", () => removeEventListener("blur", weg));
+	/* Die Analyse-VM meldet, was in ihr kopiert wurde, ueber ihren Agent (on.kopiert): nachsehen, solange ihr Bild zu sehen ist */
+	let kn = -1, kuhr = 0;
+	if (on.kopiert) kuhr = setInterval(async () => {
+		if (document.hidden || !box.isConnected || !box.offsetWidth) return;
+		const k = await on.kopiert(Math.max(kn, 0));
+		if (kn < 0) { kn = k.n || 0; return; }                    /* was vor dem Oeffnen kopiert war, ist nicht neu */
+		if (k.text == null || k.n <= kn) return;
+		kn = k.n;
+		offen = gleich = k.text.replace(/\r\n?/g, "\n");
+		if (box.contains(document.activeElement)) raus();
+	}, 1500);
+	r.addEventListener("disconnect", () => { removeEventListener("blur", weg); clearInterval(kuhr); });
 }
 /* Privat surfen: der Bildschirm hat die Form des Fensters, ist aber mindestens so gross, dass der Tor Browser darin
  * 1400 x 900 zeigen kann (seine Leisten, die Titelleiste und rand drumherum dazu). Auf genau diese Flaeche legt er die

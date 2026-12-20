@@ -603,3 +603,53 @@ table.bericht td:nth-child(2) { white-space: pre; word-break: normal; }
 .seiten.bericht h4 { margin: 12px 0 2px; }
 .seiten.bericht .bilder { display: flex; flex-wrap: wrap; gap: 6px; }
 .seiten.bericht .bilder img { width: 300px; border: 1px solid var(--g5, #1f5f3f); }
+/* ── Analyse-VM wie any.run (vm.js analysieren, liveansicht, bericht) ── */
+progress.laden { width: min(420px, 80%); height: 10px; margin: 6px 0; accent-color: var(--neon-green); }
+.neueanalyse { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; text-align: left; width: min(100%, 980px); }
+.neueanalyse .spalte { display: flex; flex-direction: column; gap: 10px; }
+.neueanalyse .kasten { border: 1px solid var(--g5); border-radius: 4px; padding: 8px 10px; background: var(--flaeche); }
+.neueanalyse .kasten h4 { margin: 0 0 6px; color: var(--neon-cyan); }
+.neueanalyse .zeile { display: grid; grid-template-columns: 9em 1fr; gap: 6px; align-items: center; margin-top: 6px; }
+.neueanalyse input:not([type]), .neueanalyse select { width: 100%; box-sizing: border-box; }
+.neueanalyse label.haken { display: block; margin: 3px 0; }
+.ablagefeld { display: grid; place-items: center; gap: 4px; min-height: 84px; padding: 10px; border: 1px dashed var(--neon-green); border-radius: 4px; cursor: pointer; text-align: center; }
+.ablagefeld.ueber, .ablagefeld:hover { background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
+.ablagefeld b { font-size: 16px; word-break: break-all; }
+.regler { display: flex; gap: 10px; align-items: center; }
+.regler input { flex: 1; accent-color: var(--neon-green); }
+button.gross { font-size: 16px; font-weight: bold; padding: 8px 22px; }
+.maschine.live { display: grid; grid-template-columns: minmax(0, 1fr) min(380px, 36%); grid-template-rows: minmax(0, 1fr) minmax(140px, 36%); }
+.maschine.live > .vnc { position: relative; grid-area: 1 / 1; width: auto; height: auto; min-height: 0; }
+.liverechts { grid-area: 1 / 2 / 3 / 3; display: flex; flex-direction: column; min-height: 0; overflow: hidden; font-size: 12px; background: var(--grund); border-left: 1px solid var(--g5); }
+.liveunten { grid-area: 2 / 1; display: flex; flex-direction: column; min-height: 0; font-size: 12px; background: var(--grund); border-top: 1px solid var(--g5); }
+.livehinweis { position: absolute; top: 6px; left: 32%; transform: translateX(-50%); z-index: 5; padding: 4px 12px; font-size: 12px; color: var(--neon-green); background: color-mix(in srgb, var(--grund) 85%, transparent); border: 1px solid var(--neon-green); border-radius: 4px; pointer-events: none; }
+.maschine.live { position: relative; }
+.livehinweis b { color: var(--neon-cyan); margin-right: 6px; }
+.liveurteil { padding: 4px; text-align: center; font-weight: bold; color: #000; background: var(--matt); }
+.liveurteil.u1 { background: var(--neon-green); } .liveurteil.u2 { background: #ff9d00; } .liveurteil.u3 { background: #ff3355; color: #fff; }
+.livekopf { padding: 6px 8px 2px; display: grid; } .livekopf b { font-size: 14px; color: var(--neon-cyan); word-break: break-all; } .livekopf small { color: var(--matt); word-break: break-all; }
+.livezeit { display: flex; gap: 6px; align-items: center; padding: 4px 8px; font-size: 14px; } .liveuhr { font-size: 18px; margin-right: auto; }
+button.stopp { color: #fff; background: #b0122e; border-color: #ff3355; }
+.livelast { display: flex; gap: 10px; padding: 2px 8px 6px; } .livelast span { flex: 1; } .livelast i { display: block; height: 4px; background: var(--g5); margin-top: 2px; } .livelast i i { height: 100%; background: var(--neon-green); width: 0; transition: width 0.5s; }
+.livereiter { display: flex; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--g5); flex: none; } .livereiter button { padding: 2px 8px; } .livereiter button.an { color: #000; background: var(--neon-green); }
+.livebaum, .livefunde { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 6px; }
+.livebaum .proz { display: grid; grid-template-columns: auto auto auto auto 1fr; gap: 0 5px; align-items: baseline; padding: 2px 4px; border-left: 3px solid var(--g5); margin: 2px 0; background: var(--flaeche); white-space: nowrap; }
+.livebaum .proz.eigen { border-left-color: var(--neon-pink); } .livebaum .proz.ende { opacity: 0.55; }
+.livebaum .tief { white-space: pre; color: var(--matt); } .livebaum .pid { color: var(--matt); } .livebaum .befehl { overflow: hidden; text-overflow: ellipsis; color: var(--matt); }
+.livebaum .zahlen { grid-column: 2 / -1; color: var(--matt); font-size: 11px; }
+.livebaum .marke { padding: 0 3px; font-size: 10px; color: #000; background: var(--neon-cyan); border-radius: 2px; } .livebaum .marke.★ { background: var(--neon-pink); }
+.liveknoepfe { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; } .liveknoepfe:empty { display: none; }
+.livetabellen { flex: 1; min-height: 0; overflow: auto; padding: 0 4px; }
+.livetabellen tr.gruen td:nth-child(3) { color: #000; background: #2bd47a; } .livetabellen tr.rot td:nth-child(3) { color: #fff; background: #c22a44; }
+.livetabellen tr.eigen td:first-child::before { content: "★ "; color: var(--neon-pink); }
+.livestatus { flex: none; padding: 3px 8px; border-top: 1px solid var(--g5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.livestatus b { padding: 0 6px; margin-right: 4px; color: #000; border-radius: 2px; } .livestatus b.s1 { background: var(--neon-cyan); } .livestatus b.s2 { background: #ff9d00; } .livestatus b.s3 { background: #ff3355; color: #fff; }
+p.nichts { color: var(--matt); }
+ul.verhalten { list-style: none; padding: 0; margin: 4px 0; } ul.verhalten li { padding: 3px 6px; margin: 2px 0; border-left: 3px solid var(--neon-cyan); background: var(--flaeche); }
+ul.verhalten li.s2 { border-left-color: #ff9d00; } ul.verhalten li.s3 { border-left-color: #ff3355; }
+ul.verhalten li b { color: var(--neon-cyan); } ul.verhalten li.s2 b { color: #ff9d00; } ul.verhalten li.s3 b { color: #ff3355; }
+ul.verhalten small.mitre { color: var(--matt); } ul.verhalten small.beleg { display: block; color: var(--matt); word-break: break-all; }
+p.urteil { padding: 6px 10px; font-size: 15px; color: #000; background: var(--neon-green); } p.urteil.u2 { background: #ff9d00; } p.urteil.u3 { background: #ff3355; color: #fff; }
+button.stopp:disabled { opacity: 0.35; cursor: default; }
+.neueanalyse .artwahl { margin: 0 0 8px; padding: 0; border: 0; }
+.neueanalyse input[type=url] { width: 100%; box-sizing: border-box; }
