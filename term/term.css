@@ -682,3 +682,6 @@ p.urteil { padding: 6px 10px; font-size: 15px; color: #000; background: var(--ne
 button.stopp:disabled { opacity: 0.35; cursor: default; }
 .neueanalyse .artwahl { margin: 0 0 8px; padding: 0; border: 0; }
 .neueanalyse input[type=url] { width: 100%; box-sizing: border-box; }
+/* Product Key (vm.js schluesselfeld): Ziffern gleich breit, die Gruppen gut zu lesen */
+input.schluessel { width: 100%; max-width: 32ch; box-sizing: border-box; font-family: 'Cascadia Mono', Consolas, Menlo, monospace; letter-spacing: 0.06em; }
+.neueanalyse .kasten ul { margin: 4px 0 8px; padding-left: 18px; } .neueanalyse .kasten li { margin: 2px 0; }

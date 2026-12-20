@@ -158,6 +158,8 @@ export const ruf = keys => schick("ruf", { keys });
 /* Die Listen (Stand, eigene Whitelist und Sperrliste) und Aenderungen daran: {was: "eigen", weiss, schwarz}, {was: "dazu", liste, eintrag}, {was: "neu"} */
 export const rufliste = () => fetch(base + "rufliste", { cache: "no-store" }).then(r => r.json()).catch(() => ({ fehler: T("Das Hilfsprogramm antwortet nicht.") }));
 export const rufaendern = daten => schick("rufliste", daten);
+/* Analyse-VM als Windows 11 Pro: {id, was: "neu", schluessel} vor dem ersten Start, {id, was: "aktivieren", schluessel?} spaeter */
+export const analysepro = daten => schick("analysepro", daten);
 export const analysebild = (id, nr, n) => fetch(base + "analysebild?" + new URLSearchParams({ id, nr, n })).then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
 /* Ihr Netzwerkkabel ziehen und wieder stecken */
 export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }

@@ -150,7 +150,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor", "edition"];
 const lv = c => c.os === "libvirt";           /* aus dem Virtual Machine Manager: libvirt betreibt sie */
 async function pcfrag() {
 	const i = await turbo.frag();
@@ -398,6 +398,8 @@ function menu(c) {
 	return [
 		[m ? T("Öffnen") : T("Einschalten"), () => open(c)],
 		...(systems[c.os].analyse && m?.rfb ? [[T("Datei oder Link analysieren …"), () => analysieren(m)], [T("Letzter Bericht"), () => bericht(m)]] : []),
+		...(c.edition === "pro" && m ? [[T("Windows-Lizenz …"), () => lizenzblatt(m)]] : []),
+		...(systems[c.os].analyse ? [[T("Windows neu einrichten …"), () => neueinrichten(c)]] : []),
 		...(systems[c.os].engine === "qemu" || lv(c) && m && !m.rfb ? [] : [[m ? T("Als PC benutzen (Vollbild)") : T("Als PC starten (Vollbild)"), () => pcmodus(c)]]),
 		[T("Bearbeiten …"), () => edit(c)],
 		...(m && m.home != null ? [[T`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
@@ -585,7 +587,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 16;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 17;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 15;                        /* die Analyse-VM, wie sie jetzt ist (getarnt, Agent ueber das Netz) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
@@ -1287,6 +1289,8 @@ function einrichtungstext(e, mb, seit) {
 	if (e.phase === "installiert" || e.phase === "startet" && seit < 1500)
 		return T`Schritt 2 von 3: Windows richtet sich ein (Neustarts, Konto, Werkzeuge) · bereit in etwa ${min(Math.max(14, 24 - seit / 60))} min`;
 	if (e.phase === "startet") return T("Windows startet …");
+	if (e.phase === "aktivieren") return e.versuche ? T`Schritt 3 von 3: aktiviert Windows mit deinem Schlüssel (Versuch ${e.versuche + 1} von 3, zuletzt: ${e.text || "?"})`
+		: T("Schritt 3 von 3: aktiviert Windows mit deinem Schlüssel …");
 	if (e.phase === "ausstatten") return e.was === "Agent" ? T("Bringt den Agent in Windows auf den neuen Stand …")
 		: e.pause ? T`Schritt 3 von 3: Programme installieren pausiert, solange eine Analyse läuft (${e.nr || "?"} von ${e.von || "?"})`
 		: e.rest ? T`Schritt 3 von 3: installiert Programme (${e.nr} von ${e.von}: ${e.was}) · noch etwa ${Math.max(1, Math.ceil(e.rest / 60))} min`
@@ -1381,7 +1385,7 @@ function analysieren(m, vorher) {
 				kasten(T("Netz"), netzL, torL, make("small", "", T("Zu jeder Adresse steht ihr Ruf (Whitelist, Sperrlisten) und ihr Land. "),
 					button(T("Whitelist und Sperrlisten …"), () => rufblatt(() => analysieren(m, artlink ? adresse.value : gewaehlt)), "leise")))),
 			make("div", "spalte",
-				kasten(T("System"), make("p", "", make("b", "", "Windows 11 Enterprise (64 Bit)")),
+				kasten(T("System"), make("p", "", make("b", "", c.edition === "pro" ? "Windows 11 Pro (64 Bit)" : "Windows 11 Enterprise Evaluation (64 Bit)")),
 					make("small", "", T("Getarnt als gewöhnlicher PC: Hersteller, BIOS, Platte, Netzkarte, Rechner- und Benutzername wie echt, keine VM-Treiber. Sucht das Programm trotzdem nach einer VM, steht das im Bericht."))),
 				kasten(T("Rechte"), rechte),
 				kasten(T("Wie ein Mensch"), mausL),
@@ -2158,9 +2162,8 @@ function choose() {
 		const geheim = karte("privat64", privat64, () => einrichten("privat64"), lade("privat64"));
 		for (const k of [erste, geheim]) k.classList.add("gross");
 		const fenster = karte("win64", win64, () => windows(), [winisos(i).length ? [T("ISO liegt bereit"), "da"] : [T("dein ISO"), "laedt"]]);
-		/* Platte wie die SSD, die sie spielt (500 GB, waechst erst mit dem Inhalt), normales Netz (Tor geht im Internet-Fenster) */
-		const sandbox = karte("winanalyse", winanalyse, () => createfast("winanalyse", null, {}, { hw: { firmware: "bios", tpm: false, bus: "sata" }, disk: 466 << 10 }),
-			[i.isos.some(f => f.startsWith("win11-enterprise-eval")) ? [T("ISO liegt bereit"), "da"] : [T("lädt einmal 7,9 GB von Microsoft"), "laedt"], [T("richtet sich in etwa 25 min ein"), "laedt"]]);
+		/* Erst die Wahl: Evaluation (laedt sich selbst) oder Pro mit eigenem Schluessel (analyseanlegen) */
+		const sandbox = karte("winanalyse", winanalyse, analyseanlegen, [[T("Evaluation oder Pro"), "da"], [T("richtet sich in etwa 25 min ein"), "laedt"]]);
 		/* Laeuft auf dem PC libvirt (Virtual Machine Manager), lassen sich dessen VMs uebernehmen */
 		const vmm = i.libvirt ? [karte("libvirt", libvirt, () => uebernehmen())] : [];
 		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim,
@@ -2453,6 +2456,9 @@ async function startturbo(m) {
 		if (gone()) return;
 	}
 	let iso = c.iso;
+	/* Pro: das eigene ISO muss da sein, die Evaluation passt nicht zu ihrer Antwortdatei (vmturbo.py analyse_antwort) */
+	if (c.edition === "pro" && !(iso && info.isos.includes(iso)) && !(info.platten?.[c.id] > 64))
+		throw new Error(T`Das ISO mit Windows 11 Pro (${iso || "?"}) liegt nicht mehr beim Hilfsprogramm. Leg die Analyse-VM neu an (Neue VM → Windows-Analyse → Pro).`);
 	if (sys.quelle && !(iso && info.isos.includes(iso)) && !(c.id in info.platten)) {
 		iso = await turbo.hole(sys.quelle, (p, a) => ladekarte(m, T`Lade ${sys.name} auf deinen PC, nur dieses eine Mal …`, p, a,
 			sys.analyse ? T("Danach richtet sich Windows ganz allein ein, etwa 25 Minuten. Wie weit es ist, steht dann oben im Fenster.") : ""), gone);
@@ -3408,10 +3414,10 @@ function createfast(os, iso, face = {}, neu = {}) {
 	 * "privat surfen" nach einer neuen Fassung der Bedingungen: nichts zu sehen, nur eine ausgeschaltete VM mehr) */
 	if (!zugestimmt()) return zustimmen(() => createfast(os, iso, face, neu));
 	const i = turbo.jetzt, s = systems[os];
-	const c = { id: newid(), name: newname(neu.name || (iso ? iso.replace(/\.(iso|img)$/i, "").slice(0, 24) : s.name)), os, disk: neu.disk || 64 << 10,
+	const c = { id: neu.id || newid(), name: newname(neu.name || (iso ? iso.replace(/\.(iso|img)$/i, "").slice(0, 24) : s.name)), os, disk: neu.disk || 64 << 10,
 		mem: neu.mem || s.mem || turbo.speicher(i), cpus: Math.min(neu.cpus || s.cpus || turbo.kerne(i), i.kerne), ...((neu.fluechtig ?? s.fluechtig) && { fluechtig: true }),
 		logo: iso ? face.logo || guess(iso) : s.logo, ...(iso && { iso }), ...(neu.bit && { bit: neu.bit }), ...(neu.geheim && { verschluesselt: true }),
-		...(neu.hw && Object.keys(neu.hw).length && { hw: neu.hw }), ...(neu.tor && { tor: true }) };
+		...(neu.hw && Object.keys(neu.hw).length && { hw: neu.hw }), ...(neu.tor && { tor: true }), ...(neu.edition && { edition: neu.edition }) };
 	if (neu.geheim) geheimnisse.set(c.id, neu.geheim);
 	if (neu.konto) erstkonto.set(c.id, neu.konto);
 	keep(c);
@@ -3613,6 +3619,128 @@ async function eigenes() {
 const winisos = i => (i?.isos || []).filter(n => (guess(n) === "windows" || /cccoma|cpba|ccsa|client(consumer|business)|x64fre/i.test(n)) && !ALTWIN.test(n) && /\.iso$/i.test(n));
 /* Windows 10 und 11: das ISO laedt man selbst bei Microsoft (die Seite darf es nicht verteilen), dann geht es weiter wie bei
  * einem eigenen System, nur mit allem, was Windows braucht (einrichten("win64")). */
+/* ── Die Analyse-VM anlegen: als Windows 11 Enterprise Evaluation (laedt sich selbst von Microsoft, ohne Schluessel, 90 Tage) oder
+ * als Windows 11 Pro mit eigenem Schluessel (das ISO laedt man selbst bei Microsoft; aktiviert wird, bevor der saubere Stand
+ * entsteht, vmturbo.py analysepro). Der Schluessel geht an das Hilfsprogramm und bleibt dort, die Seite merkt ihn sich nicht ── */
+const ANALYSE_NEU = { hw: { firmware: "bios", tpm: false, bus: "sata" }, disk: 466 << 10 };   /* wie die SSD, die sie spielt (500 GB, waechst erst mit dem Inhalt) */
+const PRO_AB = 17;                            /* so neu muss das Hilfsprogramm fuer Pro sein */
+/* Ein Feld fuer den Product Key: tippt man ihn ohne Striche, kommen sie von selbst */
+function schluesselfeld() {
+	const f = Object.assign(make("input", "schluessel"), { placeholder: "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", spellcheck: false, autocomplete: "off", maxLength: 29, ariaLabel: "Product Key" });
+	f.oninput = () => { f.value = (f.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 25).match(/.{1,5}/g) || []).join("-"); };
+	return f;
+}
+const SPRACHEN_ISO = /English|French|Spanish|Italian|Polish|Dutch|Turkish|Russian|Portuguese|Brazilian|Japanese|Chinese|Korean|Arabic|Czech|Swedish|Danish|Finnish|Norwegian|Hungarian|Greek|Romanian|Ukrainian|Hebrew|Thai|Bulgarian|Croatian|Estonian|Latvian|Lithuanian|Serbian|Slovak|Slovenian/i;
+/* Passt das ISO fuer Pro? null: ja, sonst warum nicht (am Namen und an der Groesse zu sehen) */
+function proiso(name, bytes) {
+	if (/eval|enterprise|ltsc|server/i.test(name)) return T("Das ist kein ISO mit Windows 11 Pro (Enterprise, Evaluation oder Server). Lade bei Microsoft „Windows 11 (multi-edition ISO)“.");
+	if (!/German|Deutsch/i.test(name) && SPRACHEN_ISO.test(name)) return T("Das ISO ist nicht auf Deutsch (am Namen zu sehen). Die Analyse-VM richtet sich auf Deutsch ein: lade bei Microsoft die Sprache „Deutsch“.");
+	if (bytes != null && bytes < 4e9) return T("Das ist zu klein für ein ISO mit Windows 11.");
+	return null;
+}
+function analyseanlegen() {
+	if (!zugestimmt()) return zustimmen(analyseanlegen);
+	const i = turbo.jetzt || {}, isos = i.isos || [];
+	const evalda = isos.some(f => f.startsWith("win11-enterprise-eval"));
+	const vorhanden = isos.filter(f => /\.iso$/i.test(f) && /win(dows)?[ _-]?11/i.test(f) && !proiso(f));
+	const kann = (i.werkzeuge || 0) >= PRO_AB;
+	const schluessel = schluesselfeld();
+	const isowahl = make("select", "");
+	isowahl.ariaLabel = T("ISO mit Windows 11");
+	for (const n of vorhanden) isowahl.append(Object.assign(make("option", "", n), { value: n }));
+	isowahl.append(Object.assign(make("option", "", T("ISO von diesem PC aussuchen …")), { value: "" }));
+	const datei = Object.assign(make("input", ""), { type: "file", accept: ".iso", hidden: true });
+	let gewaehlt = null;
+	isowahl.onchange = () => { if (!isowahl.value) datei.click(); };
+	datei.onchange = () => {
+		gewaehlt = datei.files[0] || gewaehlt;
+		if (!gewaehlt) return;
+		isowahl.querySelector("option.neu")?.remove();
+		isowahl.prepend(Object.assign(make("option", "neu", T`${gewaehlt.name} (kommt auf deinen PC)`), { value: "\u0000" }));
+		isowahl.value = "\u0000";
+	};
+	const msg = make("p", "msg", kann ? "" : T("Für Pro braucht es eine neuere Fassung des Hilfsprogramms (Neue VM, dort steht, wie es geht)."));
+	msg.setAttribute("role", "status");
+	const ms = Object.assign(make("a", "", "microsoft.com/software-download/windows11"), { href: "https://www.microsoft.com/de-de/software-download/windows11", target: "_blank", rel: "noopener" });
+	const pro = async () => {
+		const k = schluessel.value.trim(), datei = isowahl.value === "\u0000" ? gewaehlt : null, iso = datei ? null : isowahl.value;
+		if (!/^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$/.test(k)) return void (msg.textContent = T("Gib deinen Product Key ein: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"));
+		if (!datei && !iso) return void (msg.textContent = T("Such zuerst das ISO aus."));
+		const falsch = proiso(datei ? datei.name : iso, datei ? datei.size : null);
+		if (falsch) return void (msg.textContent = falsch);
+		const id = newid();
+		msg.textContent = T("Gibt den Schlüssel dem Hilfsprogramm …");
+		const r = await turbo.analysepro({ id, was: "neu", schluessel: k });
+		if (r.fehler) return void (msg.textContent = r.fehler);
+		let name = iso;
+		if (datei) {
+			try { name = await turbo.hochladen(datei, p => { msg.textContent = T`„${datei.name}“ kommt auf deinen PC … ${p}`; }); }
+			catch (e) { return void (msg.textContent = e.message); }
+		}
+		createfast("winanalyse", name, { logo: "windows" }, { ...ANALYSE_NEU, id, edition: "pro", name: "Windows-Analyse Pro" });
+	};
+	const kasten = (titel, ...k) => make("div", "kasten", make("h4", "", titel), ...k);
+	const liste = (...p) => make("ul", "", ...p.map(x => make("li", "", x)));
+	const zeile = (k, ...v) => make("div", "zeile", make("span", "", k), make("div", "", ...v));
+	sheet(T("WINDOWS-ANALYSE"), T("Welches Windows soll sie haben? Beide richten sich ganz allein ein (etwa 25 Minuten) und sind getarnt wie ein gewöhnlicher PC."),
+		make("div", "neueanalyse",
+			kasten(T("Windows 11 Enterprise Evaluation"),
+				liste(evalda ? T("das ISO liegt schon bereit") : T("lädt sich selbst von Microsoft (einmal 7,9 GB)"), T("ohne Schlüssel, kostet nichts"),
+					T("läuft 90 Tage, dann „⋮ → Windows neu einrichten“ (geht von selbst, etwa 25 Minuten)"),
+					T("Programme sehen „Evaluation“: manche Schadprogramme halten das für eine Sandbox")),
+				button(T("Evaluation anlegen"), () => createfast("winanalyse", null, {}, ANALYSE_NEU))),
+			kasten(T("Windows 11 Pro mit deinem Schlüssel"),
+				liste(T("kein Ablaufdatum, aktiviert wie ein gewöhnlicher PC"),
+					make("span", "", T("das ISO lädst du selbst: "), ms, T(" → „Windows 11 (multi-edition ISO für x64-Geräte)“, Sprache Deutsch")),
+					T("ein eigener Product Key nur für diese VM: Jede Installation braucht ihre Lizenz, auch in einer VM. Der Schlüssel deines PCs passt meist nicht (an seine Hardware gebunden)."),
+					make("b", "", T("In dieser VM läuft Schadsoftware, und Datendiebe lesen gern den Windows-Schlüssel aus: nimm keinen, den du anderswo brauchst."))),
+				zeile("Product Key", schluessel), zeile("ISO", isowahl, datei),
+				make("small", "", T("Der Schlüssel geht nur an das Hilfsprogramm auf deinem PC. Aktiviert wird, bevor sie sich den sauberen Stand merkt; über Tor klappt das manchmal nicht, dann unter ⋮ → „Windows-Lizenz …“ nochmal.")),
+				Object.assign(button(T("Pro anlegen"), pro), { disabled: !kann }))),
+		msg, button(T("Zurück"), choose, "leise"));
+}
+/* Die Analyse-VM frisch einrichten (abgelaufene Evaluation, verkorkstes Windows): ihr Windows samt sauberem Stand weg, beim
+ * Einschalten installiert es sich neu. Das ISO liegt schon da, bei Pro auch der Schluessel (vmturbo.py analyseneu) */
+async function neueinrichten(c) {
+	if (!confirm(T`„${c.name}“ neu einrichten? Ihr Windows samt sauberem Stand wird gelöscht, dann installiert es sich frisch (etwa 25 Minuten). Die Berichte bleiben.`)) return;
+	const m = on.get(c.id);
+	if (m) await halt(m);
+	let x = {};
+	for (let k = 0; k < 20; k++) {               /* QEMU braucht nach dem Ausschalten noch einen Moment */
+		x = await turbo.analyseneu(c.id);
+		if (!/läuft noch/.test(x.fehler || "")) break;
+		await new Promise(r => setTimeout(r, 2000));
+	}
+	if (x.fehler) return note(x.fehler);
+	c.tor = false;
+	keep(c);
+	open(c);
+}
+/* Die Lizenz einer Pro-Analyse-VM: Stand, was Windows dazu sagt, und nochmal aktivieren (auf Wunsch mit einem anderen Schluessel) */
+async function lizenzblatt(m) {
+	const c = m.c, info = await turbo.frag(true), l = info?.laufen?.[c.id]?.lizenz;
+	const schluessel = schluesselfeld(), msg = make("p", "msg", "");
+	msg.setAttribute("role", "status");
+	const stand = make("dd", "", ""), sagt = make("dd", "", ""), ende = make("dd", "", ""), wann = make("dd", "", "");
+	const zeige = l => {
+		stand.textContent = !l ? T("unbekannt (läuft sie?)") : l.aktiviert ? T("aktiviert ✓") : l.versuche ? T`nicht aktiviert (${l.versuche} Versuche)` : T("noch nicht aktiviert");
+		sagt.textContent = l?.text || "–";
+		ende.textContent = l?.ende || "–";
+		wann.textContent = l?.zeit ? new Date(l.zeit * 1000).toLocaleString(ort()) : "–";
+	};
+	zeige(l);
+	const los = async () => {
+		msg.textContent = T("Aktiviert … (bis zu zwei Minuten)");
+		const r = await turbo.analysepro({ id: c.id, was: "aktivieren", schluessel: schluessel.value.trim() });
+		if (r.fehler) return void (msg.textContent = r.fehler);
+		zeige(r.lizenz);
+		msg.textContent = r.lizenz?.aktiviert ? T("Aktiviert. Sie merkt sich den sauberen Stand gleich neu, aktiviert.") : T("Nicht aktiviert. Was Windows sagt, steht oben. Über Tor geht es manchmal nicht: schalte das Netz kurz auf WAN.");
+	};
+	sheet(T("WINDOWS-LIZENZ"), T`„${c.name}“ ist ein Windows 11 Pro mit deinem Schlüssel.`,
+		make("div", "vmdaten", make("dl", "", make("dt", "", T("Stand")), stand, make("dt", "", T("Windows sagt")), sagt, make("dt", "", T("Schlüssel")), ende, make("dt", "", T("Zuletzt versucht")), wann),
+			make("h4", "", T("Nochmal aktivieren")), make("small", "", T("Mit demselben Schlüssel, oder trag hier einen anderen ein. Klappt es, merkt sie sich den sauberen Stand neu.")), make("p", "", schluessel), msg),
+		Object.assign(button(T("Jetzt aktivieren"), los), { disabled: !info?.laufen?.[c.id] }), button(T("Zurück"), () => show(c.id), "leise"));
+}
 function windows() {
 	const i = schnell() ? turbo.jetzt : null;
 	if (!i) return anleitung();

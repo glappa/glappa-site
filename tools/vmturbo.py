@@ -71,7 +71,9 @@ WIN = sys.platform == 'win32'
 #    Zwischenablage und Dateien ueber den Agent (/netz/turbo/ablage), alte Analyse-VMs neu einrichten (A1, analyseneu)
 # 16 Analyse-VM: Fortschritt des Ausstattens mit Restzeit, "Nicht warten" (Ausstatten pausiert, vorlaeufiger sauberer Stand),
 #    Aufloesung folgt dem Fenster (bildgroesse, Agent BILD), invariante TSC mit festem Takt (tsc_hz), MSI still installieren
-WERKZEUGE = 16
+# 17 Ruf der Adressen (Ruf, /netz/turbo/ruf, rufliste), Analyse-VM auch als Windows 11 Pro mit eigenem Schluessel (analysepro,
+#    Agent AKTIVIEREN, aktiviert vor dem sauberen Stand)
+WERKZEUGE = 17
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -152,8 +154,10 @@ for %%d in (C D E F G H I J K L M) do (
 :fertig
 '''.replace('\n', '\r\n')
 # ── Die Windows-Analyse-VM (wie any.run): ein Windows 11, das sich ganz allein einrichtet und dann Programme ausfuehrt und
-# aufzeichnet, was sie tun (Turbo.analyse_los). Windows 11 Enterprise Evaluation von Microsoft (laeuft 90 Tage ohne Schluessel,
-# danach mit eigener Lizenz weiter oder neu aufsetzen), am 20.12.2026 ueber HTTPS von Microsoft geladen und gemessen.
+# aufzeichnet, was sie tun (Turbo.analyse_los). Windows 11 Enterprise Evaluation von Microsoft, am 20.12.2026 ueber HTTPS von
+# Microsoft geladen und gemessen: laeuft 90 Tage ohne Schluessel, danach neu einrichten (analyseneu). Mit einem Schluessel laesst
+# sich eine Evaluation NICHT aktivieren. Dafuer gibt es die Analyse-VM als Windows 11 Pro (PRO_SETUP, analysepro): das ISO laedt
+# man selbst bei Microsoft, der eigene Schluessel aktiviert sie, bevor der saubere Stand entsteht (aktivieren).
 WINDOWS_EVAL = ('win11-enterprise-eval-26h2-de.iso', 'd67c5606ab6ab3f2c7a7d3eb7c66387d03714427236fd5930e3734d50716d9df', 7900,
                 'https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_de-de.iso')
 # Werkzeuge von Microsoft (Sysinternals), holt das Hilfsprogramm beim Einrichten und legt sie auf die Antwort-CD
@@ -264,10 +268,9 @@ ANALYSE_ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
         </Disk>
       </DiskConfiguration>
       <ImageInstall><OSImage>
-        <InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/INDEX</Key><Value>1</Value></MetaData></InstallFrom>
-        <InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
+        {abbild}<InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
       </OSImage></ImageInstall>
-      <UserData><AcceptEula>true</AcceptEula><FullName>{voll}</FullName><Organization></Organization></UserData>
+      <UserData>{schluessel}<AcceptEula>true</AcceptEula><FullName>{voll}</FullName><Organization></Organization></UserData>
       <RunSynchronous>{befehle}
       </RunSynchronous>
     </component>
@@ -302,6 +305,19 @@ ANALYSE_ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
   </settings>
 </unattend>
 '''
+# Windows 11 Pro aus dem ISO von Microsoft (alle Editionen darin): der allgemeine Installationsschluessel von Microsoft fuer Pro
+# waehlt die Edition (er installiert, aktiviert aber nicht). Der eigene Schluessel kommt erst danach, ueber den Agent (AKTIVIEREN):
+# so steht er nicht in der Antwortdatei, die Windows sich merkt
+PRO_SETUP = 'VK7JG-NPHTM-C97JM-9MPGT-3V66T'
+
+
+def analyse_antwort(befehle, tarn, pro):
+    """Die Antwortdatei der Analyse-VM: Evaluation (ein Abbild, ohne Schluessel) oder Pro (die Edition waehlt der Schluessel)"""
+    return ANALYSE_ANTWORT.format(befehle=befehle, rechner=tarn['rechner'], name=tarn['name'], voll=tarn['voll'],
+                                  abbild='' if pro else '<InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/INDEX</Key><Value>1</Value></MetaData></InstallFrom>\n        ',
+                                  schluessel=f'<ProductKey><Key>{PRO_SETUP}</Key><WillShowUI>OnError</WillShowUI></ProductKey>' if pro else '')
+
+
 ANALYSE_EINRICHTEN = r'''# Glappa-Analyse: richtet die Windows-Analyse-VM einmal ein, bei der ersten Anmeldung (FirstLogonCommands der Antwort-CD).
 # Getarnt (tools/vmturbo.py, tarnung): Sysmon heisst hier DiagMon (Treiber DiagDrv), Process Monitor pmlog, der Agent ist die
 # Aufgabe "Wartung" in C:\ProgramData\Wartung. Dazu, was ein benutzter PC hat: Dokumente, Bilder, Downloads, zuletzt geoeffnete
@@ -404,7 +420,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 9
+$Fassung = 10
 $Ausstattung = 2                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -1109,6 +1125,25 @@ while ($true) {
                 continue
             }
             if ($z -eq 'PAUSE') { Set-Content -Path "$Ordner\ausstatten.pause" -Value 1; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }   # eine Analyse will nicht warten
+            if ($z -like 'AKTIVIEREN*') {         # Windows mit dem eigenen Schluessel aktivieren (Pro). Antwort: AKTIV <1 aktiviert, sonst 0> <Text>
+                $k = $z.Substring(10).Trim()
+                $win = "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL"
+                try {
+                    if ($k) {
+                        $dienst = Get-CimInstance SoftwareLicensingService
+                        Invoke-CimMethod -InputObject $dienst -MethodName InstallProductKey -Arguments @{ ProductKey = $k } -ErrorAction Stop | Out-Null
+                        Invoke-CimMethod -InputObject $dienst -MethodName RefreshLicenseStatus -ErrorAction SilentlyContinue | Out-Null
+                    }
+                    $l = Get-CimInstance SoftwareLicensingProduct -Filter $win | Select-Object -First 1
+                    if ($l -and $l.LicenseStatus -ne 1) { Invoke-CimMethod -InputObject $l -MethodName Activate -ErrorAction Stop | Out-Null }
+                    $l = Get-CimInstance SoftwareLicensingProduct -Filter $win | Select-Object -First 1
+                    $t = "$([int]($l.LicenseStatus -eq 1)) $($l.Name) ($($l.LicenseStatus))"
+                } catch {
+                    $t = "0 Fehler 0x{0:X8}: {1}" -f $_.Exception.HResult, $_.Exception.Message
+                }
+                Zeile ('AKTIV ' + ($t -replace '\s+', ' '))
+                continue
+            }
             if ($z -eq 'WEITER') { Remove-Item "$Ordner\ausstatten.pause" -ErrorAction SilentlyContinue; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }
             if ($z -eq 'AGENT') {                 # eine neue Fassung von mir: speichern, neu starten, dieser hier geht
                 $neu = Base64Lesen
@@ -3844,7 +3879,7 @@ class Turbo:
             raise OSError(werkzeuge)
         befehle = ''.join(f'\n        <RunSynchronousCommand wcm:action="add"><Order>{n}</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f</Path>'
                           '</RunSynchronousCommand>' for n, k in enumerate(('BypassTPMCheck', 'BypassSecureBootCheck', 'BypassRAMCheck', 'BypassCPUCheck'), 1))
-        teile = {'autounattend.xml': ANALYSE_ANTWORT.format(befehle=befehle, rechner=tarn['rechner'], name=tarn['name'], voll=tarn['voll']),
+        teile = {'autounattend.xml': analyse_antwort(befehle, tarn, bool(self.pro_lesen(i))),
                  'einrichten.ps1': ANALYSE_EINRICHTEN, 'wartung.ps1': ANALYSE_AGENT, 'regeln.xml': ANALYSE_SYSMON}
         dateien = []
         for name, text in teile.items():
@@ -3916,6 +3951,113 @@ class Turbo:
         finally:
             dr.schloss.release()
 
+    # ── Analyse-VM als Windows 11 Pro: der eigene Schluessel liegt nur hier (.ID.pro), die Seite sieht ihn nicht wieder ──
+    def pro_lesen(self, i):
+        try:
+            with open(self.wirt.p(f'.{i}.pro'), encoding='utf-8') as f:
+                p = json.load(f)
+            return p if isinstance(p, dict) and p.get('schluessel') else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def pro_schreiben(self, i, p):
+        """Nur fuer den eigenen Benutzer lesbar (wie datei()): unter Windows legt WSL sie an, dort gelten die Rechte"""
+        w, text = self.wirt, json.dumps(p).encode()
+        if w.wsl:
+            r = subprocess.run(w.cmd(['sh', '-c', 'umask 077; cat > "$1.neu" && mv -f "$1.neu" "$1"', 'sh', w.q(f'.{i}.pro')]), input=text, capture_output=True,
+                               timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
+            if r.returncode:
+                raise OSError('Den Schlüssel konnte das Hilfsprogramm nicht speichern: ' + r.stderr.decode('utf-8', 'replace')[:200])
+            return
+        z = w.p(f'.{i}.pro')
+        with os.fdopen(os.open(z + '.neu', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f:
+            f.write(text)
+        os.replace(z + '.neu', z)
+
+    def lizenz(self, i):
+        """Fuer die Seite: ist die Pro-VM aktiviert, und was Windows dazu sagt (ohne den Schluessel). None: eine Evaluation"""
+        p = self.pro_lesen(i)
+        return p and {'aktiviert': bool(p.get('aktiviert')), 'text': p.get('text', ''), 'versuche': p.get('versuche', 0), 'zeit': p.get('zeit', 0),
+                      'ende': '…' + p['schluessel'][-5:]}
+
+    def aktivieren(self, i, d):
+        """Den eigenen Schluessel in Windows setzen und aktivieren (Agent AKTIVIEREN). d: der Draht zum Agent, sein Schloss haelt man.
+        Merkt sich das Ergebnis in .ID.pro"""
+        p = self.pro_lesen(i)
+        if not p:
+            return None
+        d.senden(f'AKTIVIEREN {p["schluessel"]}\n'.encode())
+        text, ok, ende = 'Windows antwortet nicht.', False, time.time() + 150
+        while (rest := ende - time.time()) > 0:
+            z = d.zeile(rest)
+            if z and z.startswith(b'AKTIV '):
+                st, _, text = z[6:].decode('utf-8', 'replace').strip().partition(' ')
+                ok = st == '1'
+                break
+        p.update(aktiviert=ok, text=text[:240], zeit=time.time(), versuche=0 if ok else p.get('versuche', 0) + 1)
+        self.pro_schreiben(i, p)
+        return p
+
+    def pro_warten(self, i, vm, d, lz):
+        """Vor dem sauberen Stand (Wache): eine Pro-VM erst aktivieren, bis zu dreimal im Abstand von zwei Minuten (ueber Tor geht
+        es manchmal nicht). True: noch nicht aufnehmen"""
+        p = self.pro_lesen(i)
+        if not p or p.get('aktiviert') or p.get('versuche', 0) >= 3:
+            return False
+        vm['einrichtung'] = {'phase': 'aktivieren', 'laufzeit': lz, 'text': p.get('text', ''), 'versuche': p.get('versuche', 0)}
+        if time.time() - p.get('zeit', 0) >= 120:
+            p = self.aktivieren(i, d)
+            vm['einrichtung'].update(text=p.get('text', ''), versuche=p.get('versuche', 0))
+        return True
+
+    def analysepro(self, d):
+        """Analyse-VM als Windows 11 Pro. was neu: den Schluessel fuer eine neue VM merken (vor dem ersten Start). was aktivieren:
+        jetzt (wieder) aktivieren, auf Wunsch mit einem anderen Schluessel; klappt es, nimmt sie den sauberen Stand neu auf"""
+        i = str(d.get('id', ''))
+        schluessel = re.sub(r'\s', '', str(d.get('schluessel', ''))).upper()
+        if not re.fullmatch(r'[a-z0-9]{1,16}', i):
+            return {'fehler': 'Falsche Kennung'}
+        if schluessel and not re.fullmatch(r'[A-Z0-9]{5}(-[A-Z0-9]{5}){4}', schluessel):
+            return {'fehler': 'Ein Product Key sieht so aus: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX'}
+        if schluessel == PRO_SETUP:
+            return {'fehler': 'Das ist der allgemeine Installationsschlüssel von Microsoft: er aktiviert nicht. Nimm deinen eigenen.'}
+        self.w()
+        if d.get('was') == 'neu':
+            if not schluessel:
+                return {'fehler': 'Ohne Schlüssel geht es nicht.'}
+            try:
+                self.pro_schreiben(i, {'schluessel': schluessel, 'aktiviert': False, 'versuche': 0, 'zeit': 0})
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return {'fehler': str(e)[:200]}
+            return {'ok': True}
+        p, vm = self.pro_lesen(i), self.vms.get(i)
+        if not p:
+            return {'fehler': 'Diese Analyse-VM ist keine Pro-VM.'}
+        if not vm or not self.lebt(vm) or not vm.get('analyse'):
+            return {'fehler': 'Dafür muss sie laufen.'}
+        if self.analysen.get(i, {}).get('stand') == 'laeuft':
+            return {'fehler': 'Gerade läuft eine Analyse: danach.'}
+        if schluessel and schluessel != p['schluessel']:
+            p.update(schluessel=schluessel, aktiviert=False, versuche=0)
+            self.pro_schreiben(i, p)
+        dr = vm.setdefault('draht', AgentDraht(self, vm))
+        if not dr.schloss.acquire(timeout=20):
+            return {'fehler': 'Windows ist gerade beschäftigt, gleich nochmal.'}
+        try:
+            if not dr.ping(10):
+                return {'fehler': 'Der Agent in Windows antwortet nicht (startet sie noch?).'}
+            p = self.aktivieren(i, dr)
+        except OSError as e:
+            return {'fehler': str(e)[:200]}
+        finally:
+            dr.schloss.release()
+        if p.get('aktiviert'):                 # der saubere Stand war noch nicht aktiviert: die Wache nimmt ihn neu auf
+            try:
+                os.remove(self.wirt.p(f'.{i}.sauber'))
+            except OSError:
+                pass
+        return {'ok': True, 'lizenz': self.lizenz(i)}
+
     def bild_senden(self, vm, d):
         """Die Aufloesung, die zum Fenster auf der Seite passt (bildgroesse), an Windows (Agent: BILD). Die Antwort liest, wer
         gerade liest (sie wird uebergangen)"""
@@ -3976,6 +4118,9 @@ class Turbo:
                 os.remove(self.wirt.p(f))
             except OSError:
                 pass
+        if p := self.pro_lesen(i):             # Pro: der Schluessel bleibt, das frische Windows wird wieder aktiviert
+            p.update(aktiviert=False, versuche=0, zeit=0, text='')
+            self.pro_schreiben(i, p)
         return {'ok': 'neu'}
 
     def analyse_bild(self, i, nr, n):
@@ -4133,6 +4278,8 @@ class Turbo:
                 if self.sauber_passt(i, vm):
                     vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
                 elif lz >= TARN_LAUFZEIT:
+                    if self.pro_warten(i, vm, d, lz):      # Pro: erst aktiviert, dann der saubere Stand (der bleibt so)
+                        continue
                     self.sauber_aufnehmen(i, vm, d)
                     vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
                 else:
@@ -4219,6 +4366,10 @@ class Turbo:
                         time.sleep(5)
                         fassung, lz, zustand = agent(a['schritt'])
                     a['wartet'] = None
+                    p = self.pro_lesen(i)
+                    if p and not p.get('aktiviert') and p.get('versuche', 0) < 3:
+                        schritt('Aktiviert Windows mit deinem Schlüssel …')
+                        self.aktivieren(i, d)
                     schritt('Merkt sich den sauberen Stand (nur beim ersten Mal) …')
                     self.sauber_aufnehmen(i, vm, d, vorlaeufig=lz < TARN_LAUFZEIT)
                 else:
@@ -4401,7 +4552,7 @@ class Turbo:
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')),
-                               **({'einrichtung': vm.get('einrichtung')} if vm.get('analyse') else {}),
+                               **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i)} if vm.get('analyse') else {}),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
@@ -5761,7 +5912,8 @@ class Turbo:
         shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
         shutil.rmtree(self.wirt.p(f'.{i}.lauf'), ignore_errors=True)     # ihre Sockets (Kaefig)
         for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.relais', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
-                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
+                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.tarn',
+                  f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
             except OSError:
@@ -6580,7 +6732,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'analysepro'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:
