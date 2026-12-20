@@ -50,7 +50,7 @@ welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kern
 QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket. Die VM selbst kommt
 da nicht hin: ihr Netz geht durch einen Filter (FILTER, abschotten()), der diesen PC, die anderen VMs und das, was
 QEMUs NAT unter 10.0.2.2 auf 127.0.0.1 umlenkt, sperrt. Im Bearbeiten-Blatt (hw.lan) auch das lokale Netz."""
-import base64, gzip, hashlib, http.client, json, os, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zlib
+import base64, gzip, hashlib, http.client, io, json, os, queue, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, zipfile, zlib
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_text
 
@@ -64,7 +64,8 @@ WIN = sys.platform == 'win32'
 # 11 startet nach dem Aktualisieren auch unter Windows wirklich neu (neu_starten), ein neues loest ein aelteres laufendes ab
 # 12 holt eine neuere veroeffentlichte Grundplatte (FERTIG) beim Start einer VM im Hintergrund, der naechste Start zieht um
 # 13 Tor fuer jede VM: eigener Tor-Router daneben (torweg_an), im Betrieb umschaltbar (/netz/turbo/tor), auch beim Start (tor)
-WERKZEUGE = 13
+# 14 Windows-Analyse-VM (wie any.run): richtet sich allein ein, fuehrt Programme aus und berichtet (analyse_los, /netz/turbo/probe)
+WERKZEUGE = 14
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -144,6 +145,305 @@ for %%d in (C D E F G H I J K L M) do (
 )
 :fertig
 '''.replace('\n', '\r\n')
+# ── Die Windows-Analyse-VM (wie any.run): ein Windows 11, das sich ganz allein einrichtet und dann Programme ausfuehrt und
+# aufzeichnet, was sie tun (Turbo.analyse_los). Windows 11 Enterprise Evaluation von Microsoft (laeuft 90 Tage ohne Schluessel,
+# danach mit eigener Lizenz weiter oder neu aufsetzen), am 20.12.2026 ueber HTTPS von Microsoft geladen und gemessen.
+WINDOWS_EVAL = ('win11-enterprise-eval-26h2-de.iso', 'd67c5606ab6ab3f2c7a7d3eb7c66387d03714427236fd5930e3734d50716d9df', 7900,
+                'https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_de-de.iso')
+# Werkzeuge von Microsoft (Sysinternals), holt das Hilfsprogramm beim Einrichten und legt sie auf die Antwort-CD
+ANALYSE_WERKZEUGE = (('https://download.sysinternals.com/files/Sysmon.zip', 'Sysmon64.exe'),
+                     ('https://download.sysinternals.com/files/ProcessMonitor.zip', 'Procmon64.exe'))
+# Die Antwortdatei der Analyse-VM: alles beantwortet (Deutsch, Platte ganz, Edition 1, lokales Konto "Analyse" ohne Passwort,
+# angemeldet), BIOS statt UEFI und ohne TPM (dann gehen Schnappschuesse mit Arbeitsspeicher, also schnelles Zuruecksetzen). Die
+# Platte haengt an SATA: das Setup braucht dafuer keinen Treiber. Treiber schon im Setup (PnpCustomizationsWinPE, offlineServicing)
+# liessen das neue Setup von Windows 11 26H2 mit 0x80070103 - 0x40031 abbrechen. Die virtio-Treiber (Netz, Anschluss des Agents)
+# kommen in specialize (pnputil) und am Ende (SetupComplete). Bei der ersten Anmeldung laeuft ANALYSE_EINRICHTEN von der CD.
+ANALYSE_ANTWORT = '''<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <SetupUILanguage><UILanguage>de-DE</UILanguage></SetupUILanguage>
+      <InputLocale>0407:00000407</InputLocale><SystemLocale>de-DE</SystemLocale><UILanguage>de-DE</UILanguage><UserLocale>de-DE</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <DiskConfiguration>
+        <Disk wcm:action="add">
+          <DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk>
+          <CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions>
+          <ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Active>true</Active><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
+      <ImageInstall><OSImage>
+        <InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/INDEX</Key><Value>1</Value></MetaData></InstallFrom>
+        <InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
+      </OSImage></ImageInstall>
+      <UserData><AcceptEula>true</AcceptEula><FullName>Analyse</FullName><Organization>Glappa</Organization></UserData>
+      <RunSynchronous>{befehle}
+      </RunSynchronous>
+    </component>
+  </settings>
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>cmd /c for %d in (C D E F G H I J K) do @for %n in (NetKVM Balloon vioserial viorng vioinput pvpanic qemufwcfg viogpudo) do @for %v in (w10 w11) do @if exist %d:\\%n\\%v\\amd64 pnputil /add-driver %d:\\%n\\%v\\amd64\\*.inf /install</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c mkdir %WINDIR%\\Setup\\Scripts 2&gt;nul &amp; for %d in (C D E F G H I J K) do @if exist %d:\\glappa-treiber.cmd copy /y %d:\\glappa-treiber.cmd %WINDIR%\\Setup\\Scripts\\SetupComplete.cmd</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>3</Order><Path>reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <ComputerName>ANALYSE-PC</ComputerName><TimeZone>W. Europe Standard Time</TimeZone>
+    </component>
+  </settings>
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <InputLocale>0407:00000407</InputLocale><SystemLocale>de-DE</SystemLocale><UILanguage>de-DE</UILanguage><UserLocale>de-DE</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><HideLocalAccountScreen>true</HideLocalAccountScreen><ProtectYourPC>3</ProtectYourPC>
+      </OOBE>
+      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add">
+        <Name>Analyse</Name><DisplayName>Analyse</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password>
+      </LocalAccount></LocalAccounts></UserAccounts>
+      <AutoLogon><Enabled>true</Enabled><Username>Analyse</Username><Password><Value></Value><PlainText>true</PlainText></Password><LogonCount>9999999</LogonCount></AutoLogon>
+      <FirstLogonCommands>
+        <SynchronousCommand wcm:action="add"><Order>1</Order><CommandLine>cmd /c for %d in (D E F G H I J K) do @if exist %d:\\glappa-einrichten.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %d:\\glappa-einrichten.ps1</CommandLine><RequiresUserInput>false</RequiresUserInput></SynchronousCommand>
+      </FirstLogonCommands>
+    </component>
+  </settings>
+</unattend>
+'''
+ANALYSE_EINRICHTEN = r'''# Glappa-Analyse: richtet die Windows-Analyse-VM einmal ein, bei der ersten Anmeldung (FirstLogonCommands der Antwort-CD).
+# Kopiert Sysmon, Process Monitor und den Agent von der CD nach C:\Glappa, installiert Sysmon mit den Regeln (alles
+# aufzeichnen, gefiltert wird im Bericht), macht Platz im Ereignisprotokoll, laesst Windows Defender keine Proben an
+# Microsoft schicken und die Probenordner in Ruhe, schaltet Windows Update und den Ruhezustand ab und startet den Agent.
+$ErrorActionPreference = 'Continue'
+$cd = (Get-PSDrive -PSProvider FileSystem | Where-Object { Test-Path "$($_.Root)glappa-agent.ps1" } | Select-Object -First 1).Root
+$o = 'C:\Glappa'
+New-Item -ItemType Directory -Force -Path $o, 'C:\Analyse' | Out-Null
+Start-Transcript -Path "$o\einrichten.log" -Append | Out-Null
+foreach ($f in 'Sysmon64.exe', 'Procmon64.exe', 'glappa-agent.ps1', 'glappa-sysmon.xml') { Copy-Item "$cd$f" $o -Force }
+& "$o\Sysmon64.exe" -accepteula -i "$o\glappa-sysmon.xml"
+wevtutil sl Microsoft-Windows-Sysmon/Operational /ms:1073741824
+# Defender: keine Proben an Microsoft, die Probenordner nicht anfassen. Echtzeitschutz aus, soweit Windows das zulaesst
+# (mit Manipulationsschutz nicht: dann bleibt er an, und der Bericht zeigt, was Defender getan hat).
+try { Set-MpPreference -SubmitSamplesConsent 2 -MAPSReporting 0 -ErrorAction Stop } catch { }
+try { Add-MpPreference -ExclusionPath 'C:\Analyse', $o -ErrorAction Stop } catch { }
+try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch { }
+# Kein Windows Update (es holte Gigabytes, auch ueber Tor), kein Ruhezustand, kein Bildschirmschoner
+foreach ($s in 'wuauserv', 'UsoSvc', 'WaaSMedicSvc') { Stop-Service $s -Force -ErrorAction SilentlyContinue; Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue }
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name NoAutoUpdate -Value 1 -Type DWord
+powercfg /change standby-timeout-ac 0; powercfg /change monitor-timeout-ac 0; powercfg /hibernate off
+# Dateiendungen zeigen (wie in einer Sandbox ueblich)
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name HideFileExt -Value 0
+# Der Agent: bei jeder Anmeldung, mit vollen Rechten (Procmon braucht seinen Treiber, Sysmon-Protokoll leeren)
+$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $o\glappa-agent.ps1"
+$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$e = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'Glappa-Analyse' -Action $a -Trigger $t -Settings $e -RunLevel Highest -User $env:USERNAME -Force | Out-Null
+Stop-Transcript | Out-Null
+Start-ScheduledTask -TaskName 'Glappa-Analyse'
+'''
+ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools/vmturbo.py, Turbo.analyse). Er laeuft bei der Anmeldung als
+# Administrator (Aufgabe "Glappa-Analyse") und spricht ueber den virtio-Anschluss glappa.analyse mit dem Hilfsprogramm,
+# zeilenweise:
+#   herein: PING | ZEIT <unix> | PROBE <name> <sekunden>, dann die Datei in Base64-Zeilen, dann ENDE
+#           AGENT, dann eine neue Fassung dieses Skripts in Base64-Zeilen, dann ENDE: er ersetzt sich und startet neu
+#   hinaus: BEREIT <fassung> | PONG <fassung> | SCHRITT <text> | BERICHT, dann der Bericht (JSON) in Base64-Zeilen, dann ENDE |
+#           FEHLER <text>
+# Der Bericht: alles, was das Programm und die Prozesse, die es gestartet hat, getan haben, aus Sysmon (Prozesse, Dateien,
+# Registry, Verbindungen, DNS, Eingriffe in andere Prozesse) und Process Monitor (jeder Aufruf ans System). Danach setzt das
+# Hilfsprogramm die VM auf ihren sauberen Stand zurueck (Schnappschuss "sauber").
+$ErrorActionPreference = 'Continue'
+$Fassung = 2
+$Ordner = 'C:\Glappa'
+$Proben = 'C:\Analyse'
+New-Item -ItemType Directory -Force -Path $Proben | Out-Null
+
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class GlappaAnschluss {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string name, uint zugriff, uint teilen, IntPtr sa, uint art, uint flags, IntPtr vorlage);
+    public static FileStream Auf(string name) {
+        SafeFileHandle h = CreateFile(name, 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h.IsInvalid) return null;
+        return new FileStream(h, FileAccess.ReadWrite, 1, false);
+    }
+}
+"@
+
+$script:Strom = $null
+function Zeile([string]$t) {
+    $b = [Text.Encoding]::UTF8.GetBytes($t + "`n")
+    $script:Strom.Write($b, 0, $b.Length); $script:Strom.Flush()
+}
+function Lies {
+    $buf = New-Object System.Collections.Generic.List[byte]
+    while ($true) {
+        # Ist das Hilfsprogramm nicht verbunden, meldet der Anschluss einen Fehler (1450): dann einfach weiter warten
+        try { $x = $script:Strom.ReadByte() } catch { Start-Sleep -Milliseconds 500; continue }
+        if ($x -lt 0) { if ($buf.Count) { break }; Start-Sleep -Milliseconds 200; continue }
+        if ($x -eq 10) { break }
+        if ($x -ne 13) { $buf.Add([byte]$x) }
+    }
+    [Text.Encoding]::UTF8.GetString($buf.ToArray())
+}
+
+# Die Felder eines Sysmon-Ereignisses als Tabelle
+function Felder($e) {
+    $x = [xml]$e.ToXml(); $d = @{ id = $e.Id; zeit = $e.TimeCreated.ToUniversalTime().ToString('o') }
+    foreach ($p in $x.Event.EventData.Data) { $d[$p.Name] = $p.'#text' }
+    $d
+}
+
+function Analyse([string]$probe, [int]$sekunden) {
+    $start = (Get-Date).AddSeconds(-1)
+    Zeile 'SCHRITT Aufzeichnung startet'
+    wevtutil cl Microsoft-Windows-Sysmon/Operational
+    Remove-Item "$Ordner\pm.pml", "$Ordner\pm.csv" -ErrorAction SilentlyContinue
+    Start-Process "$Ordner\Procmon64.exe" -ArgumentList '/AcceptEula', '/Quiet', '/Minimized', '/BackingFile', "$Ordner\pm.pml" | Out-Null
+    Start-Sleep -Seconds 4
+    Zeile "SCHRITT Programm laeuft ($sekunden s)"
+    $p = $null; $fehler = ''
+    try { $p = Start-Process -FilePath $probe -WorkingDirectory $Proben -PassThru -ErrorAction Stop } catch { $fehler = $_.Exception.Message }
+    Start-Sleep -Seconds $sekunden
+    Zeile 'SCHRITT Aufzeichnung endet, Bericht entsteht'
+    Start-Process "$Ordner\Procmon64.exe" -ArgumentList '/Terminate' -Wait | Out-Null
+    Start-Sleep -Seconds 2
+    Start-Process "$Ordner\Procmon64.exe" -ArgumentList '/AcceptEula', '/Quiet', '/OpenLog', "$Ordner\pm.pml", '/SaveAs', "$Ordner\pm.csv" -Wait | Out-Null
+
+    # Sysmon: alle Ereignisse seit dem Start, dann der Baum der Prozesse, die auf das Programm zurueckgehen
+    $alle = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; StartTime = $start } -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object { Felder $_ })
+    $neu = @($alle | Where-Object { $_.id -eq 1 })
+    # Nicht jedes Ereignis hat eine Prozess-Kennung: ein Schluessel $null bricht in PowerShell ab, darum immer ueber drin
+    $baum = @{}
+    $drin = { param($g) [bool]($g -and $baum.ContainsKey($g)) }
+    $wurzel = $neu | Where-Object { $_.Image -eq $probe } | Select-Object -First 1
+    if ($wurzel -and $wurzel.ProcessGuid) { $baum[$wurzel.ProcessGuid] = $true }
+    do {
+        $mehr = $false
+        foreach ($e in $neu) { if ($e.ProcessGuid -and -not (& $drin $e.ProcessGuid) -and (& $drin $e.ParentProcessGuid)) { $baum[$e.ProcessGuid] = $true; $mehr = $true } }
+    } while ($mehr)
+    $imBaum = { param($e) (& $drin $e.ProcessGuid) -or (& $drin $e.SourceProcessGuid) }
+    $pids = @{}
+    foreach ($e in $neu) { if ((& $drin $e.ProcessGuid) -and $e.ProcessId) { $pids[[int]$e.ProcessId] = $true } }
+    if ($p) { $pids[$p.Id] = $true }
+
+    $prozesse = @($neu | ForEach-Object { [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; eltern = $_.ParentProcessId; guid = $_.ProcessGuid; elternguid = $_.ParentProcessGuid
+        bild = $_.Image; befehl = $_.CommandLine; benutzer = $_.User; stufe = $_.IntegrityLevel; hashes = $_.Hashes; firma = $_.Company; beschreibung = $_.Description
+        elternbild = $_.ParentImage; vomprogramm = (& $drin $_.ProcessGuid) } })
+    $ende = @($alle | Where-Object { $_.id -eq 5 -and (& $drin $_.ProcessGuid) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; bild = $_.Image } })
+    $dateien = @($alle | Where-Object { $_.id -in 2, 11, 15, 23, 26 -and (& $imBaum $_) } | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; art = @{ 2 = 'Zeitstempel geaendert'; 11 = 'angelegt'; 15 = 'Datenstrom'; 23 = 'geloescht'; 26 = 'geloescht' }[[int]$_.id]
+                    pfad = $_.TargetFilename; prozess = $_.Image; hashes = $_.Hashes } })
+    $registry = @($alle | Where-Object { $_.id -in 12, 13, 14 -and (& $imBaum $_) } | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; art = $_.EventType; schluessel = $_.TargetObject; wert = $_.Details; neu = $_.NewName; prozess = $_.Image } })
+    $verbindungen = @($alle | Where-Object { $_.id -eq 3 -and (& $imBaum $_) } | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; protokoll = $_.Protocol; ziel = $_.DestinationIp; name = $_.DestinationHostname; port = $_.DestinationPort; prozess = $_.Image } })
+    $dns = @($alle | Where-Object { $_.id -eq 22 -and (& $imBaum $_) } | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; frage = $_.QueryName; antwort = $_.QueryResults; status = $_.QueryStatus; prozess = $_.Image } })
+    $eingriffe = @($alle | Where-Object { $_.id -in 8, 10, 25 -and (& $imBaum $_) } | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; art = @{ 8 = 'Thread in fremdem Prozess'; 10 = 'Zugriff auf Prozess'; 25 = 'Prozess manipuliert' }[[int]$_.id]
+                    von = $(if ($_.SourceImage) { $_.SourceImage } else { $_.Image }); ziel = $_.TargetImage; rechte = $_.GrantedAccess; startfunktion = $_.StartFunction } })
+    $pipes = @($alle | Where-Object { $_.id -in 17, 18 -and (& $imBaum $_) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pipe = $_.PipeName; prozess = $_.Image } })
+    $wmi = @($alle | Where-Object { $_.id -in 19, 20, 21 } | ForEach-Object { [ordered]@{ zeit = $_.zeit; art = $_.EventType; name = $_.Name; ziel = $_.Destination; befehl = $_.Query } })
+
+    # Process Monitor: jeder Aufruf der Prozesse aus dem Baum (Datei, Registry, Netz, Prozesse, Threads, Module)
+    $aufrufe = @(); $zaehlung = [ordered]@{}
+    if (Test-Path "$Ordner\pm.csv") {
+        foreach ($z in Import-Csv "$Ordner\pm.csv") {
+            if (-not $z.PID -or -not $z.Operation -or -not $pids.ContainsKey([int]$z.PID)) { continue }
+            $zaehlung[$z.Operation] = 1 + [int]$zaehlung[$z.Operation]
+            if ($aufrufe.Count -lt 3000) { $aufrufe += [ordered]@{ zeit = $z.'Time of Day'; prozess = $z.'Process Name'; pid = $z.PID; aufruf = $z.Operation; pfad = $z.Path; ergebnis = $z.Result; mehr = $z.Detail } }
+        }
+    }
+    $datei = Get-Item $probe -ErrorAction SilentlyContinue
+    [ordered]@{
+        fassung = $Fassung; probe = [ordered]@{ name = (Split-Path $probe -Leaf); pfad = $probe; groesse = $(if ($datei) { $datei.Length } else { 0 })
+            sha256 = (Get-FileHash $probe -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash; md5 = (Get-FileHash $probe -Algorithm MD5 -ErrorAction SilentlyContinue).Hash
+            gestartet = [bool]$p; fehler = $fehler; pid = $(if ($p) { $p.Id } else { 0 }) }
+        start = $start.ToUniversalTime().ToString('o'); ende = (Get-Date).ToUniversalTime().ToString('o'); sekunden = $sekunden
+        windows = (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + [Environment]::OSVersion.Version
+        prozesse = $prozesse; beendet = $ende; dateien = $dateien; registry = $registry; verbindungen = $verbindungen; dns = $dns
+        eingriffe = $eingriffe; pipes = $pipes; wmi = $wmi; aufrufe = $aufrufe; aufrufzahlen = $zaehlung; sysmonereignisse = $alle.Count
+    }
+}
+
+# Den Anschluss oeffnen (nach dem Zuruecksetzen auf "sauber" ist er schon offen und bleibt es)
+while (-not $script:Strom) {
+    $script:Strom = [GlappaAnschluss]::Auf('\\.\Global\glappa.analyse')
+    if (-not $script:Strom) { Start-Sleep -Seconds 2 }
+}
+Zeile "BEREIT $Fassung"
+while ($true) {
+    try {
+        $z = Lies
+        if ($z -eq 'PING') { Zeile "PONG $Fassung"; continue }
+        if ($z -like 'ZEIT *') { Set-Date -Date ([DateTimeOffset]::FromUnixTimeSeconds([long]$z.Substring(5)).LocalDateTime) | Out-Null; Zeile "PONG $Fassung"; continue }
+        if ($z -eq 'AGENT') {                     # eine neue Fassung von mir: speichern, neu starten, dieser hier geht
+            $sb = New-Object Text.StringBuilder
+            while (($l = Lies) -ne 'ENDE') { [void]$sb.Append($l) }
+            [IO.File]::WriteAllBytes("$Ordner\glappa-agent.ps1", [Convert]::FromBase64String($sb.ToString()))
+            $script:Strom.Close()
+            Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$Ordner\glappa-agent.ps1"
+            exit
+        }
+        if ($z -like 'PROBE *') {
+            $t = $z.Split(' '); $name = [IO.Path]::GetFileName($t[1]); $sek = [Math]::Max(10, [Math]::Min(900, [int]$t[2]))
+            $sb = New-Object Text.StringBuilder
+            while (($l = Lies) -ne 'ENDE') { [void]$sb.Append($l) }
+            $pfad = Join-Path $Proben $name
+            [IO.File]::WriteAllBytes($pfad, [Convert]::FromBase64String($sb.ToString()))
+            Unblock-File $pfad -ErrorAction SilentlyContinue
+            $bericht = Analyse $pfad $sek | ConvertTo-Json -Depth 6 -Compress
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bericht))
+            Zeile 'BERICHT'
+            for ($i = 0; $i -lt $b64.Length; $i += 4096) { Zeile $b64.Substring($i, [Math]::Min(4096, $b64.Length - $i)) }
+            Zeile 'ENDE'
+        }
+    } catch { try { Zeile ('FEHLER ' + ($_.Exception.Message -replace '\s+', ' ')) } catch { } }
+}
+'''
+ANALYSE_SYSMON = r'''<!-- Glappa-Analyse: Sysmon zeichnet alles auf, was ein Programm tun kann (gefiltert wird erst im Bericht, nach dem Baum der
+     Prozesse, die auf das Programm zurueckgehen). Nur das Laden von Modulen bleibt aus (zehntausende Ereignisse), und Zugriffe
+     auf andere Prozesse nur auf lsass.exe (Passwoerter auslesen). Geloeschte Dateien werden gemeldet, nicht aufbewahrt. -->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>sha256,md5</HashAlgorithms>
+  <CheckRevocation>false</CheckRevocation>
+  <DnsLookup>false</DnsLookup>
+  <EventFiltering>
+    <RuleGroup name="alles" groupRelation="or">
+      <ProcessCreate onmatch="exclude" />
+      <FileCreateTime onmatch="exclude" />
+      <NetworkConnect onmatch="exclude" />
+      <ProcessTerminate onmatch="exclude" />
+      <DriverLoad onmatch="exclude" />
+      <ImageLoad onmatch="include" />
+      <CreateRemoteThread onmatch="exclude" />
+      <RawAccessRead onmatch="exclude" />
+      <ProcessAccess onmatch="include">
+        <TargetImage condition="end with">lsass.exe</TargetImage>
+      </ProcessAccess>
+      <FileCreate onmatch="exclude" />
+      <RegistryEvent onmatch="exclude" />
+      <FileCreateStreamHash onmatch="exclude" />
+      <PipeEvent onmatch="exclude" />
+      <WmiEvent onmatch="exclude" />
+      <DnsQuery onmatch="exclude" />
+      <FileDelete onmatch="include" />
+      <ClipboardChange onmatch="include" />
+      <ProcessTampering onmatch="exclude" />
+      <FileDeleteDetected onmatch="exclude" />
+      <FileBlockExecutable onmatch="include" />
+      <FileBlockShredding onmatch="include" />
+      <FileExecutableDetected onmatch="exclude" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>
+'''
 # Mit Konto (Windows einrichten, Dein Konto): ein lokales Konto (Administrator), das Setup fragt dann nicht nach einem
 # Microsoft-Konto. Das Passwort steht kodiert darin, wie es der System Image Manager schreibt (Base64 von UTF-16 mit "Password"
 # dahinter): das ist keine Verschluesselung, darum ist die Antwort-CD nur fuer den Benutzer lesbar und nach dem Setup weg.
@@ -395,8 +695,16 @@ for d in $S/bus/pci/devices/*; do
 done'''
 # Der Zaehler fuer den Datenverkehr einer VM (zaehlen()): liest die beiden Spiegel von QEMU, zaehlt die Bytes der Pakete und
 # schreibt jede Sekunde "ab auf" in die Datei. Gibt es die Anschluesse eine Minute lang nicht mehr, ist die VM aus und er endet.
-ZAEHLER = r'''import os, socket, sys, threading, time
+ZAEHLER = r'''import os, socket, struct, sys, threading, time
 summe = [0, 0]
+# Mitschnitt fuer die Analyse-VM (Turbo.analyse_los): gibt es MITSCHNITT.an, kommt jedes Paket beider Richtungen in MITSCHNITT (pcap)
+mit, an, schreib = (sys.argv[5] if len(sys.argv) > 5 else ''), [False], threading.Lock()
+pcap = [None]
+def merk(paket):
+    with schreib:
+        if pcap[0]:
+            t = time.time()
+            pcap[0].write(struct.pack('<IIII', int(t), int(t % 1 * 1e6), len(paket), len(paket)) + paket)
 def lies(port, k):
     fehlt = 0
     while fehlt < 60:
@@ -420,6 +728,8 @@ def lies(port, k):
                     l = int.from_bytes(rest[i:i + 4], 'big')
                     if n - i - 4 < l:
                         break
+                    if an[0]:
+                        merk(rest[i + 4:i + 4 + l])
                     dazu += l; i += 4 + l
                 summe[k] += dazu; rest = rest[i:]
         time.sleep(0.5)
@@ -430,7 +740,15 @@ while any(t.is_alive() for t in leser):
     with open(sys.argv[4] + '.teil', 'w') as f:
         f.write('%d %d\n' % tuple(summe))
     os.replace(sys.argv[4] + '.teil', sys.argv[4])
-    time.sleep(1)
+    soll = bool(mit) and os.path.exists(mit + '.an')
+    with schreib:
+        if soll and not pcap[0]:
+            pcap[0] = open(mit, 'wb')
+            pcap[0].write(struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))
+        elif not soll and pcap[0]:
+            pcap[0].close(); pcap[0] = None
+        an[0] = soll
+    time.sleep(0.5)
 '''
 # Der Pfoertner einer VM im Kaefig (relais()). Ihr QEMU lauscht dann nicht mehr auf 127.0.0.1, sondern an Unix-Sockets in ihrem
 # Ordner .ID.lauf, und den sieht keine andere VM. Die Ports davor (QMP, Bild, Draht, Dateien) haelt dieser Pfoertner, und er
@@ -846,6 +1164,8 @@ def quelle(art):
         return [FERTIG_VON + name], FERTIG[art][1], name
     if art == 'virtio':
         return [TREIBER[3]], TREIBER[1], TREIBER[0]
+    if art == 'windows-eval':                  # die Analyse-VM (WINDOWS_EVAL)
+        return [WINDOWS_EVAL[3]], WINDOWS_EVAL[1], WINDOWS_EVAL[0]
     server, ordner, nur, summen, muster = QUELLEN[art]
     fehler = ValueError('nichts gefunden')
     for i, s in enumerate(server):
@@ -858,6 +1178,120 @@ def quelle(art):
         except (OSError, ValueError, http.client.HTTPException) as e:     # dieser antwortet gerade nicht: der naechste
             fehler = e
     raise fehler
+
+
+def mitschnitt_lesen(pfad, gast='10.0.2.'):
+    """Was im Mitschnitt (pcap, Ethernet) einer Analyse steht: DNS-Fragen und -Antworten, Verbindungen (TCP, UDP) mit Bytes,
+    Webseiten (HTTP: Methode, Host, Pfad; HTTPS: Name aus dem TLS-Hallo). Von der VM aus gesehen (ihre Adressen 10.0.2.x)."""
+    dns, verb, web = {}, {}, []
+    try:
+        b = open(pfad, 'rb').read()
+    except OSError:
+        return {'dns': [], 'verbindungen': [], 'web': [], 'pakete': 0}
+    if len(b) < 24 or b[:4] != b'\xd4\xc3\xb2\xa1':
+        return {'dns': [], 'verbindungen': [], 'web': [], 'pakete': 0}
+
+    def name(d, o, tiefe=0):              # ein DNS-Name, auch mit Verweisen
+        teile = []
+        while o < len(d) and tiefe < 20:
+            n = d[o]
+            if n == 0:
+                return '.'.join(teile), o + 1
+            if n & 0xc0 == 0xc0:
+                if o + 1 >= len(d):
+                    break
+                return '.'.join(teile + [name(d, ((n & 0x3f) << 8) | d[o + 1], tiefe + 1)[0]]).strip('.'), o + 2
+            teile.append(d[o + 1:o + 1 + n].decode('latin-1')); o += 1 + n
+        return '.'.join(teile), o
+    o, pakete = 24, 0
+    while o + 16 <= len(b):
+        ts, _, n, _ = struct.unpack_from('<IIII', b, o)
+        f = b[o + 16:o + 16 + n]
+        o += 16 + n
+        pakete += 1
+        if len(f) < 34:
+            continue
+        typ, k = struct.unpack_from('>H', f, 12)[0], 14
+        if typ == 0x8100:
+            typ, k = struct.unpack_from('>H', f, 16)[0], 18
+        if typ == 0x0800 and len(f) >= k + 20:
+            ihl, proto = (f[k] & 15) * 4, f[k + 9]
+            q, z = socket.inet_ntoa(f[k + 12:k + 16]), socket.inet_ntoa(f[k + 16:k + 20])
+            l4 = k + ihl
+        elif typ == 0x86dd and len(f) >= k + 40:
+            proto, q, z, l4 = f[k + 6], socket.inet_ntop(socket.AF_INET6, f[k + 8:k + 24]), socket.inet_ntop(socket.AF_INET6, f[k + 24:k + 40]), k + 40
+        else:
+            continue
+        # von der VM: ihre Adresse (per DHCP ab 10.0.2.15), nicht Router, DNS, Ordner (10.0.2.2 bis .4), die im selben Netz liegen
+        raus = q.startswith(gast) and int(q.rsplit('.', 1)[1]) >= 15 or q.startswith('fec0:') and not q.startswith('fec0::')
+        fern, eigen = (z, q) if raus else (q, z)
+        if proto not in (6, 17) or len(f) < l4 + 8:
+            continue
+        sp, dp = struct.unpack_from('>HH', f, l4)
+        fport = dp if raus else sp
+        if proto == 17:
+            nutz = f[l4 + 8:]
+            if fport == 53 and len(nutz) > 12:
+                try:
+                    fragen = struct.unpack_from('>H', nutz, 4)[0]
+                    nm, p2 = name(nutz, 12)
+                    qt = struct.unpack_from('>H', nutz, p2)[0] if p2 + 2 <= len(nutz) else 0
+                    e = dns.setdefault(nm.lower(), {'name': nm.lower(), 'typen': set(), 'antworten': set(), 'zeit': ts, 'server': fern})
+                    e['typen'].add({1: 'A', 28: 'AAAA', 5: 'CNAME', 15: 'MX', 16: 'TXT', 33: 'SRV', 65: 'HTTPS'}.get(qt, str(qt)))
+                    if not raus and nutz[2] & 0x80:            # Antwort: die Adressen darin
+                        p3, an = p2 + 4, struct.unpack_from('>H', nutz, 6)[0]
+                        for _ in range(min(an, 30)):
+                            _, p3 = name(nutz, p3)
+                            if p3 + 10 > len(nutz):
+                                break
+                            at, _, _, rl = struct.unpack_from('>HHIH', nutz, p3)
+                            r = nutz[p3 + 10:p3 + 10 + rl]
+                            if at == 1 and rl == 4:
+                                e['antworten'].add(socket.inet_ntoa(r))
+                            elif at == 28 and rl == 16:
+                                e['antworten'].add(socket.inet_ntop(socket.AF_INET6, r))
+                            elif at == 5:
+                                e['antworten'].add(name(nutz, p3 + 10)[0])
+                            p3 += 10 + rl
+                    del fragen
+                except (struct.error, IndexError, ValueError):
+                    pass
+                continue
+            v = verb.setdefault(('UDP', fern, fport), {'protokoll': 'UDP', 'ziel': fern, 'port': fport, 'raus': 0, 'rein': 0, 'pakete': 0, 'zeit': ts})
+            v['raus' if raus else 'rein'] += len(nutz); v['pakete'] += 1
+            continue
+        th = (f[l4 + 12] >> 4) * 4
+        fl = f[l4 + 13]
+        nutz = f[l4 + th:]
+        v = verb.setdefault(('TCP', fern, fport), {'protokoll': 'TCP', 'ziel': fern, 'port': fport, 'raus': 0, 'rein': 0, 'pakete': 0, 'zeit': ts})
+        v['raus' if raus else 'rein'] += len(nutz); v['pakete'] += 1
+        if raus and fl & 2 and not fl & 16:
+            v['aufbau'] = v.get('aufbau', 0) + 1
+        if raus and nutz[:4] in (b'GET ', b'POST', b'HEAD', b'PUT ', b'DELE', b'OPTI', b'PATC', b'CONN'):
+            z1 = nutz.split(b'\r\n', 1)[0].decode('latin-1')[:300]
+            host = re.search(rb'\r\nHost: *([^\r\n]+)', nutz, re.I)
+            web.append({'art': 'HTTP', 'zeit': ts, 'anfrage': z1, 'host': host[1].decode('latin-1') if host else fern, 'ziel': f'{fern}:{fport}',
+                        'agent': (m[1].decode('latin-1')[:200] if (m := re.search(rb'\r\nUser-Agent: *([^\r\n]+)', nutz, re.I)) else '')})
+        elif raus and len(nutz) > 43 and nutz[0] == 0x16 and nutz[5] == 0x01:      # TLS ClientHello: der Name der Seite (SNI)
+            try:
+                p2 = 43
+                p2 += 1 + nutz[p2]                                # Sitzung
+                p2 += 2 + struct.unpack_from('>H', nutz, p2)[0]   # Verfahren
+                p2 += 1 + nutz[p2]                                # Kompression
+                ende = p2 + 2 + struct.unpack_from('>H', nutz, p2)[0]
+                p2 += 2
+                while p2 + 4 <= min(ende, len(nutz)):
+                    et, el = struct.unpack_from('>HH', nutz, p2)
+                    if et == 0 and p2 + 9 <= len(nutz):
+                        nl = struct.unpack_from('>H', nutz, p2 + 7)[0]
+                        web.append({'art': 'HTTPS', 'zeit': ts, 'host': nutz[p2 + 9:p2 + 9 + nl].decode('latin-1'), 'ziel': f'{fern}:{fport}'})
+                        break
+                    p2 += 4 + el
+            except (struct.error, IndexError):
+                pass
+    return {'pakete': pakete,
+            'dns': sorted(({**e, 'typen': sorted(e['typen']), 'antworten': sorted(e['antworten'])} for e in dns.values()), key=lambda e: e['zeit']),
+            'verbindungen': sorted(verb.values(), key=lambda v: v['zeit']), 'web': web[:500]}
 
 
 def cd_abbild(ziel, dateien):
@@ -1451,7 +1885,7 @@ class Turbo:
         return gefunden
 
     def __init__(self):
-        self.wirt, self.vms, self.laden, self.lock, self.torgw = None, {}, {}, threading.Lock(), {}
+        self.wirt, self.vms, self.laden, self.lock, self.torgw, self.analysen = None, {}, {}, threading.Lock(), {}, {}
 
     def w(self, neu=False):
         if neu or not self.wirt:
@@ -1480,6 +1914,7 @@ class Turbo:
                 m = schluessel and ('', k[1], str(n), str(4400 + n))     # wie ein Treffer oben: ID, n, QMP-Port
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
+                                       'analyse': 'name=glappa.analyse' in z,
                                        'vga': 'virtio' if 'virtio-vga' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
                                        **({'schluessel': schluessel, 'lauf': True} if k else {})}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
@@ -1528,8 +1963,8 @@ class Turbo:
         if w.wsl or not WIN:
             if lauf(w.cmd(['pgrep', '-f', f'[g]lappa-zaehler {ports[0]} ']), timeout=10).returncode != 0:   # [g]: findet sich nicht selbst
                 # in einer Unter-Shell und mit kurzer Pause: endet der Aufruf sofort, nimmt WSL den Prozess sonst gleich mit
-                lauf(w.cmd(['sh', '-c', '(setsid python3 -c "$0" glappa-zaehler "$1" "$2" "$3" >/dev/null 2>&1 </dev/null &); sleep 0.3',
-                            ZAEHLER, *ports, w.q(f'.{i}.netz')]), timeout=15)
+                lauf(w.cmd(['sh', '-c', '(setsid python3 -c "$0" glappa-zaehler "$1" "$2" "$3" "$4" >/dev/null 2>&1 </dev/null &); sleep 0.3',
+                            ZAEHLER, *ports, w.q(f'.{i}.netz'), w.q(f'.{i}.lauf', 'mitschnitt.pcap') if vm.get('lauf') else w.q(f'.{i}.mitschnitt.pcap')]), timeout=15)
             vm['netzdatei'] = w.p(f'.{i}.netz')
             return
         vm.setdefault('ab', 0)                       # QEMU unter Windows selbst: hier zaehlen
@@ -1890,6 +2325,249 @@ class Turbo:
         f = self.torweg_an(i, vm) if d.get('an') else self.torweg_aus(i, vm)
         return {'fehler': f} if f else {'ok': bool(d.get('an'))}
 
+    # ── Die Windows-Analyse-VM: ein Programm hinein, laufen lassen, aufzeichnen, Bericht, zuruecksetzen ──
+    def analyse_werkzeuge(self):
+        """Sysmon und Process Monitor von Microsoft (ANALYSE_WERKZEUGE), einmal geholt und hier aufbewahrt. {name: pfad} oder Fehlertext"""
+        w, out = self.wirt, {}
+        os.makedirs(w.p('werkzeuge'), exist_ok=True)
+        for url, name in ANALYSE_WERKZEUGE:
+            ziel = w.p('werkzeuge', name)
+            if not os.path.exists(ziel):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'glappa'}), timeout=120, context=TLS) as r:
+                        z = zipfile.ZipFile(io.BytesIO(r.read()))
+                    drin = next(n for n in z.namelist() if n.lower() == name.lower())   # Microsoft schreibt sie mal klein, mal gross
+                    with open(ziel + '.teil', 'wb') as f:
+                        f.write(z.read(drin))
+                    os.replace(ziel + '.teil', ziel)
+                except (OSError, KeyError, StopIteration, zipfile.BadZipFile) as e:
+                    return f'{name} ließ sich nicht von Microsoft laden: {e!r}'
+            out[name] = ziel
+        return out
+
+    def antwort_cd_analyse(self, i):
+        """Die Antwort-CD der Analyse-VM: ANALYSE_ANTWORT, Treiber-Skript, Einrichten, Agent, Sysmon-Regeln, Sysmon und Procmon"""
+        w = self.wirt
+        werkzeuge = self.analyse_werkzeuge()
+        if isinstance(werkzeuge, str):
+            raise OSError(werkzeuge)
+        befehle = ''.join(f'\n        <RunSynchronousCommand wcm:action="add"><Order>{n}</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f</Path>'
+                          '</RunSynchronousCommand>' for n, k in enumerate(('BypassTPMCheck', 'BypassSecureBootCheck', 'BypassRAMCheck', 'BypassCPUCheck'), 1))
+        teile = {'autounattend.xml': ANALYSE_ANTWORT.format(befehle=befehle), 'glappa-treiber.cmd': TREIBER_SKRIPT,
+                 'glappa-einrichten.ps1': ANALYSE_EINRICHTEN, 'glappa-agent.ps1': ANALYSE_AGENT, 'glappa-sysmon.xml': ANALYSE_SYSMON}
+        dateien = []
+        for name, text in teile.items():
+            p = w.p(f'.{i}.{name}')
+            with open(p, 'w', encoding='utf-8-sig' if name.endswith('.ps1') else 'utf-8', newline='\r\n' if name.endswith(('.cmd', '.ps1')) else '\n') as f:
+                f.write(text.replace('\r\n', '\n'))
+            dateien.append((name, p))
+        dateien += [(n, p) for n, p in werkzeuge.items()]
+        cd = w.p(f'.{i}.antwort.iso')
+        try:
+            cd_abbild(cd, dateien)
+        finally:
+            for n, p in dateien[:len(teile)]:
+                os.remove(p)
+        return w.q(f'.{i}.antwort.iso')
+
+    def analyse_stand(self, i):
+        """Was die Analyse von VM i gerade tut, und der letzte Bericht"""
+        a = self.analysen.get(i)
+        if not a:
+            return {'stand': 'nichts'}
+        out = {k: v for k, v in a.items() if k != 'bericht'}
+        if a.get('stand') == 'fertig':
+            out['bericht'] = a.get('bericht')
+        return out
+
+    def analyse_bild(self, i, nr, n):
+        p = self.wirt.p('analysen', i, str(nr), f'bild-{int(n):03d}.png') if re.fullmatch(r'\d{8}-\d{6}', str(nr)) and str(n).isdigit() else None
+        try:
+            return open(p, 'rb').read() if p else None
+        except OSError:
+            return None
+
+    def analyse_los(self, h, d):
+        """Die Seite schickt ein Programm (der Rumpf der Anfrage): es laeuft in der Analyse-VM i, sekunden lang"""
+        n, i = int(h.headers.get('Content-Length', 0)), str(d.get('id', ''))
+        h.close_connection = True
+        vm = self.vms.get(i)
+        if n > 256 << 20:
+            return {'fehler': 'Höchstens 256 MB.'}
+        daten = b''
+        while len(daten) < n:
+            b = h.rfile.read(min(n - len(daten), 1 << 20))
+            if not b:
+                return {'fehler': 'Die Datei kam nicht ganz an.'}
+            daten += b
+        if not vm or not vm.get('analyse'):
+            return {'fehler': 'Die Analyse-VM ist aus.'}
+        if self.analysen.get(i, {}).get('stand') == 'laeuft':
+            return {'fehler': 'Es läuft schon eine Analyse.'}
+        name = re.sub(r'[^\w.-]', '_', str(d.get('name', 'probe.exe')))[:80] or 'probe.exe'
+        sek = max(10, min(int(d.get('sekunden', 60)) if str(d.get('sekunden', '')).isdigit() else 60, 900))
+        nr = time.strftime('%Y%m%d-%H%M%S')
+        self.analysen[i] = {'stand': 'laeuft', 'schritt': 'Bereite vor …', 'nr': nr, 'name': name, 'sekunden': sek, 'bilder': 0, 'seit': time.time()}
+        threading.Thread(target=self.analyse_lauf, args=(i, vm, name, daten, sek, nr), daemon=True).start()
+        return {'ok': nr}
+
+    def analyse_lauf(self, i, vm, name, daten, sek, nr):
+        w, a = self.wirt, self.analysen[i]
+        ordner = w.p('analysen', i, nr)
+        os.makedirs(ordner, exist_ok=True)
+        mit = w.p(f'.{i}.lauf', 'mitschnitt.pcap') if vm.get('lauf') else w.p(f'.{i}.mitschnitt.pcap')
+        schritt = lambda t: a.update(schritt=t)
+        hmp = lambda befehl, zeit=600: self.qmp(vm, ('human-monitor-command', {'command-line': befehl}), zeit=zeit)
+        try:
+            # Der saubere Stand: gibt es ihn, dorthin zurueck; sonst ist er jetzt (vor der ersten Probe)
+            if any(b['name'] == 'sauber' and b['ram'] for b in self.bilder(i)):
+                schritt('Setzt Windows auf den sauberen Stand zurück …')
+                vm['arbeit'] = True
+                try:
+                    if hmp('loadvm sauber') not in ('', None):
+                        raise OSError('Der saubere Stand ließ sich nicht laden.')
+                    self.qmp(vm, 'cont')
+                finally:
+                    vm['arbeit'] = False
+            else:
+                schritt('Merkt sich den sauberen Stand (nur beim ersten Mal) …')
+                vm['arbeit'] = True
+                try:
+                    r = hmp('savevm sauber', 900)
+                finally:
+                    vm['arbeit'] = False
+                if r != '':
+                    raise OSError('Den sauberen Stand konnte QEMU nicht aufnehmen: ' + str(r))
+            schritt('Wartet auf den Agent in Windows …')
+            s = None
+            for _ in range(60):
+                try:
+                    s = self.anschluss(vm, 5400 + vm['n'], 5)
+                    s.settimeout(5)
+                    s.sendall(b'PING\n')
+                    f = s.makefile('rb')
+                    if any(f.readline(200).strip().startswith((b'PONG', b'BEREIT')) for _ in range(3)):
+                        break
+                except OSError:
+                    pass
+                if s:
+                    s.close()
+                s = None
+                time.sleep(2)
+            if not s:
+                raise OSError('Der Agent in Windows antwortet nicht. Ist Windows fertig eingerichtet?')
+            s.settimeout(30)
+            s.sendall(b'ZEIT %d\n' % int(time.time()))
+            while not (z := f.readline(200).strip()).startswith(b'PONG'):
+                pass
+            fassung = int(z[5:] or 1) if z[5:].isdigit() or not z[5:] else 1
+            neu = int(re.search(r'^\$Fassung = (\d+)', ANALYSE_AGENT, re.M)[1])
+            if 1 < fassung < neu:              # ein aelterer Agent (ab 2 kann er das): die neue Fassung hinein, neu aufnehmen
+                schritt('Bringt den Agent in Windows auf den neuen Stand …')
+                b64a = base64.b64encode(ANALYSE_AGENT.replace('\r\n', '\n').encode('utf-8-sig'))
+                s.sendall(b'AGENT\n' + b''.join(b64a[k:k + 4096] + b'\n' for k in range(0, len(b64a), 4096)) + b'ENDE\n')
+                s.close()
+                for _ in range(30):
+                    time.sleep(2)
+                    try:
+                        s = self.anschluss(vm, 5400 + vm['n'], 5)
+                        s.settimeout(5)
+                        s.sendall(b'PING\n')
+                        f = s.makefile('rb')
+                        if f.readline(200).strip() == b'PONG %d' % neu:
+                            break
+                    except OSError:
+                        pass
+                    s.close()
+                else:
+                    raise OSError('Der neue Agent meldet sich nicht.')
+                vm['arbeit'] = True
+                try:                           # der saubere Stand bekommt ihn auch, sonst kaeme bei jedem Lauf der alte zurueck
+                    hmp('delvm sauber')
+                    hmp('savevm sauber', 900)
+                finally:
+                    vm['arbeit'] = False
+                s.settimeout(30)
+            try:
+                os.remove(mit)
+            except OSError:
+                pass
+            open(mit + '.an', 'w').close()
+            time.sleep(1)
+            schritt('Gibt Windows das Programm …')
+            b64 = base64.b64encode(daten)
+            s.sendall(f'PROBE {name} {sek}\n'.encode() + b''.join(b64[k:k + 4096] + b'\n' for k in range(0, len(b64), 4096)) + b'ENDE\n')
+            ende, bild, text = time.time() + sek + 600, time.time(), b''
+            # Lesen in einem eigenen Thread, ohne Zeitlimit: ein Zeitlimit am gepufferten Socket (makefile) bringt Pythons Puffer
+            # durcheinander, danach kaeme nichts mehr an
+            zeilen = queue.Queue()
+
+            def leser():
+                try:
+                    s.settimeout(None)
+                    for z in f:
+                        zeilen.put(z)
+                except OSError:
+                    pass
+                zeilen.put(None)
+            threading.Thread(target=leser, daemon=True).start()
+            while time.time() < ende:
+                if time.time() >= bild and a['bilder'] < 200 and 'Bericht' not in a['schritt']:   # alle 4 s ein Bildschirmfoto, solange es laeuft
+                    p = self.foto(i)
+                    if p:
+                        with open(os.path.join(ordner, f'bild-{a["bilder"]:03d}.png'), 'wb') as g:
+                            g.write(p)
+                        a['bilder'] += 1
+                    bild = time.time() + 4
+                try:
+                    z = zeilen.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if z is None:
+                    raise OSError('Die Verbindung zum Agent riss ab.')
+                z = z.strip()
+                if z.startswith(b'SCHRITT '):
+                    schritt(z[8:].decode('utf-8', 'replace'))
+                elif z.startswith(b'FEHLER '):
+                    raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
+                elif z == b'BERICHT':
+                    while (z := zeilen.get(timeout=300)) is not None and z.strip() != b'ENDE':
+                        text += z.strip()
+                    if z is None:
+                        raise OSError('Der Bericht kam nicht ganz an.')
+                    break
+            else:
+                raise OSError('Windows wurde nicht fertig.')
+            s.close()
+            os.remove(mit + '.an')
+            time.sleep(1.5)
+            bericht = json.loads(base64.b64decode(text))
+            schritt('Wertet den Netzwerkverkehr aus …')
+            bericht['netz'] = mitschnitt_lesen(mit)
+            bericht['bilder'] = a['bilder']
+            bericht['nr'] = nr
+            with open(os.path.join(ordner, 'bericht.json'), 'w', encoding='utf-8') as g:
+                json.dump(bericht, g, ensure_ascii=False)
+            try:
+                shutil.copyfile(mit, os.path.join(ordner, 'mitschnitt.pcap'))
+            except OSError:
+                pass
+            a.update(stand='fertig', schritt='Fertig.', bericht=bericht)
+        except (OSError, ValueError, queue.Empty) as e:
+            a.update(stand='fehler', schritt=str(e)[:300] or 'Windows wurde nicht fertig.')
+            try:
+                os.remove(mit + '.an')
+            except OSError:
+                pass
+        # Danach wieder sauber: was das Programm angerichtet hat, ist weg
+        if any(b['name'] == 'sauber' and b['ram'] for b in self.bilder(i)) and self.lebt(vm):
+            vm['arbeit'] = True
+            try:
+                hmp('loadvm sauber')
+                self.qmp(vm, 'cont')
+            finally:
+                vm['arbeit'] = False
+
     def lebt(self, vm):
         if vm.get('lv'):                      # libvirt weiss, ob sie laeuft
             z = lv_zustand(vm['lv'])
@@ -1952,7 +2630,7 @@ class Turbo:
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
-                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i),
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
@@ -2038,7 +2716,7 @@ class Turbo:
         return os.path.exists(self.wirt.p('basis', f'{art}-{FERTIG[art][0]}', 'vmlinuz'))
 
     def holen_los(self, art):
-        if art not in ('mint', 'ubuntu', 'debian', 'virtio', *FERTIG) or self.laden.get(art, {}).get('teil') is not None:
+        if art not in ('mint', 'ubuntu', 'debian', 'virtio', 'windows-eval', *FERTIG) or self.laden.get(art, {}).get('teil') is not None:
             return
         self.laden[art] = {'teil': 0, 'ganz': 0}
         threading.Thread(target=self.holen, args=(art,), daemon=True).start()
@@ -2226,7 +2904,7 @@ class Turbo:
                 with open(w.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
                     json.dump(d['karte'], f, ensure_ascii=False)
             belegt = {vm['n'] for vm in self.vms.values()}
-            n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 4600, 4500, 4400, 4300, 4200, 4100, 4000)))
+            n = next(n for n in range(40, 99) if n not in belegt and all(frei(p + n) for p in (5900, 5400, 5300, 5200, 5100, 4600, 4500, 4400, 4300, 4200, 4100, 4000)))
             # Wo QEMU lauscht: im Kaefig an Unix-Sockets in .ID.lauf, die Ports davor haelt ihr Pfoertner (relais()). Sonst 127.0.0.1
             kaefig = bool(self.kaefig_kann())
             lauscht = lambda name, port: f'path={w.q(f".{i}.lauf", name)}' if kaefig else f'host=127.0.0.1,port={port}'
@@ -2273,7 +2951,8 @@ class Turbo:
             gpu = self.karte() if eigen and d.get('gpu') and not weg and not win and vga == 'virtio' and not lade and not durch else {}
             exe = wf['qemu'] if win else eigen or w.qemu
             if win and w.accel == 'kvm':           # wie <hyperv>, <kvm hidden>, <cache mode='passthrough'> im Virtual Machine Manager
-                hw_beschl = ['-accel', 'kvm', '-cpu', 'host,migratable=off,' + HYPERV + (',topoext=on' if self.amd() else '') + (',host-cache-info=on,l3-cache=off' if plan and threads > 1 else '')]
+                # die Analyse-VM ohne migratable=off: sonst gibt es kein savevm (invtsc), also kein schnelles Zuruecksetzen
+                hw_beschl = ['-accel', 'kvm', '-cpu', 'host,' + ('' if d.get('analyse') else 'migratable=off,') + HYPERV + (',topoext=on' if self.amd() else '') + (',host-cache-info=on,l3-cache=off' if plan and threads > 1 else '')]
             elif win and w.accel == 'whpx':        # Windows 11 (24H2) startet nicht ohne SSE4.2 und POPCNT, das Grundmodell hat beides nicht
                 hw_beschl = ['-accel', 'whpx', '-cpu', 'qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt']
             frisch = not os.path.exists(w.p(f'{i}.qcow2')) or os.path.getsize(w.p(f'{i}.qcow2')) < 64 << 20   # noch nichts installiert
@@ -2334,6 +3013,9 @@ class Turbo:
             if nic != 'aus':                    # Datenverkehr zaehlen: QEMU spiegelt jedes Paket an zwei Anschluesse (zaehlen())
                 geraete += ['-chardev', f'socket,id=zab,{lauscht("zab", 4100 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mab,netdev=netz,queue=tx,outdev=zab',
                             '-chardev', f'socket,id=zauf,{lauscht("zauf", 4000 + n)},server=on,wait=off', '-object', 'filter-mirror,id=mauf,netdev=netz,queue=rx,outdev=zauf']
+            if d.get('analyse') and win:        # der Agent der Analyse-VM (ANALYSE_AGENT) spricht hierueber mit analyse_lauf()
+                geraete += ['-device', 'virtio-serial-pci,id=analyse-bus', '-chardev', f'socket,id=analyse,{lauscht("analyse", 5400 + n)},server=on,wait=off',
+                            '-device', 'virtserialport,bus=analyse-bus.0,chardev=analyse,name=glappa.analyse']
             if w.ablage and vga == 'virtio':    # in der VM spricht spice-vdagent darueber, Windows haette dafuer keinen Treiber
                 geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
                             '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
@@ -2407,13 +3089,17 @@ class Turbo:
                 pruefen = [*([] if tpm else ['BypassTPMCheck']), *([] if sicher else ['BypassSecureBootCheck']), *(['BypassRAMCheck'] if mem < 4096 else []),
                            *(['BypassCPUCheck'] if w.accel != 'kvm' else [])]
                 konto = d.get('konto') if isinstance(d.get('konto'), dict) else None
-                argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={self.antwort_cd(i, pruefen, konto)}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
+                try:                        # die Analyse-VM richtet sich ganz allein ein (antwort_cd_analyse)
+                    cd = self.antwort_cd_analyse(i) if d.get('analyse') else self.antwort_cd(i, pruefen, konto)
+                except OSError as e:
+                    return {'fehler': str(e)}
+                argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={cd}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
             elif win and os.path.exists(w.p(f'.{i}.antwort.iso')):    # Windows ist installiert: die Antwort-CD (darin das Konto) braucht keiner mehr
                 os.remove(w.p(f'.{i}.antwort.iso'))
             if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
                 argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
-            schluessel = kaefig and self.relais(i, n, [(5900 + n, 'vnc'), (4400 + n, 'qmp'), *[(port, k) for port, k in ((4300 + n, 'draht'), (4200 + n, 'post'))
+            schluessel = kaefig and self.relais(i, n, [(5900 + n, 'vnc'), (4400 + n, 'qmp'), *[(port, k) for port, k in ((4300 + n, 'draht'), (4200 + n, 'post'), (5400 + n, 'analyse'))
                                                                                                    if f'socket,id={k},path=' in ' '.join(argv)]])
             if kaefig and not schluessel:
                 return {'fehler': 'Der Pförtner vor der VM startet nicht (python3 in WSL?).'}
@@ -2421,6 +3107,7 @@ class Turbo:
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
+                           'analyse': any('name=glappa.analyse' in a for a in argv),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)
@@ -3945,6 +4632,17 @@ def handle(h, origin, websocket):
         return TURBO.datei_raus(h, frage, kopf)
     elif was == 'datei' and h.command == 'POST':
         out = TURBO.datei_rein(h, frage)
+    elif was == 'probe' and h.command == 'POST':      # die Analyse-VM: ein Programm ausfuehren und aufzeichnen
+        out = TURBO.analyse_los(h, frage)
+    elif was == 'analyse':
+        out = TURBO.analyse_stand(frage.get('id', ''))
+    elif was == 'analysebild':
+        b = TURBO.analyse_bild(frage.get('id', ''), frage.get('nr', ''), frage.get('n', ''))
+        if b is None:
+            return kopf(404, 0)
+        kopf(200, len(b), 'image/png')
+        h.wfile.write(b)
+        return
     elif was == 'last':
         out = TURBO.last()
     elif was == 'info':

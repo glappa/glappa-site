@@ -116,6 +116,20 @@ export function gib(id, file, nr, von, sag) {
 		x.send(new Blob([file], { type: "text/plain" }));
 	});
 }
+/* Die Analyse-VM (vmturbo.py analyse_los): ein Programm hineingeben, es laeuft dort sekunden lang. Den Stand fragen (mit dem
+ * Bericht, sobald er da ist), Bildschirmfotos aus dem Lauf als Adresse fuer <img> */
+export function probe(id, file, sekunden, sag) {
+	return new Promise(ok => {
+		const x = new XMLHttpRequest();
+		x.open("POST", base + "probe?" + new URLSearchParams({ id, name: file.name, sekunden }));
+		x.upload.onprogress = e => e.lengthComputable && sag?.(Math.round(e.loaded / e.total * 100));
+		x.onload = () => { try { ok(JSON.parse(x.responseText)); } catch { ok({ fehler: T("Das Hilfsprogramm kennt das noch nicht, hol dir die neue Fassung.") }); } };
+		x.onerror = () => ok({ fehler: T("Die Datei kam nicht an.") });
+		x.send(new Blob([file], { type: "text/plain" }));
+	});
+}
+export const analyse = id => fetch(base + "analyse?" + new URLSearchParams({ id }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "nichts" }));
+export const analysebild = (id, nr, n) => fetch(base + "analysebild?" + new URLSearchParams({ id, nr, n })).then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
 /* Ihr Netzwerkkabel ziehen und wieder stecken */
 export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }
 /* Werkzeuge (vmturbo.py werkzeug): frieren, tauen, reset, cad, bilder, aufnehmen, zurueck, loeschen (name), klonen,

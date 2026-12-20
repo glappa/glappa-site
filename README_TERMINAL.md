@@ -520,6 +520,29 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   gemeinsame Ordner nicht. VMs im Browser und aus dem Virtual Machine Manager haben keinen Filter davor, also keinen
   Schalter. Getestet mit einem Alpine-ISO ohne alles: live umgeschaltet (IsTor true, Ping gesperrt, Adresse 10.0.2.15
   blieb), zurueck auf WAN, und mit gemerktem Tor gestartet (DHCP schon vom Router).
+- **Windows-Analyse (wie any.run)**, Neue VM, Karte „Windows-Analyse“ (`winanalyse`, Hilfsprogramm ab 14): Windows 11 Enterprise
+  Evaluation von Microsoft (`WINDOWS_EVAL`, 7,7 GB, Pruefsumme fest; laeuft 90 Tage ohne Schluessel, danach eigene Lizenz oder neu
+  aufsetzen). Sie richtet sich ganz allein ein (`ANALYSE_ANTWORT`: Deutsch, ganze Platte, Konto „Analyse“ ohne Passwort, angemeldet;
+  BIOS statt UEFI und ohne TPM, damit Schnappschuesse mit Arbeitsspeicher gehen; Platte an SATA, denn virtio-Treiber schon im Setup
+  liessen das neue Setup von 26H2 mit `0x80070103 - 0x40031` abbrechen). Auf der Antwort-CD (`antwort_cd_analyse`) liegen Sysmon und
+  Process Monitor (das Hilfsprogramm holt sie bei Microsoft, `ANALYSE_WERKZEUGE`), die Sysmon-Regeln (`ANALYSE_SYSMON`: alles
+  aufzeichnen ausser Modulen, gefiltert wird im Bericht), das Einrichten (`ANALYSE_EINRICHTEN`: Sysmon, Defender schickt keine Proben
+  an Microsoft und laesst C:\Analyse in Ruhe, kein Windows Update) und der Agent (`ANALYSE_AGENT`, Aufgabe bei der Anmeldung). Der
+  Agent spricht ueber einen eigenen virtio-Anschluss (`glappa.analyse`, Port 5400+n hinter dem Pfoertner) mit `analyse_lauf()`:
+  beim ersten Mal merkt sich QEMU den sauberen Stand (`savevm sauber`), sonst geht es dorthin zurueck (`loadvm`), dann Uhrzeit,
+  Programm (Base64), Sysmon-Protokoll leeren, Procmon an, das Programm starten (als Administrator, im sichtbaren Desktop), warten,
+  Procmon aus und als CSV, Bericht als JSON zurueck. Daneben schreibt der Zaehler einen Mitschnitt (`ZAEHLER`, pcap beider
+  Richtungen, `mitschnitt_lesen()`: DNS, Verbindungen mit Bytes, HTTP-Anfragen, HTTPS-Namen aus dem TLS-Hallo), und alle 4 s gibt es
+  ein Bildschirmfoto. Danach wieder `loadvm sauber`. Der Bericht (`bericht()` in `vm.js`, ⋮, Werkzeuge, „Programm analysieren …“):
+  Uebersicht mit Hashes und Hinweisen (`auffaellig()`: Autostart, Startordner, abgelegte Programme, geplante Aufgaben, Schattenkopien,
+  versteckte PowerShell, eingeschleuster Code, lsass), Prozessbaum, Dateien, Registry, Netz (Webseiten, DNS, Verbindungen, wer),
+  Aufrufe (Process Monitor, Zahlen je Art und die ersten 3000), Bildschirmfotos, Mehr (Eingriffe, Pipes, WMI, JSON speichern). Sie
+  geht von Anfang an ueber Tor (eigener Tor-Router), WAN laesst sich umschalten. Liegt unter `analysen/ID/ZEIT/` (Bericht, Bilder, pcap).
+  Der Agent erneuert sich selbst (ab Fassung 2: `AGENT`, danach nimmt QEMU den sauberen Stand neu auf), Windows muss dafuer nicht
+  neu installiert werden. Windows-VMs laufen sonst mit `migratable=off`, die Analyse-VM nicht (sonst kein `savevm`: `invtsc`).
+  Getestet am 2026-12-20 mit einem eigenen harmlosen Testprogramm (Dateien, Registry samt Autostart, `cmd /c whoami`, DNS, HTTP,
+  HTTPS): alles stand im Bericht, „Auffaellig“ nannte genau den Autostart; ein Lauf von 30 s dauert rund 3 min, der Bericht
+  davon rund 100 s (Procmon als CSV, Sysmon lesen). Einrichten von Null: rund 20 min.
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf

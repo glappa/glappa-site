@@ -594,3 +594,12 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .hinweis button { font: inherit; padding: 4px 12px; color: #000; background: var(--neon-green); border: 0; border-radius: 3px; font-weight: bold; cursor: pointer; }
 @keyframes hinweis { from { opacity: 0; transform: translate(-50%, -8px); } }
 #bar .item.vm:not(.on) { color: var(--neon-cyan); }   /* Programme aus der VM (Alt+P zeigt beides) */
+/* Bericht der Analyse-VM (vm.js bericht) */
+.bericht table, table.bericht { border-collapse: collapse; width: 100%; font-size: 12px; margin: 4px 0 10px; }
+table.bericht th, table.bericht td { border: 1px solid var(--g5, #1f5f3f); padding: 2px 5px; text-align: left; vertical-align: top; word-break: break-all; }
+table.bericht th { position: sticky; top: 0; background: #031; }
+table.bericht td:nth-child(2) { white-space: pre; word-break: normal; }
+.seiten.bericht { max-height: 62vh; overflow: auto; }
+.seiten.bericht h4 { margin: 12px 0 2px; }
+.seiten.bericht .bilder { display: flex; flex-wrap: wrap; gap: 6px; }
+.seiten.bericht .bilder img { width: 300px; border: 1px solid var(--g5, #1f5f3f); }
