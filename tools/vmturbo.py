@@ -69,7 +69,9 @@ WIN = sys.platform == 'win32'
 #    Urteil und VM-Erkennung (funde), Stand der Einrichtung (analyse_wache), Laden mit Tempo und Restzeit; ausgestattet wie ein
 #    benutzter PC (Programme, UAC sagt Ja, kein SmartScreen, kein Sperrbildschirm), Adressen im Browser analysieren (LINK),
 #    Zwischenablage und Dateien ueber den Agent (/netz/turbo/ablage), alte Analyse-VMs neu einrichten (A1, analyseneu)
-WERKZEUGE = 15
+# 16 Analyse-VM: Fortschritt des Ausstattens mit Restzeit, "Nicht warten" (Ausstatten pausiert, vorlaeufiger sauberer Stand),
+#    Aufloesung folgt dem Fenster (bildgroesse, Agent BILD), invariante TSC mit festem Takt (tsc_hz), MSI still installieren
+WERKZEUGE = 16
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -402,7 +404,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 7
+$Fassung = 9
 $Ausstattung = 2                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -449,6 +451,23 @@ public static class WartungHilfe {
         if (dm.dmPelsWidth == b && dm.dmPelsHeight == h) return b + "x" + h;
         dm.dmPelsWidth = b; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;
         return ChangeDisplaySettings(ref dm, 1) == 0 ? b + "x" + h : dm.dmPelsWidth + "x" + dm.dmPelsHeight + "?";
+    }
+    public static string Aktuell() {
+        DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+        return EnumDisplaySettings(null, -1, ref dm) ? dm.dmPelsWidth + "x" + dm.dmPelsHeight : "?";
+    }
+    // Fuers Fenster auf der Seite (BILD): die groesste Aufloesung, die Windows ohne Grafiktreiber anbietet und die in b x h passt.
+    // Nie kleiner als 1280 x 720: kleine Bildschirme sehen nach Sandbox aus. Passt keine, die kleinste ab 1280 x 720
+    public static string Passend(int b, int h) {
+        DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+        int bw = 0, bh = 0, kw = 0, kh = 0;
+        for (int i = 0; EnumDisplaySettings(null, i, ref dm); i++) {
+            if (dm.dmBitsPerPel != 32 || dm.dmPelsWidth < 1280 || dm.dmPelsHeight < 720) continue;
+            if (dm.dmPelsWidth <= b && dm.dmPelsHeight <= h && dm.dmPelsWidth * dm.dmPelsHeight > bw * bh) { bw = dm.dmPelsWidth; bh = dm.dmPelsHeight; }
+            if (kw == 0 || dm.dmPelsWidth * dm.dmPelsHeight < kw * kh) { kw = dm.dmPelsWidth; kh = dm.dmPelsHeight; }
+        }
+        if (bw == 0) { bw = kw; bh = kh; }
+        return bw == 0 ? "?" : Bildschirm(bw, bh);
     }
 }
 // Zeilen von der Verbindung zum Hilfsprogramm, mit Zeitgrenze: so kann der Agent zwischendurch anderes tun (Zwischenablage).
@@ -635,7 +654,10 @@ function Senden([string]$t) { if ($script:L) { try { Zeile $t } catch { Trennen 
 function Eigenes($f) { $f.Image -like "$Ordner\*" -or ($f.Image -like '*\wevtutil.exe' -and $f.CommandLine -like '*Sysmon*') }
 function Json($x) { $x | ConvertTo-Json -Depth 4 -Compress }
 # Gehoert ein neuer Prozess zum Programm? Er ist es selbst, oder er oeffnet es (rundll32, msiexec, ein Programm fuer Dokumente)
-function Wurzel($f, [string]$probe) { $f.Image -eq $probe -or ($f.CommandLine -and $f.CommandLine.ToLower().Contains($probe.ToLower())) }
+function Wurzel($f, [string]$probe) {
+    $f.Image -eq $probe -or ($f.CommandLine -and $f.CommandLine.ToLower().Contains($probe.ToLower())) -or
+        ($probe -like '*.msi' -and $f.Image -like '*\msiexec.exe')   # ein MSI-Paket laeuft im Dienst von Windows Installer (msiexec /V, -Embedding)
+}
 
 # Womit ein Dokument aufgeht, wenn es da ist (Ausstatten): PDF im Acrobat Reader (Edge waere sonst dran), Office-Dateien in
 # LibreOffice, Archive in 7-Zip. Sonst entscheidet Windows (wie ein Doppelklick)
@@ -667,6 +689,11 @@ function Starten([string]$probe, $opt) {
         return $null
     }
     $endung = [IO.Path]::GetExtension($probe).ToLower()
+    # Ein MSI-Paket still installieren (so wie Verteilsoftware es tut): sonst wartet sein Assistent auf "Weiter", und es geschieht
+    # nichts. Mit Fenster (opt.msi fenster) klickt man selbst in der VM
+    if ($endung -eq '.msi' -and $opt.msi -ne 'fenster' -and $opt.rechte -ne 'benutzer') {
+        return Start-Process msiexec.exe -ArgumentList ("/i `"$probe`" /qn /norestart " + $arg) -PassThru -ErrorAction Stop
+    }
     foreach ($o in $Oeffner.Keys) {
         if ((" $($Oeffner[$o]) ").Contains(" $endung ") -and (Test-Path $o)) {
             if ($opt.rechte -eq 'benutzer') { return Start-Process runas.exe -ArgumentList '/trustlevel:0x20000', ("`"\`"$o\`" \`"$probe\`"`"") -PassThru -ErrorAction Stop }
@@ -685,7 +712,7 @@ function Starten([string]$probe, $opt) {
 # Waehrend es laeuft: jede Sekunde die neuen Sysmon-Ereignisse als LIVE-Zeilen, Befehle (STOPP, MEHR) annehmen
 function Live([string]$probe, [int]$sekunden) {
     $script:Ende = (Get-Date).AddSeconds($sekunden)
-    $letzte = [long]0; $neu = @{}; $eigen = @{}; $zahl = @{}; $geaendert = @{}; $gesendet = 0
+    $letzte = [long]0; $neu = @{}; $eigen = @{}; $zahl = @{}; $geaendert = @{}; $gesendet = 0; $wer = @{}
     while ((Get-Date) -lt $script:Ende) {
         try {
             while ($script:L -and $script:L.Wartet) {
@@ -708,6 +735,16 @@ function Live([string]$probe, [int]$sekunden) {
                 continue
             }
             $quelle = if ($f.SourceProcessGuid) { $f.SourceProcessGuid } else { $g }
+            # Netz der anderen Prozesse (Windows selbst, Dienste): nur wer es war, fuer die Spalten PID und Prozess der Seite
+            if (($id -eq 3 -or $id -eq 22) -and -not ($quelle -and $eigen.ContainsKey($quelle)) -and $wer.Count -lt 1500 -and -not (Eigenes $f)) {
+                $s = if ($id -eq 3) { "$($f.ProcessId) $($f.DestinationIp) $($f.DestinationPort)" } else { "$($f.ProcessId) $($f.QueryName)" }
+                if (-not $wer.ContainsKey($s)) {
+                    $wer[$s] = $true
+                    $w = if ($id -eq 3) { [ordered]@{ t = 'w'; ziel = $f.DestinationIp; port = $f.DestinationPort; protokoll = $f.Protocol } } else { [ordered]@{ t = 'w'; frage = $f.QueryName; antwort = $f.QueryResults } }
+                    $w.pid = $f.ProcessId; $w.bild = $f.Image; $w.z = $f.zeit
+                    Senden ('LIVE ' + (Json $w))
+                }
+            }
             if (-not $quelle -or -not $neu.ContainsKey($quelle)) { continue }
             $k = switch ($id) { { $_ -in 2, 11, 15, 23, 26, 29 } { 'd' } { $_ -in 12, 13, 14 } { 'r' } { $_ -in 3, 22 } { 'n' } default { '' } }
             if ($k) { if (-not $zahl.ContainsKey($quelle)) { $zahl[$quelle] = @{ d = 0; r = 0; n = 0 } }; $zahl[$quelle][$k]++; $geaendert[$quelle] = $true }
@@ -779,6 +816,11 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
         [ordered]@{ zeit = $_.zeit; protokoll = $_.Protocol; ziel = $_.DestinationIp; name = $_.DestinationHostname; port = $_.DestinationPort; prozess = $_.Image } })
     $dns = @($alle | Where-Object { $_.id -eq 22 -and (& $imBaum $_) } | ForEach-Object {
         [ordered]@{ zeit = $_.zeit; frage = $_.QueryName; antwort = $_.QueryResults; status = $_.QueryStatus; prozess = $_.Image } })
+    # Das Netz der anderen Prozesse (Windows, Dienste): wer welche Verbindung hatte, damit der Bericht jede Zeile einem Prozess zuordnet
+    $fremdnetz = @($alle | Where-Object { $_.id -eq 3 -and -not (& $imBaum $_) -and -not (Eigenes $_) } | Select-Object -First 3000 | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; prozess = $_.Image; ziel = $_.DestinationIp; port = $_.DestinationPort; protokoll = $_.Protocol } })
+    $fremddns = @($alle | Where-Object { $_.id -eq 22 -and -not (& $imBaum $_) -and -not (Eigenes $_) } | Select-Object -First 3000 | ForEach-Object {
+        [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; prozess = $_.Image; frage = $_.QueryName; antwort = $_.QueryResults } })
     $eingriffe = @($alle | Where-Object { $_.id -in 8, 10, 25 -and (& $imBaum $_) } | ForEach-Object {
         [ordered]@{ zeit = $_.zeit; art = @{ 8 = 'Thread in fremdem Prozess'; 10 = 'Zugriff auf Prozess'; 25 = 'Prozess manipuliert' }[[int]$_.id]
                     von = $(if ($_.SourceImage) { $_.SourceImage } else { $_.Image }); ziel = $_.TargetImage; rechte = $_.GrantedAccess; startfunktion = $_.StartFunction } })
@@ -840,8 +882,9 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
         einstellungen = $opt
         windows = (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + [Environment]::OSVersion.Version
         umgebung = [ordered]@{ rechner = $env:COMPUTERNAME; benutzer = $env:USERNAME; hersteller = $(if ($cs) { $cs.Manufacturer + ' ' + $cs.Model } else { '' })
-            laufzeit = (Laufzeit); bildschirm = [WartungHilfe]::Bildschirm(1920, 1080); procmon = $pm }
+            laufzeit = (Laufzeit); bildschirm = [WartungHilfe]::Aktuell(); procmon = $pm }
         prozesse = $prozesse; beendet = $ende; dateien = $dateien; registry = $registry; verbindungen = $verbindungen; dns = $dns
+        fremdnetz = $fremdnetz; fremddns = $fremddns
         eingriffe = $eingriffe; pipes = $pipes; wmi = $wmi; aufrufe = $aufrufe; aufrufzahlen = $zaehlung; sysmonereignisse = $alle.Count
         funde = $funde; aktiv = $aktiv; abgelegt = $abgelegt; defender = $defender; ereignisarten = $arten
         ausstattung = $(if (Test-Path "$Ordner\ausstatten.log") { @(Get-Content "$Ordner\ausstatten.log" | Where-Object { $_ -match '^  ' } | ForEach-Object { $_.Trim() }) } else { @() })
@@ -869,22 +912,23 @@ function Reg([string]$p, [string]$n, $v, [string]$t = 'DWord') {
     try { if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; New-ItemProperty -Path $p -Name $n -Value $v -PropertyType $t -Force | Out-Null } catch { }
 }
 function RegStandard([string]$p, [string]$v) { try { if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; Set-Item -Path $p -Value $v } catch { } }
+# dauer: Sekunden fuer Laden und Installieren, gemessen am 2026-12-20 (fuer die Restzeit, die die Seite zeigt)
 $Programme = @(
-    @{ n = 'Chrome'; da = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; wg = 'Google.Chrome'; art = 'msi'; schalter = ''
+    @{ n = 'Chrome'; dauer = 80; da = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; wg = 'Google.Chrome'; art = 'msi'; schalter = ''
        url = { 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' } }
-    @{ n = 'Firefox'; da = "$env:ProgramFiles\Mozilla Firefox\firefox.exe"; wg = 'Mozilla.Firefox.de'; art = 'msi'; schalter = ''
+    @{ n = 'Firefox'; dauer = 80; da = "$env:ProgramFiles\Mozilla Firefox\firefox.exe"; wg = 'Mozilla.Firefox.de'; art = 'msi'; schalter = ''
        url = { 'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=de' } }
-    @{ n = '7-Zip'; da = "$env:ProgramFiles\7-Zip\7zFM.exe"; wg = '7zip.7zip'; art = 'exe'; schalter = '/S'
+    @{ n = '7-Zip'; dauer = 10; da = "$env:ProgramFiles\7-Zip\7zFM.exe"; wg = '7zip.7zip'; art = 'exe'; schalter = '/S'
        url = { if ((Hole 'https://www.7-zip.org/download.html') -match 'a/(7z\d+-x64\.exe)') { 'https://www.7-zip.org/a/' + $Matches[1] } } }
-    @{ n = 'VLC'; da = "$env:ProgramFiles\VideoLAN\VLC\vlc.exe"; wg = 'VideoLAN.VLC'; art = 'exe'; schalter = '/L=1031 /S'
+    @{ n = 'VLC'; dauer = 40; da = "$env:ProgramFiles\VideoLAN\VLC\vlc.exe"; wg = 'VideoLAN.VLC'; art = 'exe'; schalter = '/L=1031 /S'
        url = { $b = 'https://download.videolan.org/pub/videolan/vlc/last/win64/'; if ((Hole $b) -match '"(vlc-[\d.]+-win64\.exe)"') { $b + $Matches[1] } } }
-    @{ n = 'Notepad++'; da = "$env:ProgramFiles\Notepad++\notepad++.exe"; wg = 'Notepad++.Notepad++'; art = 'exe'; schalter = '/S'
+    @{ n = 'Notepad++'; dauer = 15; da = "$env:ProgramFiles\Notepad++\notepad++.exe"; wg = 'Notepad++.Notepad++'; art = 'exe'; schalter = '/S'
        url = { ((Hole 'https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/releases/latest') | ConvertFrom-Json).assets |
                Where-Object { $_.name -match 'Installer\.x64\.exe$' } | Select-Object -First 1 -ExpandProperty browser_download_url } }
-    @{ n = 'Acrobat_Reader'; da = "$env:ProgramFiles\Adobe\Acrobat DC\Acrobat\Acrobat.exe"; wg = 'Adobe.Acrobat.Reader.64-bit'; art = 'exe'; schalter = '/sAll /rs /msi EULA_ACCEPT=YES'
+    @{ n = 'Acrobat_Reader'; dauer = 200; da = "$env:ProgramFiles\Adobe\Acrobat DC\Acrobat\Acrobat.exe"; wg = 'Adobe.Acrobat.Reader.64-bit'; art = 'exe'; schalter = '/sAll /rs /msi EULA_ACCEPT=YES'
        url = { $v = ((Hole 'https://rdc.adobe.io/reader/products?lang=de&site=enterprise&os=Windows%2011&api_key=dc-get-adobereader-cdn') | ConvertFrom-Json).products.reader[0].version -replace '\.', ''
                if ($v) { "https://ardownload2.adobe.com/pub/adobe/acrobat/win/AcrobatDC/$v/AcroRdrDCx64${v}_MUI.exe" } } }
-    @{ n = 'LibreOffice'; da = "$env:ProgramFiles\LibreOffice\program\soffice.exe"; wg = 'TheDocumentFoundation.LibreOffice'; art = 'msi'
+    @{ n = 'LibreOffice'; dauer = 300; da = "$env:ProgramFiles\LibreOffice\program\soffice.exe"; wg = 'TheDocumentFoundation.LibreOffice'; art = 'msi'
        schalter = 'ALLUSERS=1 CREATEDESKTOPLINK=1 REGISTER_ALL_MSO_TYPES=1 ISCHECKFORPRODUCTUPDATES=0 QUICKSTART=0 UI_LANGS=de RebootYesNo=No'
        url = { $b = 'https://download.documentfoundation.org/libreoffice/stable/'
                $v = [regex]::Matches((Hole $b), 'href="(\d+\.\d+\.\d+)/"') | ForEach-Object { [version]$_.Groups[1].Value } | Sort-Object -Descending | Select-Object -First 1
@@ -893,8 +937,16 @@ $Programme = @(
 function Ausstatten {
     $ProgressPreference = 'SilentlyContinue'
     $log = "$Ordner\ausstatten.log"
-    $stand = { param($t) Set-Content -Path "$Ordner\ausstatten.stand" -Value $t; Add-Content -Path $log -Value "$(Get-Date -Format s) $t" }
-    & $stand 'Einstellungen'
+    # Stand: "<nr> <von> <Restsekunden> <was>", Zustand rechnet die Restzeit daraus weiter. Liegt ausstatten.pause da (PAUSE, eine
+    # Analyse will nicht warten), wartet es vor dem naechsten Programm, bis die Datei wieder weg ist (WEITER)
+    $fehlen = @($Programme | Where-Object { -not (Test-Path $_.da) })
+    $von = $fehlen.Count + 2; $nr = 0
+    $rest = 20 + ($fehlen | Measure-Object -Property dauer -Sum).Sum
+    $stand = { param($t, $d) $script:nr++; Set-Content -Path "$Ordner\ausstatten.stand" -Value "$script:nr $von $script:rest $t"; $script:rest -= $d
+        Add-Content -Path $log -Value "$(Get-Date -Format s) $t" }
+    $pause = { while (Test-Path "$Ordner\ausstatten.pause") { Set-Content -Path "$Ordner\ausstatten.stand" -Value "pause $script:nr $von $script:rest"; Start-Sleep -Seconds 2 } }
+    $script:nr = 0; $script:rest = $rest
+    & $stand 'Einstellungen' 10
     $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     Reg $pol 'ConsentPromptBehaviorAdmin' 0      # die Benutzerkontensteuerung bleibt an (Programme starten ohne Adminrechte), sagt aber von selbst Ja
     Reg $pol 'PromptOnSecureDesktop' 0
@@ -920,7 +972,8 @@ function Ausstatten {
     New-Item -ItemType Directory -Force -Path $lager | Out-Null
     foreach ($p in $Programme) {
         if (Test-Path $p.da) { Add-Content -Path $log -Value "  $($p.n): schon da"; continue }
-        & $stand $p.n
+        & $pause
+        & $stand $p.n $p.dauer
         $ok = $false; $ziel = "$lager\$($p.n -replace '\W', '').$($p.art)"
         try {
             $url = & $p.url
@@ -942,7 +995,8 @@ function Ausstatten {
         Remove-Item $ziel -ErrorAction SilentlyContinue
     }
 
-    & $stand 'Einstellungen_der_Programme'
+    & $pause
+    & $stand 'Einstellungen_der_Programme' 10
     $pf = $env:ProgramFiles
     # Chrome und Edge: ohne Begruessung, Anmeldung, Werbung und ohne Safe Browsing (sonst sperrten sie eine gefaehrliche Seite,
     # bevor man sieht, was sie tut; die Analyse will genau das sehen)
@@ -999,10 +1053,19 @@ if ($Ausstatten) {                         # der Prozess fuer das Ausstatten (Zu
 # Wie weit das Ausstatten ist: bereit, oder richtet:<was gerade> (laeuft es nicht und ist nicht fertig: starten, hoechstens zweimal,
 # danach eben ohne: dann steht im Log, was fehlt)
 function Zustand {
+    $p = Get-Item "$Ordner\ausstatten.pause" -ErrorAction SilentlyContinue   # liegengeblieben (WEITER kam nie): nach 30 min geht es weiter
+    if ($p -and ((Get-Date) - $p.LastWriteTime).TotalMinutes -gt 30) { Remove-Item $p.FullName -ErrorAction SilentlyContinue }
     if ([string](Get-Content "$Ordner\ausgestattet" -ErrorAction SilentlyContinue | Select-Object -First 1) -eq "$Ausstattung") { return 'bereit' }
     $lauf = [int](Get-Content "$Ordner\ausstatten.pid" -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($lauf -and (Get-Process -Id $lauf -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'powershell' })) {
-        return 'richtet:' + ([string](Get-Content "$Ordner\ausstatten.stand" -ErrorAction SilentlyContinue | Select-Object -First 1) -replace '\s', '_')
+        $f = Get-Item "$Ordner\ausstatten.stand" -ErrorAction SilentlyContinue
+        $t = if ($f) { "$(Get-Content $f.FullName -ErrorAction SilentlyContinue | Select-Object -First 1)".Split(' ', 4) } else { @() }
+        if ($t.Count -ge 4 -and $t[0] -eq 'pause') { return "pausiert:$($t[1])/$($t[2])/$($t[3])/" }
+        if ($t.Count -ge 4) {                  # "<nr> <von> <Rest zu Beginn> <was>": die Restzeit laeuft seit dem Schreiben weiter
+            $r = [Math]::Max(5, [int]$t[2] - [int]((Get-Date) - $f.LastWriteTime).TotalSeconds)
+            return "richtet:$($t[0])/$($t[1])/$r/$($t[3] -replace '\s', '_')"
+        }
+        return 'richtet:' + ($t -join '_')
     }
     $v = "$(Get-Content "$Ordner\ausstatten.versuche" -ErrorAction SilentlyContinue | Select-Object -First 1)".Split(' ')   # "<Ausstattung> <Versuche>"
     $versuche = if ($v[0] -eq "$Ausstattung" -and $v.Count -gt 1) { [int]$v[1] } else { 0 }
@@ -1040,6 +1103,13 @@ while ($true) {
             if ($z -eq 'PING') { Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }
             if ($z -like 'ZEIT *') { Set-Date -Date ([DateTimeOffset]::FromUnixTimeSeconds([long]$z.Substring(5)).LocalDateTime) | Out-Null; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }
             if ($z -eq 'TRENNEN') { Trennen; Start-Sleep -Seconds 4; break }
+            if ($z -like 'BILD *') {              # das Fenster auf der Seite hat diese Groesse: passende Aufloesung, dann ist die Schrift lesbar
+                $t = $z.Split(' ')
+                try { Zeile ('BILD ' + [WartungHilfe]::Passend([int]$t[1], [int]$t[2])) } catch { Zeile 'BILD ?' }
+                continue
+            }
+            if ($z -eq 'PAUSE') { Set-Content -Path "$Ordner\ausstatten.pause" -Value 1; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }   # eine Analyse will nicht warten
+            if ($z -eq 'WEITER') { Remove-Item "$Ordner\ausstatten.pause" -ErrorAction SilentlyContinue; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }
             if ($z -eq 'AGENT') {                 # eine neue Fassung von mir: speichern, neu starten, dieser hier geht
                 $neu = Base64Lesen
                 try { (Get-Item "$Ordner\wartung.ps1").IsReadOnly = $false } catch { }   # von der CD kam sie schreibgeschuetzt
@@ -2150,6 +2220,10 @@ class Mitschnitt:
             self.offen[(fern, fport, eport)] = w                 # die Antwort des Servers kommt auf derselben Verbindung
         elif not raus and nutz[:7] == b'HTTP/1.' and (w := self.offen.pop((fern, fport, eport), None)):
             w['antwort'] = nutz.split(b'\r\n', 1)[0][9:].decode('latin-1')[:60]
+            if m := re.search(rb'\r\nContent-Type: *([^\r\n;]+)', nutz[:8192], re.I):     # was der Server schickt (Spalte Inhalt)
+                w['typ'] = m[1].decode('latin-1').strip()[:60]
+            if m := re.search(rb'\r\nContent-Length: *(\d{1,12})', nutz[:8192], re.I):
+                w['laenge'] = int(m[1])
         elif raus and len(nutz) > 43 and nutz[0] == 0x16 and nutz[5] == 0x01:      # TLS ClientHello: der Name der Seite (SNI)
             p2 = 43
             p2 += 1 + nutz[p2]                                # Sitzung
@@ -2164,6 +2238,460 @@ class Mitschnitt:
                     web.append({'art': 'HTTPS', 'zeit': ts, 'host': nutz[p2 + 9:p2 + 9 + nl].decode('latin-1'), 'ziel': f'{fern}:{fport}'})
                     break
                 p2 += 4 + el
+
+
+# ── Ruf einer Adresse, wie die Spalte "Rep" bei any.run: Whitelist, Sperrlisten, dazu Land und Netzbetreiber. Nachgeschlagen
+# wird hier auf dem PC: die Listen kommen ganz herunter (frei, ohne Konto), keine Adresse einer Analyse geht dafuer hinaus ──
+RUF_QUELLEN = (
+    # k: Kennung (Datei), art: asn (Land, Netzbetreiber), top (Whitelist nach Rang), ip, netz, domain, url (der Name darin);
+    # stufe: 3 boese, 2 auffaellig, 0 Auskunft; alter: hoechstens so viele Stunden alt, dann neu holen
+    dict(k='asn', name='iptoasn.com', seite='https://iptoasn.com/', url=('https://iptoasn.com/data/ip2asn-combined.tsv.gz',),
+         art='asn', stufe=0, alter=168, wozu='Land und Netzbetreiber (AS) jeder Adresse'),
+    dict(k='tranco', name='Tranco', seite='https://tranco-list.eu/', url=('https://tranco-list.eu/top-1m.csv.zip',),
+         art='top', stufe=0, alter=168, wozu='Whitelist: die 10 000 meistbesuchten Seiten der Welt (Rangliste aus Chrome, Cloudflare, Majestic …)'),
+    dict(k='feodo', name='Feodo Tracker (abuse.ch)', seite='https://feodotracker.abuse.ch/', url=('https://feodotracker.abuse.ch/downloads/ipblocklist.txt',),
+         art='ip', stufe=3, alter=12, wozu='Steuerserver von Botnetzen (Emotet, QakBot, Dridex …)'),
+    dict(k='drop', name='Spamhaus DROP', seite='https://www.spamhaus.org/blocklists/do-not-route-or-peer/',
+         url=('https://www.spamhaus.org/drop/drop_v4.json', 'https://www.spamhaus.org/drop/drop_v6.json'),
+         art='netz', stufe=3, alter=24, wozu='ganze Netze in der Hand von Kriminellen'),
+    dict(k='tif', name='HaGeZi Threat Intelligence Feeds', seite='https://github.com/hagezi/dns-blocklists',
+         url=('https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt',),
+         art='domain', stufe=3, alter=12, wozu='Schadprogramme, Steuerserver, Phishing, Betrug (sammelt u. a. ThreatFox und URLhaus)'),
+    dict(k='urlhaus', name='URLhaus (malware-filter)', seite='https://gitlab.com/malware-filter/urlhaus-filter',
+         url=('https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt',),
+         art='domain', stufe=3, alter=12, wozu='Seiten, die gerade Schadprogramme verteilen'),
+    dict(k='phisharmy', name='Phishing Army', seite='https://phishing.army/', url=('https://phishing.army/download/phishing_army_blocklist.txt',),
+         art='domain', stufe=3, alter=12, wozu='Phishing-Seiten (aus PhishTank, OpenPhish, CERT.PL, urlscan.io …)'),
+    dict(k='openphish', name='OpenPhish', seite='https://openphish.com/', url=('https://openphish.com/feed.txt',),
+         art='url', stufe=3, alter=12, wozu='Phishing-Seiten der letzten Tage'),
+    dict(k='etcomp', name='Emerging Threats: kompromittiert', seite='https://rules.emergingthreats.net/',
+         url=('https://rules.emergingthreats.net/blockrules/compromised-ips.txt',),
+         art='ip', stufe=2, alter=24, wozu='gekaperte Rechner, die andere angreifen'),
+    dict(k='ipsum', name='IPsum (auf 3 und mehr Listen)', seite='https://github.com/stamparm/ipsum',
+         url=('https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt',),
+         art='ip', stufe=2, alter=24, wozu='Adressen, die mindestens drei Sperrlisten führen (Angreifer, Scanner)'),
+)
+# Bekannt, aber oft missbraucht: auch wenn sie in Tranco weit oben stehen, nur "auffaellig" (Kennung, Satz, Namen samt Unternamen)
+RUF_HEIKEL = (
+    ('ip', 'fragt die eigene öffentliche Adresse ab (das tun Datendiebe, um zu sehen, wo der PC steht)',
+     'api.ipify.org api64.ipify.org ipinfo.io ip-api.com ipapi.co ipapi.com ipwho.is ipwhois.app icanhazip.com ifconfig.me ifconfig.co '
+     'checkip.amazonaws.com checkip.dyndns.org checkip.dyndns.com myexternalip.com wtfismyip.com ident.me geoplugin.net freegeoip.app '
+     'ipgeolocation.io ip.sb ipecho.net myip.opendns.com extreme-ip-lookup.com api.myip.com showmyip.com ip2location.io ipdata.co '
+     'iplogger.org iplogger.com 2ip.ru ip.seeip.org l2.io'),
+    ('ablage', 'Datei- oder Textablage, gern missbraucht, um Schadcode nachzuladen oder Daten abzulegen',
+     'pastebin.com paste.ee hastebin.com rentry.co rentry.org controlc.com dpaste.org dpaste.com transfer.sh temp.sh file.io gofile.io '
+     'anonfiles.com bayfiles.com mediafire.com mega.nz mega.co.nz catbox.moe 0x0.st filebin.net sendspace.com ufile.io pixeldrain.com '
+     'dropboxusercontent.com raw.githubusercontent.com objects.githubusercontent.com gist.githubusercontent.com cdn.discordapp.com '
+     'media.discordapp.net files.fm qu.ax tmpfiles.org uploadfiles.io anonymfile.com bashupload.com paste.rs'),
+    ('bot', 'Schnittstelle eines Chat-Dienstes, über die Schadprogramme Befehle holen oder Daten wegschicken',
+     'api.telegram.org discordapp.com'),
+    ('tunnel', 'dynamischer Name oder Tunnel: so erreicht man Rechner ohne feste Adresse (typisch für Fernsteuerungen)',
+     'duckdns.org ddns.net hopto.org zapto.org sytes.net servebeer.com servehttp.com myftp.biz myftp.org no-ip.biz no-ip.org noip.me '
+     'redirectme.net serveftp.com ngrok.io ngrok-free.app ngrok.app trycloudflare.com loca.lt serveo.net portmap.io portmap.host '
+     'playit.gg dynu.net mooo.com chickenkiller.com linkpc.net 3utilities.com bounceme.net ddnsfree.com kozow.com freeddns.org'),
+)
+
+RUF_HEIKEL_NAMEN = {n: (art, satz) for art, satz, namen in RUF_HEIKEL for n in namen.split()}
+
+
+def ip_wert(s):
+    """(4 oder 6, Zahl) fuer eine Adresse, sonst None. ::ffff:a.b.c.d gilt als IPv4"""
+    s = str(s).strip().strip('[]')
+    if s.startswith('::ffff:') and '.' in s:
+        s = s[7:]
+    if re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', s):
+        try:
+            return 4, struct.unpack('>I', socket.inet_aton(s))[0]
+        except OSError:
+            return None
+    if ':' in s:
+        try:
+            return 6, int.from_bytes(socket.inet_pton(socket.AF_INET6, s.split('%')[0]), 'big')
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def ip_lokal(v, x):
+    """Eine Adresse, die nicht ins Internet geht: das Netz der VM (10.0.2.x), privat, Rundruf, link-local, Loopback"""
+    if v == 4:
+        a = x >> 24
+        return a in (0, 10, 127) or a >= 224 or x >> 20 == 0xAC1 or x >> 16 in (0xC0A8, 0xA9FE) or x >> 22 == 0x191   # 172.16/12, 192.168, 169.254, 100.64/10
+    return x >> 120 == 0xFF or x >> 118 == 0x3FA or x >> 118 == 0x3FB or x >> 121 == 0x7E or x <= 1   # ff00::/8, fe80::/10, fec0::/10, fc00::/7, ::1
+
+
+def ruf_eintrag(z):
+    """Ein eigener Eintrag (Whitelist, Sperrliste): ein Name (gilt mit allen Unternamen), eine Adresse, ein Netz (CIDR) oder ein
+    Netzbetreiber (AS1234). Auch eine ganze Adresse (https://...) geht: dann gilt ihr Name. None: nichts davon"""
+    z = z.split('#', 1)[0].strip().lower()
+    if '://' in z:
+        z = urllib.parse.urlsplit(z).hostname or ''
+    z = z.strip().strip('.')
+    if z.startswith('*.'):
+        z = z[2:]
+    if m := re.fullmatch(r'as(?:n)?\s*(\d{1,10})', z):
+        return 'asn', int(m[1])
+    if '/' in z:
+        a, _, n = z.partition('/')
+        w = ip_wert(a)
+        if w and n.isdigit() and int(n) <= (32 if w[0] == 4 else 128):
+            bits = 32 if w[0] == 4 else 128
+            maske = (1 << bits) - (1 << (bits - int(n)))
+            return 'netz', (w[0], w[1] & maske, (w[1] & maske) | ((1 << (bits - int(n))) - 1))
+        return None
+    if w := ip_wert(z):
+        return 'ip', w
+    if re.fullmatch(r'(?=.{3,253}$)[a-z0-9_]([a-z0-9_-]{0,62}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,62}[a-z0-9_])?)+', z) and not z[-1].isdigit():
+        return 'name', z
+    return None
+
+
+def ruf_schluessel(b):
+    """Was in einem Bericht nachzuschlagen ist: Namen und Adressen aus dem Mitschnitt und von Sysmon"""
+    nz, out = b.get('netz') or {}, set()
+    for d in nz.get('dns', []):
+        out.add(d.get('name', ''))
+        out.update(d.get('antworten', []))
+    for w in nz.get('web', []):
+        out.add(w.get('host', ''))
+        out.add(str(w.get('ziel', '')).rpartition(':')[0])
+    for v in nz.get('verbindungen', []):
+        out.add(v.get('ziel', ''))
+    for v in (b.get('verbindungen') or []) + (b.get('fremdnetz') or []):
+        out.update((v.get('ziel') or '', v.get('name') or ''))
+    for d in (b.get('dns') or []) + (b.get('fremddns') or []):
+        out.add(d.get('frage') or '')
+        out.update(a.strip().replace('::ffff:', '') for a in str(d.get('antwort') or '').split(';') if a.strip() and not a.strip().startswith('type:'))
+    return sorted(x.lower() for x in out if x and len(x) < 256)
+
+
+class Ruf:
+    """Wie bekannt oder beruechtigt ein Name oder eine Adresse ist (pruefe), mit Land und Netzbetreiber. Die Listen (RUF_QUELLEN)
+    liegen im Ordner ruf und kommen neu, wenn sie zu alt sind; gelesen werden sie erst, wenn eine Analyse sie braucht, und wieder
+    vergessen, wenn 20 Minuten niemand fragt (sie belegen im Speicher etwa 100 MB). Dazu die eigenen Eintraege (eigene.json)"""
+    TOP, TOP_MERKEN = 10000, 100000           # so weit oben in Tranco: Whitelist; bis hierher merkt es sich den Platz
+
+    def __init__(self, ordner):
+        self.ordner, self.d, self.laedt, self.jetzt, self.genutzt, self.cache, self.zuletzt = ordner, None, False, '', 0, {}, 0
+        self.lock, self.wacht, self.fehler = threading.Lock(), False, ''
+        self.eigen = self.eigene_lesen()
+        self.eigen_p = self.eigene_parsen()
+
+    def p(self, *t):
+        return os.path.join(self.ordner, *t)
+
+    def stand(self):
+        try:
+            with open(self.p('stand.json'), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def stand_schreiben(self, s):
+        os.makedirs(self.ordner, exist_ok=True)
+        with open(self.p('stand.json.neu'), 'w', encoding='utf-8') as f:
+            json.dump(s, f)
+        os.replace(self.p('stand.json.neu'), self.p('stand.json'))
+
+    # ── eigene Eintraege ──
+    def eigene_lesen(self):
+        try:
+            with open(self.p('eigene.json'), encoding='utf-8') as f:
+                e = json.load(f)
+            return {k: [str(x) for x in e.get(k, [])][:5000] for k in ('weiss', 'schwarz')}
+        except (OSError, ValueError, AttributeError):
+            return {'weiss': [], 'schwarz': []}
+
+    def eigene_parsen(self):
+        return {k: [(e[0], e[1], z) for z in self.eigen[k] if (e := ruf_eintrag(z))] for k in ('weiss', 'schwarz')}
+
+    def eigene_setzen(self, weiss=None, schwarz=None):
+        """Die eigenen Listen ersetzen (Zeilen). Zurueck: was nicht zu lesen war"""
+        falsch, neu = [], dict(self.eigen)
+        for k, zeilen in (('weiss', weiss), ('schwarz', schwarz)):
+            if zeilen is None:
+                continue
+            gut = []
+            for z in [str(z) for z in zeilen][:5000]:
+                if not z.split('#', 1)[0].strip():
+                    continue
+                if ruf_eintrag(z) is None:
+                    falsch.append(z.strip()[:80])
+                elif z.strip() not in gut:
+                    gut.append(z.strip()[:300])
+            neu[k] = gut
+        os.makedirs(self.ordner, exist_ok=True)
+        with open(self.p('eigene.json.neu'), 'w', encoding='utf-8') as f:
+            json.dump(neu, f, ensure_ascii=False, indent=1)
+        os.replace(self.p('eigene.json.neu'), self.p('eigene.json'))
+        self.eigen = neu
+        self.eigen_p, self.cache = self.eigene_parsen(), {}
+        return falsch[:8]
+
+    def dazu(self, liste, eintrag):
+        """Ein Eintrag aus der Tabelle (Knopf am Ruf): auf die eine Liste, von der anderen herunter"""
+        if liste not in ('weiss', 'schwarz') or ruf_eintrag(str(eintrag)) is None:
+            return {'fehler': 'Das ist weder ein Name noch eine Adresse.'}
+        andere = 'schwarz' if liste == 'weiss' else 'weiss'
+        e = str(eintrag).strip().lower()
+        self.eigene_setzen(**{liste: [x for x in self.eigen[liste] if x.lower() != e] + [e], andere: [x for x in self.eigen[andere] if x.lower() != e]})
+        return {'ok': True}
+
+    def eigen_treffer(self, name, ip, asn):
+        """('weiss' oder 'schwarz', Eintrag), wenn ein eigener Eintrag passt"""
+        for liste in ('weiss', 'schwarz'):
+            for art, w, z in self.eigen_p[liste]:
+                if art == 'name' and name and (name == w or name.endswith('.' + w)) or art == 'ip' and ip == w \
+                        or art == 'netz' and ip and ip[0] == w[0] and w[1] <= ip[1] <= w[2] or art == 'asn' and asn == w:
+                    return liste, z
+        return None
+
+    # ── die Listen ──
+    def veraltet(self, q, s):
+        e = s.get(q['k']) or {}
+        if not os.path.exists(self.p(q['k'] + '.dat')):
+            return time.time() - e.get('versucht', 0) > 600
+        return time.time() - e.get('zeit', 0) > q['alter'] * 3600 and time.time() - e.get('versucht', 0) > 3600
+
+    def herunterladen(self, alle=False):
+        """Fehlende und zu alte Listen neu holen. Zurueck: ob sich etwas geaendert hat"""
+        os.makedirs(self.ordner, exist_ok=True)
+        s, neu = self.stand(), False
+        for q in RUF_QUELLEN:
+            if not (alle or self.veraltet(q, s)):
+                continue
+            self.jetzt = q['name']
+            e = s.setdefault(q['k'], {})
+            e['versucht'] = time.time()
+            try:
+                teile = []
+                for u in q['url']:
+                    with holen(u, 90) as r:
+                        teile.append(r.read(96 << 20))
+                if q['art'] == 'top':           # aus der Million nur die ersten 100 000 (Rang, Name)
+                    with zipfile.ZipFile(io.BytesIO(teile[0])) as z:
+                        with z.open(z.namelist()[0]) as f:
+                            b = b''.join(f.readline() for _ in range(self.TOP_MERKEN))
+                elif q['art'] == 'asn':
+                    b = teile[0]
+                    if b[:2] != b'\x1f\x8b':
+                        raise ValueError('kein gzip')
+                else:
+                    b = b'\n'.join(teile)
+                if len(b) < 20:
+                    raise ValueError('leer')
+                with open(self.p(q['k'] + '.neu'), 'wb') as f:
+                    f.write(b)
+                os.replace(self.p(q['k'] + '.neu'), self.p(q['k'] + '.dat'))
+                e.update(zeit=time.time(), bytes=len(b))
+                e.pop('fehler', None)
+                neu = True
+            except (OSError, ValueError, EOFError, zipfile.BadZipFile, http.client.HTTPException) as x:
+                e['fehler'] = (f'{x}' or type(x).__name__)[:160]
+            self.stand_schreiben(s)
+        self.jetzt = ''
+        return neu
+
+    def lesen(self):
+        """Alle Listen in den Speicher: Bereiche fuer Land und Netzbetreiber (sortiert, zum Halbieren), Mengen fuer Namen und Adressen"""
+        import array, bisect
+        d = {'v4': (array.array('I'), array.array('I'), array.array('I'), array.array('H')), 'v6': ([], [], array.array('I'), array.array('H')),
+             'cc': [''], 'asname': {}, 'top': {}, 'ips': {}, 'netze': [], 'namen': {}, 'zahl': {}, 'bisect': bisect}
+        ccnr = {'': 0}
+        for q in RUF_QUELLEN:
+            try:
+                with open(self.p(q['k'] + '.dat'), 'rb') as f:
+                    b = f.read()
+            except OSError:
+                continue
+            n = 0
+            if q['art'] == 'asn':
+                for z in gzip.decompress(b).decode('utf-8', 'replace').splitlines():
+                    t = z.split('\t')
+                    if len(t) < 5 or t[2] == '0':
+                        continue
+                    a, e = ip_wert(t[0]), ip_wert(t[1])
+                    if not a or not e or a[0] != e[0]:
+                        continue
+                    cc = t[3] if re.fullmatch(r'[A-Z]{2}', t[3]) else ''
+                    c = ccnr.setdefault(cc, len(ccnr))
+                    if c == len(d['cc']):
+                        d['cc'].append(cc)
+                    tab = d['v4' if a[0] == 4 else 'v6']
+                    tab[0].append(a[1]), tab[1].append(e[1]), tab[2].append(int(t[2])), tab[3].append(c)
+                    d['asname'].setdefault(int(t[2]), t[4][:80])
+                    n += 1
+                for v in ('v4', 'v6'):         # nach Anfang sortiert (die Datei ist es schon; sicher ist sicher)
+                    tab = d[v]
+                    if any(tab[0][i] > tab[0][i + 1] for i in range(len(tab[0]) - 1)):
+                        o = sorted(range(len(tab[0])), key=tab[0].__getitem__)
+                        d[v] = tuple(array.array(x.typecode, (x[i] for i in o)) if isinstance(x, array.array) else [x[i] for i in o] for x in tab)
+            elif q['art'] == 'top':
+                for z in b.decode('utf-8', 'replace').splitlines():
+                    r, _, name = z.partition(',')
+                    if r.isdigit() and name:
+                        d['top'].setdefault(name.strip().lower(), int(r))
+                        n += 1
+            else:
+                for z in b.decode('utf-8', 'replace').splitlines():
+                    z = z.strip()
+                    if not z or z[0] in '#!;':
+                        continue
+                    if q['art'] == 'netz':
+                        try:
+                            j = json.loads(z)
+                        except ValueError:
+                            continue
+                        e = ruf_eintrag(j.get('cidr', '')) if isinstance(j, dict) else None
+                        if e and e[0] == 'netz':
+                            d['netze'].append((*e[1], q['k']))
+                            n += 1
+                        continue
+                    w = z.split()[-1] if q['art'] != 'url' else (urllib.parse.urlsplit(z).hostname or '')
+                    w = w.lower().strip('.')
+                    if q['art'] == 'ip':
+                        w = z.split()[0]
+                        if ip_wert(w):
+                            d['ips'][w] = d['ips'].get(w, ()) + (q['k'],)
+                            n += 1
+                    elif w and '.' in w and w not in ('localhost', '0.0.0.0'):
+                        alt = d['namen'].get(w)
+                        if not alt or q['k'] not in alt:
+                            d['namen'][w] = (alt or ()) + (q['k'],)
+                        n += 1
+            d['zahl'][q['k']] = n
+        s = self.stand()
+        for k, n in d['zahl'].items():
+            s.setdefault(k, {})['eintraege'] = n
+        self.stand_schreiben(s)
+        return d
+
+    def vorbereiten(self, neu=False):
+        """Im Hintergrund: Listen holen (fehlende, zu alte; neu: alle) und lesen. Schon gelesen und nichts neu: bleibt so"""
+        self.genutzt = time.time()
+        with self.lock:
+            if self.laedt:
+                return
+            s = self.stand()
+            if self.d is not None and not neu and not any(self.veraltet(q, s) for q in RUF_QUELLEN):
+                return
+            self.laedt = True
+
+        def los():
+            try:
+                geaendert = self.herunterladen(neu)
+                if self.d is None or geaendert:
+                    d = self.lesen()
+                    self.d, self.cache, self.fehler = d, {}, ''
+            except Exception as e:                # ein Fehler darf das Hilfsprogramm nicht anhalten; die Seite sieht ihn
+                self.fehler = f'{type(e).__name__}: {e}'[:200]
+            finally:
+                self.laedt = False
+            with self.lock:
+                if self.wacht or self.d is None:
+                    return
+                self.wacht = True
+            while time.time() - self.genutzt < 1200 or self.laedt:   # nach 20 min ohne Frage: den Speicher wieder frei
+                time.sleep(60)
+            self.d, self.cache, self.wacht = None, {}, False
+        threading.Thread(target=los, daemon=True).start()
+
+    def kurz(self):
+        return {'bereit': self.d is not None, 'laedt': self.laedt, 'jetzt': self.jetzt, 'fehler': getattr(self, 'fehler', '')}
+
+    def pruefe(self, keys, warten=0):
+        """{Name oder Adresse: {r: weiss, unbekannt, auffaellig, boese, lokal oder pruefen (Listen noch nicht da), warum: [Saetze],
+        cc, asn, org, rang, art, listen}}"""
+        self.vorbereiten()
+        ende = time.time() + warten
+        while self.d is None and time.time() < ende and self.laedt:
+            time.sleep(0.5)
+        d, out = self.d, {}
+        for k in list(keys)[:4000]:
+            k = str(k).strip().lower().rstrip('.')
+            if not k or len(k) > 255:
+                continue
+            c = self.cache.get(k)
+            if c is None:
+                c = self.eins(k, d)
+                if d is not None:
+                    self.cache[k] = c
+            out[k] = c
+        return {'ruf': out, 'stand': self.kurz()}
+
+    def asn_von(self, d, ip):
+        tab = d['v4' if ip[0] == 4 else 'v6']
+        i = d['bisect'].bisect_right(tab[0], ip[1]) - 1
+        if i >= 0 and tab[1][i] >= ip[1]:
+            return d['cc'][tab[3][i]], tab[2][i], d['asname'].get(tab[2][i], '')
+        return '', 0, ''
+
+    def eins(self, k, d):
+        ip = ip_wert(k)
+        name = '' if ip else k
+        if ip and ip_lokal(*ip):
+            return {'r': 'lokal', 'warum': ['geht nicht ins Internet: das Netz der VM, ein privates Netz oder ein Rundruf']}
+        out = {}
+        if ip and d:
+            cc, asn, org = self.asn_von(d, ip)
+            out.update({'cc': cc, 'asn': asn, 'org': org} if asn else {})
+        teile = name.split('.')
+        namen = ['.'.join(teile[i:]) for i in range(len(teile) - 1)] if name else []   # a.b.example.com, b.example.com, example.com
+        e = self.eigen_treffer(name, ip, out.get('asn'))
+        if e:
+            return {**out, 'r': 'weiss' if e[0] == 'weiss' else 'boese', 'warum': [('eigene Whitelist: ' if e[0] == 'weiss' else 'eigene Sperrliste: ') + e[1]],
+                    'eigen': e[0]}
+        heikel = next((RUF_HEIKEL_NAMEN[n] for n in namen if n in RUF_HEIKEL_NAMEN), None)
+        if d is None:                              # die Listen sind noch nicht da: ein Rest, den man ohne sie weiss
+            return {**out, 'r': 'auffaellig', 'warum': [heikel[1]], 'art': heikel[0]} if heikel else {**out, 'r': 'pruefen', 'warum': ['die Listen werden noch geladen']}
+        q = {x['k']: x for x in RUF_QUELLEN}
+        treffer = []                               # (Liste, was darauf steht)
+        if ip:
+            treffer += [(x, k) for x in d['ips'].get(k, ())]
+            treffer += [(n[3], ruf_netz_text(n)) for n in d['netze'] if n[0] == ip[0] and n[1] <= ip[1] <= n[2]]
+        for n in namen:
+            treffer += [(x, n) for x in d['namen'].get(n, ())]
+        rang = min((d['top'][n] for n in namen if n in d['top']), default=0)
+        if rang:
+            out['rang'] = rang
+        warum, r = [], 'unbekannt'
+        boese = [(x, w) for x, w in treffer if q[x]['stufe'] == 3]
+        mittel = [(x, w) for x, w in treffer if q[x]['stufe'] == 2]
+        for x, w in boese + mittel:
+            warum.append(f'steht auf {q[x]["name"]}' + (f' ({w})' if w != k else '') + f': {q[x]["wozu"]}')
+        if boese:
+            # Steht eine der meistbesuchten Seiten selbst auf der Liste (nicht nur ein Unterteil), eher ein Irrtum der Liste: auffaellig
+            r = 'auffaellig' if all(0 < d['top'].get(w, 0) <= self.TOP for _, w in boese) else 'boese'
+            if r == 'auffaellig':
+                warum.append(f'… ist aber eine der meistbesuchten Seiten (Tranco Platz {rang}): vielleicht ein Irrtum der Liste')
+        elif mittel or heikel:
+            r = 'auffaellig'
+        if heikel:
+            warum.append(heikel[1])
+            out['art'] = heikel[0]
+        if r == 'unbekannt' and rang and rang <= self.TOP:
+            r = 'weiss'
+            warum.append(f'Whitelist: eine der 10 000 meistbesuchten Seiten (Tranco Platz {rang})')
+        elif r == 'unbekannt':
+            warum.append('auf keiner Liste' + (f' (Tranco Platz {rang})' if rang else '') + ('' if name else ': eine Adresse ohne Namen'))
+        if treffer:
+            out['listen'] = sorted({x for x, _ in treffer})
+        return {**out, 'r': r, 'warum': warum}
+
+    def liste(self):
+        """Fuer die Seite: die Quellen mit Stand, die eigenen Eintraege, die eingebauten heiklen Namen"""
+        s = self.stand()
+        return {'quellen': [{**{k: q[k] for k in ('k', 'name', 'seite', 'wozu', 'stufe', 'art', 'alter')}, 'url': q['url'][0],
+                             **{k: v for k, v in (s.get(q['k']) or {}).items() if k in ('zeit', 'eintraege', 'fehler', 'bytes', 'versucht')}} for q in RUF_QUELLEN],
+                'eigene': self.eigen, 'heikel': [{'k': a, 'text': satz, 'namen': l.split()} for a, satz, l in RUF_HEIKEL],
+                'top': self.TOP, 'stand': self.kurz()}
+
+
+def ruf_netz_text(n):
+    """Ein Netz aus DROP als a.b.c.d/nn"""
+    v, a, e = n[0], n[1], n[2]
+    bits = (32 if v == 4 else 128) - (e - a + 1).bit_length() + 1
+    return (socket.inet_ntoa(struct.pack('>I', a)) if v == 4 else socket.inet_ntop(socket.AF_INET6, a.to_bytes(16, 'big'))) + f'/{bits}'
 
 
 def cd_abbild(ziel, dateien):
@@ -2701,6 +3229,18 @@ def neu_starten():
         os._exit(0)
     except Exception as e:     # noqa: BLE001 - dann laeuft das alte weiter, und die Seite erfaehrt, warum
         NEUSTART_FEHLER = f'Neustart ging nicht: {e}'[:200]
+
+
+def zustand_lesen(z):
+    """Was der Agent zu seinem Ausstatten sagt (PONG ... <zustand>): bereit, richtet:<nr>/<von>/<Restsekunden>/<was> oder
+    pausiert:<nr>/<von>/<Rest>/ (aeltere Agents: richtet:<was>). Als {phase, was, nr, von, rest} fuer die Seite"""
+    art, _, rest = z.partition(':')
+    if art not in ('richtet', 'pausiert'):
+        return {'phase': 'bereit'}
+    t = rest.split('/', 3)
+    if len(t) == 4 and all(x.isdigit() for x in t[:3]):
+        return {'phase': 'ausstatten', 'pause': art == 'pausiert', 'nr': int(t[0]), 'von': int(t[1]), 'rest': int(t[2]), 'was': t[3].replace('_', ' ')}
+    return {'phase': 'ausstatten', 'pause': art == 'pausiert', 'was': rest.replace('_', ' ')}
 
 
 class AgentDraht:
@@ -3338,6 +3878,11 @@ class Turbo:
         """Waehrend eine Analyse laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie bei any.run"""
         i = str(d.get('id', ''))
         vm, a = self.vms.get(i), self.analysen.get(i, {})
+        if d.get('was') == 'eilig':             # nicht warten, bis Windows ausgestattet ist und lange genug laeuft (analyse_lauf)
+            if a.get('stand') != 'laeuft':
+                return {'fehler': 'Gerade wartet keine Analyse.'}
+            a['eilig'] = True
+            return {'ok': True}
         if not vm or not a.get('laeuft') or not vm.get('draht'):
             return {'fehler': 'Gerade läuft kein Programm.'}
         try:
@@ -3366,6 +3911,46 @@ class Turbo:
                 if dr.zeile(rest) == b'ERHALTEN':
                     return {'ok': True}
             return {'fehler': 'Windows hat den Text nicht angenommen (startet es noch?).'}
+        except OSError:
+            return {'fehler': 'Windows antwortet nicht.'}
+        finally:
+            dr.schloss.release()
+
+    def bild_senden(self, vm, d):
+        """Die Aufloesung, die zum Fenster auf der Seite passt (bildgroesse), an Windows (Agent: BILD). Die Antwort liest, wer
+        gerade liest (sie wird uebergangen)"""
+        if vm.get('bildwunsch'):
+            try:
+                d.senden(b'BILD %d %d\n' % vm['bildwunsch'])
+            except OSError:
+                pass
+
+    def bildgroesse(self, d):
+        """Das Fenster der Analyse-VM auf der Seite hat w x h Punkte: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst
+        (ab 1280 x 720). Ohne Grafiktreiber (der verriete die VM) folgt das Bild dem Fenster sonst nicht, und klein gerechnet ist die
+        Schrift nicht zu lesen. Waehrend eine Analyse laeuft, erst danach"""
+        i = str(d.get('id', ''))
+        vm = self.vms.get(i)
+        try:
+            w, h = max(640, min(int(d.get('w')), 7680)), max(480, min(int(d.get('h')), 4320))
+        except (TypeError, ValueError):
+            return {'fehler': 'Falsche Größe'}
+        if not vm or not vm.get('analyse'):
+            return {'fehler': 'Die Analyse-VM ist aus.'}
+        vm['bildwunsch'] = (w, h)
+        if self.analysen.get(i, {}).get('stand') == 'laeuft':
+            return {'ok': 'danach'}
+        dr = vm.setdefault('draht', AgentDraht(self, vm))
+        if not dr.schloss.acquire(timeout=2):
+            return {'ok': 'danach'}
+        try:
+            dr.senden(b'BILD %d %d\n' % (w, h))
+            ende = time.time() + 6
+            while (rest := ende - time.time()) > 0:
+                z = dr.zeile(rest)
+                if z and z.startswith(b'BILD '):
+                    return {'ok': z[5:].decode('utf-8', 'replace')}
+            return {'fehler': 'Windows antwortet nicht (startet es noch?).'}
         except OSError:
             return {'fehler': 'Windows antwortet nicht.'}
         finally:
@@ -3403,6 +3988,7 @@ class Turbo:
     def analyse_los(self, h, d):
         """Die Seite schickt ein Programm (der Rumpf der Anfrage): es laeuft in der Analyse-VM i, sekunden lang"""
         n, i = int(h.headers.get('Content-Length', 0)), str(d.get('id', ''))
+        RUF.vorbereiten()                       # die Listen fuer den Ruf schon jetzt holen und lesen, bis das Programm laeuft
         h.close_connection = True
         vm = self.vms.get(i)
         if n > 256 << 20:
@@ -3419,7 +4005,8 @@ class Turbo:
             return {'fehler': 'Es läuft schon eine Analyse.'}
         sek = max(10, min(int(d.get('sekunden', 60)) if str(d.get('sekunden', '')).isdigit() else 60, 900))
         opt = {'ort': d.get('ort') if d.get('ort') in ('downloads', 'temp', 'desktop', 'appdata') else 'downloads',
-               'befehl': str(d.get('befehl', ''))[:500], 'rechte': 'benutzer' if d.get('rechte') == 'benutzer' else 'admin'}
+               'befehl': str(d.get('befehl', ''))[:500], 'rechte': 'benutzer' if d.get('rechte') == 'benutzer' else 'admin',
+               'msi': 'fenster' if d.get('msi') == 'fenster' else 'still'}
         link = str(d.get('link', '')).strip()
         if link:                                # statt einer Datei eine Adresse: sie geht im Browser in Windows auf (Agent: LINK)
             if not re.fullmatch(r'https?://[^\s"<>\\]{1,2000}', link):
@@ -3439,15 +4026,17 @@ class Turbo:
         threading.Thread(target=self.analyse_lauf, args=(i, vm, name, daten, sek, nr, opt), daemon=True).start()
         return {'ok': nr}
 
-    def sauber_passt(self, i, vm):
-        """Gibt es den sauberen Stand der Analyse-VM i, und passt er zu ihrer Hardware, wie sie jetzt laeuft (stand_kennung)?"""
+    def sauber_passt(self, i, vm, vorlaeufig=False):
+        """Gibt es den sauberen Stand der Analyse-VM i, und passt er zu ihrer Hardware, wie sie jetzt laeuft (stand_kennung)? Ein
+        vorlaeufiger (aufgenommen, bevor Windows fertig ausgestattet war, weil eine Analyse nicht warten wollte) zaehlt nur mit vorlaeufig:
+        die Wache nimmt danach einen richtigen auf"""
         try:
-            gemerkt = open(self.wirt.p(f'.{i}.sauber')).read().strip()
+            gemerkt = open(self.wirt.p(f'.{i}.sauber')).read().split()
         except OSError:
             return False
-        return gemerkt == vm.get('sig') and any(b['name'] == 'sauber' and b['ram'] for b in self.bilder(i))
+        return bool(gemerkt) and gemerkt[0] == vm.get('sig') and (len(gemerkt) == 1 or vorlaeufig) and any(b['name'] == 'sauber' and b['ram'] for b in self.bilder(i))
 
-    def sauber_aufnehmen(self, i, vm, d):
+    def sauber_aufnehmen(self, i, vm, d, vorlaeufig=False):
         """Den sauberen Stand aufnehmen (savevm): vorher die DVDs heraus (darin waren Windows und die Antwort-CD mit den Werkzeugen),
         und der Agent macht seine Verbindung zu (sonst hinge sie im Schnappschuss, nach dem Zuruecksetzen ginge sie ins Leere)"""
         hmp = lambda befehl, zeit=900: self.qmp(vm, ('human-monitor-command', {'command-line': befehl}), zeit=zeit)
@@ -3472,7 +4061,7 @@ class Turbo:
         if r != '':
             raise OSError('Den sauberen Stand konnte QEMU nicht aufnehmen: ' + str(r))
         with open(self.wirt.p(f'.{i}.sauber'), 'w') as f:
-            f.write(vm.get('sig', ''))
+            f.write(vm.get('sig', '') + (' vorlaeufig' if vorlaeufig else ''))
 
     def sauber_laden(self, i, vm, d):
         """Zurueck auf den sauberen Stand (loadvm): was ein Programm angerichtet hat, ist weg"""
@@ -3538,8 +4127,8 @@ class Turbo:
                     vm['einrichtung'] = {'phase': 'ausstatten', 'was': 'Agent', 'laufzeit': lz}
                     self.agent_neu(i, d)
                     continue
-                if zustand.startswith('richtet'):
-                    vm['einrichtung'] = {'phase': 'ausstatten', 'was': zustand.partition(':')[2].replace('_', ' '), 'laufzeit': lz}
+                if zustand.startswith(('richtet', 'pausiert')):
+                    vm['einrichtung'] = {**zustand_lesen(zustand), 'laufzeit': lz}
                     continue
                 if self.sauber_passt(i, vm):
                     vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
@@ -3591,6 +4180,7 @@ class Turbo:
                 if p:
                     return p
             raise OSError('Der Agent in Windows antwortet nicht. Ist Windows fertig eingerichtet? (Das dauert nach dem Anlegen etwa 20 Minuten.)')
+        pausiert = False
         with d.schloss:
             try:
                 fassung, lz, zustand = agent('Wartet auf den Agent in Windows …')
@@ -3599,26 +4189,48 @@ class Turbo:
                     fassung, lz, zustand = agent('Bringt den Agent in Windows auf den neuen Stand …', 120)
                     if fassung != neu:
                         raise OSError('Der neue Agent meldet sich nicht.')
-                while zustand.startswith('richtet'):   # Windows bekommt noch Programme und Einstellungen (nur einmal)
-                    schritt('Windows wird noch ausgestattet (Programme, Einstellungen, nur einmal), gerade: '
-                            f'{zustand.partition(":")[2].replace("_", " ") or "…"} …')
-                    time.sleep(10)
+                # Windows bekommt noch Programme und Einstellungen (nur einmal): warten, mit Fortschritt. Will man nicht warten (eilig,
+                # Knopf auf der Seite), pausiert das Ausstatten nach dem Programm, das gerade installiert wird (mitten drin abbrechen
+                # ginge schief, und zwei Installationen zugleich laesst Windows Installer nicht zu), und die Probe kommt gleich dran
+                while zustand.startswith(('richtet', 'pausiert')):
+                    z = a['fortschritt'] = zustand_lesen(zustand)
+                    a['wartet'] = 'ausstatten'
+                    if a.get('eilig') and z.get('pause'):
+                        pausiert = True
+                        break
+                    if a.get('eilig') and not a.get('pause_gesagt'):
+                        d.senden(b'PAUSE\n')
+                        a['pause_gesagt'] = True
+                    nr, noch = f'{z["nr"]} von {z["von"]}, ' if z.get('nr') else '', f', noch etwa {-(-z["rest"] // 60)} min' if z.get('rest') else ''
+                    schritt(f'Wartet, bis {z["was"]} fertig installiert ist, dann pausiert das Ausstatten …' if a.get('eilig') else
+                            f'Windows wird noch ausgestattet ({nr}gerade {z["was"]}{noch}) …')
+                    time.sleep(4)
                     fassung, lz, zustand = agent(a['schritt'], 600)
-                if not self.sauber_passt(i, vm):
-                    while lz < TARN_LAUFZEIT:
+                a.pop('fortschritt', None)
+                if a.get('eilig') and (pausiert or not self.sauber_passt(i, vm)):
+                    schritt('Merkt sich einen vorläufigen sauberen Stand (den richtigen nimmt sie auf, wenn Windows fertig ist) …')
+                    a['wartet'] = None
+                    self.sauber_aufnehmen(i, vm, d, vorlaeufig=True)
+                elif not self.sauber_passt(i, vm):
+                    while lz < TARN_LAUFZEIT and not a.get('eilig'):
+                        a['wartet'] = 'laufzeit'
                         schritt(f'Windows soll vor dem ersten Lauf {TARN_LAUFZEIT // 60} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): '
                                 f'noch {-(-(TARN_LAUFZEIT - lz) // 60)} min …')
-                        time.sleep(10)
+                        time.sleep(5)
                         fassung, lz, zustand = agent(a['schritt'])
+                    a['wartet'] = None
                     schritt('Merkt sich den sauberen Stand (nur beim ersten Mal) …')
-                    self.sauber_aufnehmen(i, vm, d)
+                    self.sauber_aufnehmen(i, vm, d, vorlaeufig=lz < TARN_LAUFZEIT)
                 else:
                     schritt('Setzt Windows auf den sauberen Stand zurück …')
                     self.sauber_laden(i, vm, d)
-                vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
+                a['wartet'] = None
+                if not pausiert:
+                    vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
                 agent('Wartet auf den Agent in Windows …', 120)
                 d.senden(b'ZEIT %d\n' % int(time.time()))
                 d.ping(10)
+                self.bild_senden(vm, d)
                 try:
                     os.remove(mit)
                 except OSError:
@@ -3694,6 +4306,8 @@ class Turbo:
                     raise OSError('Windows meldet: ' + str(bericht['fehler']))
                 schritt('Wertet den Netzwerkverkehr aus …')
                 bericht['netz'] = mitschnitt_lesen(mit)
+                schritt('Prüft den Ruf der Namen und Adressen (Whitelist, Sperrlisten, Land) …')
+                bericht['ruf'] = RUF.pruefe(ruf_schluessel(bericht), warten=120)['ruf']
                 if daten:
                     bericht['datei'] = datei_lesen(daten)
                 bericht['bilder'] = a['bilder']
@@ -3713,8 +4327,14 @@ class Turbo:
                     pass
             # Danach wieder sauber: was das Programm angerichtet hat, ist weg
             try:
-                if self.lebt(vm) and self.sauber_passt(i, vm):
+                if self.lebt(vm) and self.sauber_passt(i, vm, vorlaeufig=True):
                     self.sauber_laden(i, vm, d)
+                    for _ in range(20):          # bis der Agent wieder da ist (er trennt sich vor dem Schnappschuss)
+                        if d.ping(3):
+                            break
+                    if pausiert:                 # im vorlaeufigen Stand wartet das Ausstatten: weiter damit
+                        d.senden(b'WEITER\n')
+                    self.bild_senden(vm, d)
             except OSError:
                 pass
 
@@ -4116,7 +4736,12 @@ class Turbo:
             if win and w.accel == 'kvm':           # wie <hyperv>, <kvm hidden>, <cache mode='passthrough'> im Virtual Machine Manager
                 # Die Analyse-VM ohne migratable=off: sonst gibt es kein savevm (invtsc), also kein schnelles Zuruecksetzen. Und ohne
                 # Hyper-V-Optimierungen, ohne Hypervisor-Bit und KVM-Kennung: fuer Windows (und das Programm darin) ein echter Prozessor
-                hw_beschl = ['-accel', 'kvm', '-cpu', 'host,' + ('kvm=off,-hypervisor' if analyse else 'migratable=off,' + HYPERV) + (',topoext=on' if self.amd() else '')
+                # Dazu eine invariante TSC mit festem Takt (tsc_hz): Windows misst die Zeit dann ueber den TSC wie auf einem echten PC,
+                # statt ueber die nachgemachte ACPI-Uhr (jeder Blick auf die Uhr ein Ausflug zu QEMU: die Oberflaeche ruckelte). Mit festem
+                # Takt bleibt savevm erlaubt (ohne ihn blockiert invtsc den Schnappschuss)
+                tsc = self.tsc_hz(exe) if analyse else 0
+                hw_beschl = ['-accel', 'kvm', '-cpu', 'host,' + ('kvm=off,-hypervisor' + (f',+invtsc,tsc-frequency={tsc}' if tsc else '') if analyse else 'migratable=off,' + HYPERV)
+                             + (',topoext=on' if self.amd() else '')
                              + (',host-cache-info=on,l3-cache=off' if plan and threads > 1 else '')]
             elif win and w.accel == 'whpx':        # Windows 11 (24H2) startet nicht ohne SSE4.2 und POPCNT, das Grundmodell hat beides nicht
                 hw_beschl = ['-accel', 'whpx', '-cpu', 'qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt']
@@ -4548,6 +5173,27 @@ class Turbo:
             r = lauf(self.wirt.cmd(['grep', '-m1', 'model name', '/proc/cpuinfo']), timeout=10).stdout if self.wirt.wsl or not WIN else ''
             self.__dict__['_cpu'] = re.sub(r'\s+', ' ', (r or '').partition(':')[2]).strip()[:60]
         return self.__dict__['_cpu']
+
+    def tsc_hz(self, exe):
+        """Der Takt des Zeitgebers (TSC) dieses PCs in Hz, wie KVM ihn einer VM gibt: fuer +invtsc mit festem Takt (Analyse-VM).
+        0, wenn der PC keine invariante TSC hat oder QEMU sie nicht geben kann. Einmal QEMU gefragt (qom-get tsc-frequency), gemerkt"""
+        w = self.wirt
+        if getattr(self, '_tsc', (None,))[0] == exe:
+            return self._tsc[1]
+        hz = 0
+        if w.accel == 'kvm':
+            fragen = ''.join(json.dumps(x) + '\n' for x in ({'execute': 'qmp_capabilities'},
+                                                         {'execute': 'qom-get', 'arguments': {'path': '/machine/unattached/device[0]', 'property': 'tsc-frequency'}},
+                                                         {'execute': 'quit'}))
+            try:
+                r = lauf(w.cmd(['timeout', '20', exe, '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host,+invtsc', '-nodefaults', '-display', 'none', '-S', '-qmp', 'stdio']),
+                         input=fragen, timeout=30)
+                m = re.search(r'"return": (\d{9,})', r.stdout or '')
+                hz = int(m[1]) if r.returncode == 0 and m else 0
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                hz = 0
+        self._tsc = (exe, hz)
+        return hz
 
     def win_faehig(self):
         """Was dieser PC fuer Windows-VMs hat, einmal ausprobiert und gemerkt: {qemu: das QEMU dafuer, tpm: TPM 2.0 geht (swtpm und
@@ -5834,6 +6480,7 @@ def frei(port):
 
 
 TURBO = Turbo()
+RUF = Ruf(os.path.join(os.path.expanduser('~'), ORDNER, 'ruf'))   # die Listen fuer den Ruf (Whitelist, Sperrlisten) liegen auf diesem PC
 
 
 def handle(h, origin, websocket):
@@ -5870,6 +6517,29 @@ def handle(h, origin, websocket):
         out = TURBO.ablage_raus(frage.get('id', ''), int(frage['n']) if str(frage.get('n', '')).isdigit() else 0)
     elif was == 'analyse':
         out = TURBO.analyse_stand(frage.get('id', ''), int(frage['ab']) if str(frage.get('ab', '')).isdigit() else 0)
+    elif was == 'ruf' and h.command == 'POST':        # Ruf von Namen und Adressen (Whitelist, Sperrlisten, Land, Netzbetreiber)
+        try:
+            d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 1 << 20)) or b'{}')
+            out = RUF.pruefe([str(k) for k in d.get('keys', [])][:4000])
+        except (ValueError, AttributeError):
+            out = {'fehler': 'Falsche Anfrage.'}
+    elif was == 'rufliste' and h.command == 'POST':   # die eigene Whitelist und Sperrliste, Listen neu holen
+        try:
+            d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 2 << 20)) or b'{}')
+        except ValueError:
+            d = {}
+        if d.get('was') == 'neu':
+            RUF.vorbereiten(neu=True)
+            out = RUF.liste()
+        elif d.get('was') == 'dazu':
+            out = RUF.dazu(d.get('liste'), d.get('eintrag', ''))
+        elif d.get('was') == 'eigen':
+            falsch = RUF.eigene_setzen(*(d.get(k) if isinstance(d.get(k), list) else None for k in ('weiss', 'schwarz')))
+            out = {**RUF.liste(), 'falsch': falsch}
+        else:
+            out = {'fehler': 'Falsche Anfrage.'}
+    elif was == 'rufliste':
+        out = RUF.liste()
     elif was == 'analysebild':
         b = TURBO.analyse_bild(frage.get('id', ''), frage.get('nr', ''), frage.get('n', ''))
         if b is None:
@@ -5910,7 +6580,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

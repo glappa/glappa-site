@@ -585,7 +585,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 15;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 16;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 15;                        /* die Analyse-VM, wie sie jetzt ist (getarnt, Agent ueber das Netz) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
@@ -960,7 +960,7 @@ async function editfast(c, auf = "Allgemein") {
 			c.iso && ["CD", make("code", "", i.ordner + sep + "iso" + sep + c.iso)],
 			hw.firmware === "uefi" && ["UEFI-Variablen", make("code", "", i.ordner + sep + c.id + ".efivars")],
 			fenster && hw.tpm && ["TPM-Chip", make("code", "", i.ordner + sep + c.id + ".tpm")],
-			!c.fluechtig && [T("Protokoll"), make("code", "", i.ordner + sep + c.id + ".log")]),
+			!c.fluechtig && [T("Logdatei"), make("code", "", i.ordner + sep + c.id + ".log")]),
 	};
 	const seiten = Object.fromEntries(BEREICHE.map(b => [b, make("div", "bereich", ...bereiche[b])]));
 	const leiste = make("nav", "bereiche", ...BEREICHE.map(b => Object.assign(button(T(b), () => zeige(b)), { ariaLabel: T(b) })));
@@ -1288,6 +1288,8 @@ function einrichtungstext(e, mb, seit) {
 		return T`Schritt 2 von 3: Windows richtet sich ein (Neustarts, Konto, Werkzeuge) · bereit in etwa ${min(Math.max(14, 24 - seit / 60))} min`;
 	if (e.phase === "startet") return T("Windows startet …");
 	if (e.phase === "ausstatten") return e.was === "Agent" ? T("Bringt den Agent in Windows auf den neuen Stand …")
+		: e.pause ? T`Schritt 3 von 3: Programme installieren pausiert, solange eine Analyse läuft (${e.nr || "?"} von ${e.von || "?"})`
+		: e.rest ? T`Schritt 3 von 3: installiert Programme (${e.nr} von ${e.von}: ${e.was}) · noch etwa ${Math.max(1, Math.ceil(e.rest / 60))} min`
 		: T`Schritt 3 von 3: installiert Programme und Einstellungen (Chrome, Firefox, Office …), gerade: ${e.was || "…"}`;
 	if (e.phase === "wartet") return T`Schritt 3 von 3: Windows läuft sich warm (Programme prüfen, wie lange ein PC schon an ist) · bereit in ${min((e.noch || 0) / 60 + 0.5)} min`;
 	if (e.phase === "aufnahme") return T("Merkt sich den sauberen Stand …");
@@ -1335,6 +1337,7 @@ function analysieren(m, vorher) {
 	const ort = wahl([["downloads", T("Downloads (wie heruntergeladen)")], ["temp", T("Temp-Ordner")], ["desktop", T("Desktop")], ["appdata", "AppData"]], "downloads");
 	const [endung, endungL] = haken(true, T("passend zum Inhalt machen (eine .exe ohne Endung startet sonst nicht)"));
 	const befehl = Object.assign(make("input", ""), { placeholder: T("Argumente, meist leer lassen"), spellcheck: false });
+	const [msi, msiL] = haken(true, T("still installieren (sonst wartet der Assistent auf „Weiter“, und es passiert nichts)"));
 	const dauer = Object.assign(make("input", ""), { type: "range", min: 10, max: 600, step: 10, value: 60 }), dauerT = make("b", "", "60 s");
 	dauer.oninput = () => { const s = +dauer.value; dauerT.textContent = s < 120 ? s + " s" : (s / 60).toFixed(s % 60 ? 1 : 0) + " min"; };
 	const [netz, netzL] = haken(!m.netzaus, T("verbunden (sonst ganz ohne Internet)"));
@@ -1342,7 +1345,7 @@ function analysieren(m, vorher) {
 	const rechte = wahl([["admin", T("Administrator (die Benutzerkontensteuerung sagt von selbst Ja)")], ["benutzer", T("gewöhnlicher Benutzer, ohne Adminrechte")]], "admin");
 	const [maus, mausL] = haken(true, T("die Maus bewegt sich wie von Hand (manche Schadprogramme warten darauf)"));
 	const e = turbo.jetzt?.laufen?.[c.id]?.einrichtung, noch = einrichtungstext(e, turbo.jetzt?.platten?.[c.id] || 0, (Date.now() - m.seit) / 1000);
-	const msg = make("p", "msg", noch ? T("Noch nicht bereit: ") + noch + T(". Du kannst schon starten, die Analyse wartet dann.") : "");
+	const msg = make("p", "msg", noch ? T("Noch nicht bereit: ") + noch + T(". Du kannst schon starten: die Analyse wartet dann, oder du drückst in der Live-Ansicht „Nicht warten“.") : "");
 	msg.setAttribute("role", "status");
 	const kasten = (titel, ...zeilen) => make("div", "kasten", make("h4", "", titel), ...zeilen);
 	const zeile = (k, ...v) => make("div", "zeile", make("span", "", k), make("div", "", ...v));
@@ -1354,14 +1357,14 @@ function analysieren(m, vorher) {
 		if (tor.checked !== torist(c)) { msg.textContent = T("Schalte das Netz um …"); const f = await torschalte(c, tor.checked); if (f) return void (msg.textContent = f); }
 		msg.textContent = artlink ? T("Schicke die Adresse …") : T("Schicke die Datei …");
 		const r = await turbo.probe(c.id, artlink ? null : gewaehlt, dauer.value, p => { msg.textContent = T`Schicke die Datei … ${p} %`; },
-			{ ort: ort.value, endung: endung.checked ? "ja" : "nein", befehl: befehl.value, rechte: rechte.value, maus: maus.checked ? "ja" : "nein",
+			{ ort: ort.value, endung: endung.checked ? "ja" : "nein", befehl: befehl.value, rechte: rechte.value, maus: maus.checked ? "ja" : "nein", msi: msi.checked ? "still" : "fenster",
 				...(artlink ? { link, browser: browser.value } : {}) });
 		if (r.fehler) return void (msg.textContent = r.fehler);
 		show(c.id);
 		if (m.home != null) view(1 << m.home);   /* zusehen, wie es laeuft */
 		liveansicht(m, artlink ? link : gewaehlt.name, artlink ? link : gewaehlt);
 	};
-	const dateiteil = make("div", "", feld, datei, zeile(T("Starten aus"), ort), zeile(T("Endung"), endungL), zeile(T("Befehlszeile"), befehl));
+	const dateiteil = make("div", "", feld, datei, zeile(T("Starten aus"), ort), zeile(T("Endung"), endungL), zeile(T("Befehlszeile"), befehl), zeile(T("MSI-Paket"), msiL));
 	const linkteil = make("div", "", zeile(T("Adresse"), adresse), zeile("Browser", browser),
 		make("small", "", T("Der Browser öffnet die Seite in Windows, wie ein Mensch sie anklickt. Aufgezeichnet wird alles, was er dabei tut: Downloads, gestartete Programme, Verbindungen. Safe Browsing und SmartScreen sind aus, damit man sieht, was die Seite wirklich tut.")));
 	function umschalten(l) {
@@ -1375,7 +1378,8 @@ function analysieren(m, vorher) {
 			make("div", "spalte",
 				kasten(T("Was"), make("div", "livereiter artwahl", artdatei, artadresse), dateiteil, linkteil),
 				kasten(T("Dauer"), make("div", "regler", dauer, dauerT), make("small", "", T("Mitten im Lauf geht noch „+60 s“ und „Stopp“."))),
-				kasten(T("Netz"), netzL, torL)),
+				kasten(T("Netz"), netzL, torL, make("small", "", T("Zu jeder Adresse steht ihr Ruf (Whitelist, Sperrlisten) und ihr Land. "),
+					button(T("Whitelist und Sperrlisten …"), () => rufblatt(() => analysieren(m, artlink ? adresse.value : gewaehlt)), "leise")))),
 			make("div", "spalte",
 				kasten(T("System"), make("p", "", make("b", "", "Windows 11 Enterprise (64 Bit)")),
 					make("small", "", T("Getarnt als gewöhnlicher PC: Hersteller, BIOS, Platte, Netzkarte, Rechner- und Benutzername wie echt, keine VM-Treiber. Sucht das Programm trotzdem nach einer VM, steht das im Bericht."))),
@@ -1395,11 +1399,17 @@ async function liveansicht(m, name, vorher) {
 	if (m.live) m.live.weg();
 	const zeit = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 	const kurzbild = p => String(p || "").split("\\").pop();
-	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], gesagt: new Set(), start: Date.now() };
+	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], w: [], gesagt: new Set(), start: Date.now(), rf: {}, rfl: false, rfnach: 0, lokal: false, tab: "HTTP" };
 	/* rechts */
 	const urteilz = make("div", "liveurteil u0", T("Startet …"));
 	const kopf = make("div", "livekopf", make("b", "", name || ""), make("small", "", ""));
 	const uhr = make("b", "liveuhr", "--:--");
+	/* Solange sie noch wartet (Windows wird ausgestattet, laeuft sich warm): wie weit, und auf Wunsch nicht weiter warten */
+	const warte = make("div", "livewarte", make("progress", "laden"), make("small", "", ""),
+		button(T("Nicht warten: Probe gleich starten"), () => turbo.steuer(c.id, "eilig").then(r => r.fehler && note(r.fehler)), "leise"));
+	warte.hidden = true;
+	/* Bild gross: die Tabellen unten weg, rechts schmaler. Das Fenster der VM waechst, und Windows nimmt eine groessere Aufloesung */
+	const gross = Object.assign(button("⤢", () => m.el.classList.toggle("nurbild"), "leise"), { title: T("Bildschirm groß oder mit Tabellen") });
 	const mehr = button(T("+60 s"), () => turbo.steuer(c.id, "mehr", 60).then(r => r.fehler && note(r.fehler)), "leise");
 	const halt = button(T("Stopp"), () => turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)), "stopp");
 	const last = make("div", "livelast");
@@ -1410,23 +1420,40 @@ async function liveansicht(m, name, vorher) {
 	funde.hidden = true;
 	zeigbaum.classList.add("an");
 	const knoepfe = make("div", "liveknoepfe");
-	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt), last, reiter, baum, funde, knoepfe);
+	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt, gross), warte, last, reiter, baum, funde, knoepfe);
 	/* unten */
-	const tabs = {}, untenreiter = make("div", "livereiter"), untenbox = make("div", "livetabellen");
-	for (const k of ["HTTP", T("Verbindungen"), "DNS", T("Dateien")]) {
-		tabs[k] = { el: make("div", ""), knopf: button(k, () => { for (const t of Object.values(tabs)) { t.el.hidden = t !== tabs[k]; t.knopf.classList.toggle("an", t === tabs[k]); } }, "leise") };
+	const tabs = {}, untenreiter = make("div", "livereiter"), untenbox = make("div", "livetabellen"), legende = make("div", "legende");
+	/* Unter den Reitern, was die Tabelle zeigt, wie weit die Listen fuer den Ruf sind, und der Weg zur Whitelist */
+	const LEGENDE = { HTTP: T("Jeder Aufruf einer Webseite in der VM. Rosa mit ★: vom Programm, grau: von Windows selbst."),
+		[T("Verbindungen")]: T("Jede Verbindung der VM ins Internet. Gesendet und Empfangen: Nutzdaten in Bytes, ohne Kopfzeilen."),
+		DNS: T("Nach welchen Namen gefragt wurde, und welche Adressen zurückkamen."),
+		[T("Gefahren")]: T("Was auf einer Sperrliste steht (✖) oder auffällt (!). Geprüft wird hier auf dem PC, gegen frei verfügbare Listen."),
+		[T("Dateien")]: T("Was das Programm an Dateien anlegt, ändert oder löscht.") };
+	const lokalhaken = Object.assign(make("input", ""), { type: "checkbox" });
+	lokalhaken.onchange = () => { st.lokal = lokalhaken.checked; if (st.letzte) zeichne(st.letzte); };
+	const lokalL = make("label", "haken", lokalhaken, " " + T("auch lokale"));
+	lokalL.title = T("Auch Rundrufe im lokalen Netz und Pakete an das Netz der VM zeigen (geht nicht ins Internet)");
+	const listenknopf = Object.assign(button(T("Whitelist …"), () => rufblatt(() => show(c.id)), "leise"), { title: T("Whitelist und Sperrlisten") });
+	const zeiglegende = () => {
+		const s = st.rfstand, netzreiter = st.tab !== T("Dateien");
+		legende.replaceChildren(make("span", "", LEGENDE[st.tab] || ""),
+			...(netzreiter && s && !s.bereit ? [make("span", "rufstand", s.laedt ? T`Lädt die Listen für den Ruf … ${s.jetzt || ""}` : T("Die Listen für den Ruf fehlen") + (s.fehler ? ": " + s.fehler : "."))] : []),
+			...([T("Verbindungen"), "DNS"].includes(st.tab) ? [lokalL] : []), ...(netzreiter ? [listenknopf] : []));
+	};
+	for (const k of ["HTTP", T("Verbindungen"), "DNS", T("Gefahren"), T("Dateien")]) {
+		tabs[k] = { el: make("div", ""), knopf: button(k, () => { st.tab = k; for (const t of Object.values(tabs)) { t.el.hidden = t !== tabs[k]; t.knopf.classList.toggle("an", t === tabs[k]); } zeiglegende(); }, "leise") };
 		untenreiter.append(tabs[k].knopf);
 		untenbox.append(tabs[k].el);
 	}
 	tabs.HTTP.knopf.click();
 	const statuszeile = make("div", "livestatus", T("Bereitet vor …"));
-	const unten = make("div", "liveunten", untenreiter, untenbox, statuszeile);
+	const unten = make("div", "liveunten", untenreiter, legende, untenbox, statuszeile);
 	const hinweis = make("div", "livehinweis", make("b", "", T("Interaktiv")), T(" Du steuerst diese VM: klicken und tippen geht."));
 	m.el.classList.add("live");
 	m.el.append(rechts, unten, hinweis);
 	setTimeout(() => hinweis.remove(), 9000);
 	let aus = false;
-	m.live = { weg() { aus = true; m.el.classList.remove("live"); rechts.remove(); unten.remove(); hinweis.remove(); m.live = null; } };
+	m.live = { weg() { aus = true; m.el.classList.remove("live", "nurbild"); rechts.remove(); unten.remove(); hinweis.remove(); m.live = null; } };
 	const tabelle = (kopfz, zeilen, leer) => {
 		if (!zeilen.length) return make("p", "nichts", leer);
 		const t = make("table", "bericht");
@@ -1435,16 +1462,26 @@ async function liveansicht(m, name, vorher) {
 		return t;
 	};
 	const zeichne = r => {
+		st.letzte = r;                       /* st.r sind die Registry-Ereignisse */
 		const prozesse = [...st.p.values()];
 		/* der Bericht bis hierher, fuer das Urteil (verhalten) */
 		const b = { prozesse: prozesse.map(p => ({ ...p, vomprogramm: p.eigen, guid: p.g, elternguid: p.pg })), dateien: st.d, registry: st.r,
-			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256 } };
+			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256 }, ruf: st.rf };
 		const l = verhalten(b), [stufe, wort] = l.length ? urteil(l) : [0, ""];
 		urteilz.className = "liveurteil u" + stufe;
 		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : r.schritt || "";
 		kopf.lastChild.textContent = (r.link ? T`Link · ${r.einstellungen?.browser || ""}` : `MD5 ${r.md5 || ""}`) + ` · Windows 11 · ${new Date(r.seit * 1000).toLocaleTimeString()}`;
 		uhr.textContent = r.laeuft ? zeit(r.rest || 0) : r.stand === "fertig" ? T("fertig") : "--:--";
 		mehr.disabled = halt.disabled = !r.laeuft;
+		warte.hidden = !r.wartet;
+		if (r.wartet) {
+			const f = r.fortschritt || {}, balken = warte.firstChild;
+			if (r.wartet === "ausstatten" && f.von) Object.assign(balken, { max: f.von, value: Math.max(0, (f.nr || 1) - 1) }); else balken.removeAttribute("value");
+			warte.children[1].textContent = r.wartet === "laufzeit" ? T("Windows läuft sich noch warm: manche Programme prüfen, wie lange ein PC schon an ist.")
+				: f.rest ? T`Installiert Programm ${f.nr} von ${f.von}: ${f.was} · noch etwa ${Math.max(1, Math.ceil(f.rest / 60))} min` : f.was || "";
+			warte.lastChild.disabled = !!r.eilig;
+			warte.lastChild.textContent = r.eilig ? T("Gleich: sobald das Programm fertig installiert ist, das gerade dran ist …") : T("Nicht warten: Probe gleich starten");
+		}
 		const x = m.mess;
 		const ram = x ? Math.min(100, Math.round(x.ram / x.mem * 100)) : 0;   /* QEMU braucht selbst etwas mehr, als die VM hat */
 		last.replaceChildren(...(x ? [make("span", "", `CPU ${x.cpu ?? 0} %`, make("i", "", make("i", "", "")))]  : []), ...(x ? [make("span", "", `RAM ${ram} %`, make("i", "", make("i", "", "")))] : []));
@@ -1468,18 +1505,28 @@ async function liveansicht(m, name, vorher) {
 		};
 		for (const p of (kinder[""] || []).sort((a, x) => x.eigen - a.eigen)) tief(p, 0);
 		baum.replaceChildren(...(zeilen.length ? zeilen : [make("p", "nichts", T("Noch kein neuer Prozess."))]));
-		/* unten: das Netz aus dem Mitschnitt, mit dem Prozess, wo Sysmon ihn kennt */
-		const wer = new Map(st.n.map(v => [v.ziel + ":" + v.port, v]));
-		const ms = t => Math.max(0, Math.round(t * 1000 - (r.gestartet || r.seit) * 1000)) + " ms";
-		const web = (r.netz?.web || []).map(w => { const v = wer.get(w.ziel); const z = [ms(w.zeit), w.art, w.art === "HTTP" ? (w.anfrage || "").split(" ")[0] + " " + (w.antwort || "…") : "TLS", v ? `${v.pid || ""} ${kurzbild(v.bild)}` : "", w.host + (w.art === "HTTP" ? (w.anfrage || "").split(" ")[1] || "" : "")]; z.cls = (v?.eigen ? "eigen " : "") + (/^[45]/.test(w.antwort || "") ? "rot" : w.antwort ? "gruen" : ""); return z; });
-		tabs.HTTP.el.replaceChildren(tabelle([T("Zeit"), T("Art"), T("Anfrage"), T("Prozess"), "URL"], web, T("Noch keine Anfrage.")));
-		const verb = (r.netz?.verbindungen || []).map(v => { const s = wer.get(v.ziel + ":" + v.port); const z = [ms(v.zeit), v.protokoll, v.ziel + ":" + v.port, s ? `${s.pid || ""} ${kurzbild(s.bild)}` : "", v.raus, v.rein]; z.cls = s?.eigen ? "eigen" : ""; return z; });
-		tabs[T("Verbindungen")].el.replaceChildren(tabelle([T("Zeit"), T("Protokoll"), T("Ziel"), T("Prozess"), T("hinaus"), T("herein")], verb, T("Noch keine Verbindung.")));
-		const frager = new Map(st.q.map(q => [String(q.frage || "").toLowerCase(), q]));
-		const dns = (r.netz?.dns || []).map(d => { const q = frager.get(d.name); const z = [ms(d.zeit), d.name, (d.antworten || []).join(", "), q ? kurzbild(q.bild) : ""]; z.cls = q?.eigen ? "eigen" : ""; return z; });
-		tabs.DNS.el.replaceChildren(tabelle([T("Zeit"), "Name", T("Antworten"), T("Prozess")], dns, T("Noch keine DNS-Frage.")));
+		/* unten: das Netz aus dem Mitschnitt, mit dem Prozess (Sysmon: vom Programm n und q, von Windows w) und dem Ruf (Hilfsprogramm) */
+		const wer = wervon([...st.n, ...st.w.filter(w => w.ziel)], [...st.q, ...st.w.filter(w => w.frage)]);
+		const nb = netzbild(r.netz, st.rf, wer, r.gestartet || r.seit);
+		const fehlen = netzschluessel(nb, wer).filter(k => !st.rf[k] || st.rf[k].r === "pruefen");
+		if (fehlen.length && !st.rfl && Date.now() >= st.rfnach) {   /* nur, was noch fehlt; laden die Listen noch, alle 3 s wieder */
+			st.rfl = true;
+			turbo.ruf(fehlen).then(x => {
+				Object.assign(st.rf, x.ruf || {});
+				st.rfstand = x.stand || st.rfstand;
+				st.rfnach = Date.now() + (x.fehler ? 30000 : x.stand?.bereit ? 0 : 3000);
+				st.rfl = false;
+			});
+		}
+		const nt = netztabellen(nb, { lokal: st.lokal, danach: () => { st.rf = {}; }, zurueck: () => show(c.id) });
+		tabs.HTTP.el.replaceChildren(nt.web);
+		tabs[T("Verbindungen")].el.replaceChildren(nt.verb);
+		tabs.DNS.el.replaceChildren(nt.dns);
+		tabs[T("Gefahren")].el.replaceChildren(nt.gefahren);
 		tabs[T("Dateien")].el.replaceChildren(tabelle([T("Zeit"), T("Was"), T("Datei"), T("Prozess")], st.d.slice(-300).map(d => [String(d.z || "").replace(/^.*T(\d\d:\d\d:\d\d).*$/, "$1"), d.art, kurz(d.pfad), kurzbild(d.bild)]), T("Noch keine Datei.")));
-		for (const [k, n] of [["HTTP", web.length], [T("Verbindungen"), verb.length], ["DNS", dns.length], [T("Dateien"), st.d.length]]) tabs[k].knopf.textContent = `${k} ${n}`;
+		for (const [k, n] of [["HTTP", nt.n.web], [T("Verbindungen"), nt.n.verb], ["DNS", nt.n.dns], [T("Gefahren"), nt.n.gefahren], [T("Dateien"), st.d.length]]) tabs[k].knopf.textContent = `${k} ${n}`;
+		tabs[T("Gefahren")].knopf.classList.toggle("warn", nb.gefahren.some(g => g.ruf.r === "boese"));
+		zeiglegende();
 	};
 	const kurz = p => String(p || "").replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
 	for (;;) {
@@ -1492,6 +1539,7 @@ async function liveansicht(m, name, vorher) {
 			if (e.t === "p") st.p.set(e.g, { ...e, dz: 0, rz: 0, nz: 0, eigen: !!e.eigen });
 			else if (e.t === "e") { const p = st.p.get(e.g); if (p) p.ende = e.z; }
 			else if (e.t === "z") for (const [g, dz, rz, nz] of e.n || []) { const p = st.p.get(g); if (p) Object.assign(p, { dz, rz, nz }); }
+			else if (e.t === "w") st.w.push(e);   /* Netz von Windows selbst: nur wer es war (PID, Prozess) */
 			else if (st[e.t]) { const p = st.p.get(e.g); st[e.t].push({ ...e, pid: p?.pid, eigen: !!p?.eigen, prozess: e.bild, von: e.von || e.bild }); }
 		}
 		st.ab = r.n ?? st.ab;
@@ -1512,6 +1560,206 @@ async function liveansicht(m, name, vorher) {
 			return;
 		}
 	}
+}
+/* ── Das Netz wie bei any.run (Live-Ansicht und Bericht): zu jeder Zeile der Ruf (Whitelist, Sperrlisten), das Land mit Flagge,
+ * der Netzbetreiber und der Prozess, der sie aufgebaut hat. Nachgeschlagen wird im Hilfsprogramm (vmturbo.py Ruf): es hat die
+ * Listen ganz heruntergeladen, keine Adresse einer Analyse geht dafuer hinaus ── */
+const RUFART = {
+	weiss: ["✓", T("Whitelist: sehr bekannt oder von dir freigegeben")],
+	unbekannt: ["?", T("Unbekannt: auf keiner Liste")],
+	auffaellig: ["!", T("Auffällig: oft missbraucht oder auf einer Warnliste")],
+	boese: ["✖", T("Bösartig: steht auf einer Sperrliste")],
+	lokal: ["·", T("Lokal: geht nicht ins Internet")],
+	pruefen: ["…", T("Wird gerade geprüft (die Listen laden noch)")],
+};
+const RUFHILFE = T("Ruf: ✓ Whitelist · ? auf keiner Liste · ! auffällig · ✖ auf einer Sperrliste. Ein Klick darauf setzt den Namen auf deine Whitelist oder Sperrliste.");
+const istip = x => /^\d{1,3}(\.\d{1,3}){3}$/.test(x) || /^[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7}$/i.test(x);
+const flagge = cc => /^[A-Z]{2}$/.test(cc || "") ? String.fromCodePoint(...[...cc].map(z => 0x1F1A5 + z.charCodeAt(0))) : "";
+const laendernamen = {};
+function land(cc) { const o = ort(); try { return (laendernamen[o] ||= new Intl.DisplayNames([o], { type: "region" })).of(cc) || cc; } catch { return cc; } }
+/* Flagge mit Kuerzel (lang: mit dem Namen des Landes), der ganze Name beim Zeigen darauf. Windows hat keine Flaggen-Emojis: die
+ * Schrift "Flaggen" (term.css) bringt sie mit */
+const landzelle = (cc, lang) => cc ? Object.assign(make("span", "flagge", make("b", "", flagge(cc)), " " + (lang ? land(cc) : cc)), { title: `${land(cc)} (${cc})` }) : "";
+const bytezahl = n => !n ? "0 B" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " kB" : (n / 1048576).toFixed(1) + " MB";
+/* Der Ruf einer Zeile aus dem ihrer Namen und Adressen: das Schlechteste zaehlt, sonst reicht ein bekannter Name */
+function rufaus(rf, ...keys) {
+	keys = [...new Set(keys.filter(Boolean).map(k => String(k).toLowerCase()))];
+	const l = keys.map(k => [k, rf?.[k]]).filter(([, i]) => i);
+	/* Eine lokale Adresse (Rundruf, das Netz der VM) geht nicht ins Internet, welcher Name auch dabeisteht */
+	const r = !l.length ? "pruefen" : l.some(([, i]) => i.r === "lokal") ? "lokal" : ["boese", "auffaellig", "weiss", "pruefen", "unbekannt"].find(r => l.some(([, i]) => i.r === r)) || "unbekannt";
+	const ip = l.find(([, i]) => i.asn)?.[1] || {};
+	return { r, cc: ip.cc || "", asn: ip.asn || 0, org: ip.org || "", art: l.map(([, i]) => i.art).find(Boolean) || "",
+		/* warum: nur, was das Urteil traegt (bei einem bekannten Namen nicht noch "Adresse auf keiner Liste") */
+		warum: (l.some(([, i]) => i.r === r) ? l.filter(([, i]) => i.r === r) : l).flatMap(([k, i]) => (i.warum || []).map(w => l.length > 1 ? `${k}: ${w}` : w)),
+		name: keys.find(k => !istip(k)) || keys[0] || "" };
+}
+/* Das Zeichen in der Spalte Ruf: beim Zeigen darauf warum, ein Klick setzt den Namen auf die eigene Whitelist oder Sperrliste.
+ * danach: wenn sich eine der Listen geaendert hat; zurueck: wohin "Zurück" im Blatt der Listen fuehrt */
+function rufzelle(x, danach, zurueck) {
+	const [zeichen, text] = RUFART[x.r] || RUFART.pruefen;
+	const b = make("button", "ruf r-" + x.r, zeichen);
+	b.title = [text, ...x.warum, x.asn ? `AS${x.asn} ${x.org}` : ""].filter(Boolean).join("\n");
+	b.ariaLabel = text;
+	b.onclick = e => {
+		e.stopPropagation();
+		const z = x.r === "lokal" ? "" : x.name;
+		popmenu(z || text, [[text, null],
+			...(z ? [[T`✓ „${z}“ auf meine Whitelist`, () => rufsetzen("weiss", z, danach)], [T`✖ „${z}“ auf meine Sperrliste`, () => rufsetzen("schwarz", z, danach)]] : []),
+			[T("Whitelist und Sperrlisten …"), () => rufblatt(zurueck)]], e);
+	};
+	return b;
+}
+async function rufsetzen(liste, eintrag, danach) {
+	const r = await turbo.rufaendern({ was: "dazu", liste, eintrag });
+	if (r.fehler) return note(r.fehler);
+	note(liste === "weiss" ? T`„${eintrag}“ steht jetzt auf deiner Whitelist.` : T`„${eintrag}“ steht jetzt auf deiner Sperrliste.`);
+	danach?.();
+}
+/* Wer welche Verbindung hatte und nach welchem Namen fragte (Sysmon): n [{ziel, port, pid, bild, eigen}], q [{frage, antwort, pid, bild, eigen}].
+ * Was vom Programm kam, geht vor */
+function wervon(n, q) {
+	const wer = { n: new Map(), q: new Map() };
+	const name = x => String(x || "").split("\\").pop().toLowerCase();
+	/* Was vom Programm kam, geht vor; fehlt ihm die PID (aus Process Monitor), kommt sie vom selben Programm bei Sysmon */
+	const setz = (m, k, p) => {
+		const a = m.get(k);
+		if (!a) return void m.set(k, p);
+		const pid = name(a.bild) === name(p.bild) ? a.pid || p.pid : "";
+		if (p.eigen && !a.eigen) m.set(k, { ...p, pid: p.pid || pid });
+		else if (a.eigen && !a.pid && pid) a.pid = pid;
+	};
+	for (const v of n) {
+		if (!v.ziel) continue;
+		const p = { pid: v.pid, bild: v.bild, eigen: !!v.eigen };
+		setz(wer.n, v.ziel + ":" + v.port, p);
+		setz(wer.n, v.ziel + ":", p);
+	}
+	for (const d of q) {
+		const k = String(d.frage || "").toLowerCase();
+		if (k) setz(wer.q, k, { pid: d.pid, bild: d.bild, eigen: !!d.eigen, antworten: String(d.antwort || "").split(";").map(a => a.trim().replace(/^::ffff:/, "")).filter(istip) });
+	}
+	return wer;
+}
+/* Die Zeilen der Netz-Tabellen aus dem Mitschnitt (netz), dem Ruf (rf) und Sysmon (wer). t0: Start in Sekunden (fuer "ms") */
+function netzbild(netz, rf, wer, t0) {
+	const ms = t => t == null || !t0 ? "" : Math.max(0, Math.round((t - t0) * 1000)) + " ms";
+	const teil = z => { const s = String(z || ""), i = s.lastIndexOf(":"); return [s.slice(0, i), +s.slice(i + 1)]; };
+	const ipname = new Map(), sni = new Map();
+	for (const d of netz?.dns || []) for (const a of d.antworten || []) if (istip(a) && !ipname.has(a)) ipname.set(a, d.name);
+	for (const [name, p] of wer.q) for (const a of p.antworten) if (!ipname.has(a)) ipname.set(a, name);
+	for (const w of netz?.web || []) if (w.host && !istip(w.host)) sni.set(w.ziel, w.host);
+	const proz = (ip, port) => wer.n.get(ip + ":" + port) || wer.n.get(ip + ":") || null;
+	const web = (netz?.web || []).map(w => {
+		const [ip, port] = teil(w.ziel), [methode, pfad] = String(w.anfrage || "").split(" ");
+		return { zeit: w.zeit, t: ms(w.zeit), art: w.art, methode: w.art === "HTTP" ? methode : "", status: w.art === "HTTP" ? w.antwort || "" : "", host: w.host, ip, port,
+			url: w.art === "HTTP" ? `http://${w.host}${pfad || ""}` : `https://${w.host}/`, p: proz(ip, port), ruf: rufaus(rf, w.host, ip), typ: w.typ, laenge: w.laenge };
+	});
+	const verb = (netz?.verbindungen || []).map(v => {
+		const domain = sni.get(v.ziel + ":" + v.port) || ipname.get(v.ziel) || "", ruf = rufaus(rf, domain, v.ziel);
+		return { zeit: v.zeit, t: ms(v.zeit), protokoll: v.protokoll, ip: v.ziel, port: v.port, domain, p: proz(v.ziel, v.port), ruf, raus: v.raus, rein: v.rein, lokal: ruf.r === "lokal" };
+	});
+	const dns = (netz?.dns || []).map(d => ({ zeit: d.zeit, t: ms(d.zeit), name: d.name, antworten: d.antworten || [], p: wer.q.get(d.name) || null, ruf: rufaus(rf, d.name),
+		lokal: /\.(local|arpa|lan|home|internal)$|^[^.]+$/i.test(d.name) }));
+	/* Gefahren: was auf einer Sperrliste steht oder auffaellt, je Name einmal, mit allen Stellen */
+	const gef = new Map();
+	const merk = (x, name, wo, zeit, p) => {
+		if (!["boese", "auffaellig"].includes(x.r) || !name) return;
+		const g = gef.get(name) || gef.set(name, { name, zeit, ruf: x, wo: new Set(), p }).get(name);
+		g.wo.add(wo);
+		g.zeit = Math.min(g.zeit, zeit);
+		g.p ||= p;
+		if (x.r === "boese") g.ruf = x;
+	};
+	for (const d of dns) merk(d.ruf, d.name, "DNS", d.zeit, d.p);
+	for (const w of web) merk(w.ruf, w.host || w.ip, w.art, w.zeit, w.p);
+	for (const v of verb) merk(v.ruf, v.domain || v.ip, v.protokoll, v.zeit, v.p);
+	const gefahren = [...gef.values()].map(g => ({ ...g, t: ms(g.zeit), wo: [...g.wo].join(", ") })).sort((a, x) => (x.ruf.r === "boese") - (a.ruf.r === "boese") || a.zeit - x.zeit);
+	return { web, verb, dns, gefahren };
+}
+/* Was im Hilfsprogramm nachzuschlagen ist */
+const netzschluessel = (nb, wer) => [...new Set([...nb.web.flatMap(w => [w.host, w.ip]), ...nb.verb.flatMap(v => [v.ip, v.domain]), ...nb.dns.flatMap(d => [d.name, ...d.antworten]),
+	...wer.q.keys()].filter(k => k && String(k).length < 256).map(k => String(k).toLowerCase()))];
+/* Die vier Tabellen (Webseiten, Verbindungen, DNS, Gefahren). lang: Laender mit Namen; lokal: auch Rundrufe und das Netz der VM;
+ * danach: wenn sich die eigene Whitelist oder Sperrliste geaendert hat */
+function netztabellen(nb, { lang = false, lokal = false, danach, zurueck } = {}) {
+	const rz = x => rufzelle(x, danach, zurueck);
+	const tab = (spalten, zeilen, leer) => {
+		if (!zeilen.length) return make("p", "nichts", leer);
+		const t = make("table", "bericht netz");
+		t.append(make("tr", "", ...spalten.map(([k, tip, cls]) => Object.assign(make("th", cls || "", k), tip ? { title: tip } : {}))));
+		for (const z of zeilen) t.append(make("tr", z.cls || "", ...z.map((x, i) => make("td", spalten[i]?.[2] || "", x instanceof Node ? x : x == null ? "" : String(x)))));
+		return t;
+	};
+	const pz = p => [p?.pid ?? "", String(p?.bild || "").split("\\").pop()];
+	const mit = (z, p) => Object.assign(z, { cls: p?.eigen ? "eigen" : "" });
+	const zahl = n => Object.assign(make("span", "", bytezahl(n)), { title: T`${n || 0} Bytes` });
+	const SP = { zeit: [T("Zeit"), T("Millisekunden seit dem Start des Programms")], ruf: [T("Ruf"), RUFHILFE, "rufsp"], pid: ["PID", T("Nummer des Prozesses in Windows"), "pid"],
+		proz: [T("Prozess"), T("Wer es war. Rosa mit ★: das Programm oder einer seiner Prozesse, grau: Windows selbst"), "proz"],
+		land: [T("Land"), T("Wo die Adresse steht (nach iptoasn.com)"), "land"] };
+	const web = tab([SP.zeit, [T("Art"), T("HTTP: unverschlüsselt, Anfrage und Antwort sind zu sehen. HTTPS: verschlüsselt, zu sehen ist nur der Name der Seite.")],
+		[T("Anfrage"), T("Methode und Antwort des Servers: 2xx geklappt, 3xx weitergeleitet, 4xx und 5xx Fehler")], SP.ruf, SP.pid, SP.proz, SP.land, ["URL", "", "url"],
+		[T("Inhalt"), T("Was der Server schickt: Art und Größe (nur bei HTTP zu sehen)")]],
+		nb.web.map(w => mit([w.t, w.art, w.art === "HTTP" ? make("span", "status " + (/^[23]/.test(w.status) ? "ok" : w.status ? "fehler" : "warte"), `${w.methode} ${w.status || "…"}`)
+			: make("span", "status tls", T("verschlüsselt")), rz(w.ruf), ...pz(w.p), landzelle(w.ruf.cc, lang), w.url,
+			w.typ ? w.typ + (w.laenge != null ? " · " + bytezahl(w.laenge) : "") : ""], w.p)), T("Noch keine Anfrage."));
+	const vz = nb.verb.filter(v => lokal || !v.lokal);
+	const verb = tab([SP.zeit, [T("Protokoll"), T("TCP: eine Verbindung hin und zurück. UDP: einzelne Pakete (DNS, Zeit, Video, Spiele)")], SP.ruf, SP.pid, SP.proz, SP.land,
+		[T("Adresse"), T("Die IP-Adresse des Servers")], ["Port", T("443 HTTPS, 80 HTTP, 53 DNS, 123 Zeit; andere sind ungewöhnlicher")], ["Domain", T("Der Name dazu (aus DNS oder dem TLS-Hallo)")],
+		[T("Netzbetreiber"), T("Wem das Netz gehört: AS-Nummer und Name")], [T("Gesendet"), T("Bytes von der VM zum Server (nur Nutzdaten, ohne Kopfzeilen)"), "zahl"],
+		[T("Empfangen"), T("Bytes vom Server zur VM (nur Nutzdaten, ohne Kopfzeilen)"), "zahl"]],
+		vz.map(v => mit([v.t, make("span", "proto", v.protokoll), rz(v.ruf), ...pz(v.p), landzelle(v.ruf.cc, lang), v.ip, v.port, v.domain,
+			v.ruf.asn ? `AS${v.ruf.asn} ${v.ruf.org}` : "", zahl(v.raus), zahl(v.rein)], v.p)), T("Noch keine Verbindung ins Internet."));
+	const dz = nb.dns.filter(d => lokal || !d.lokal);
+	const dns = tab([SP.zeit, [T("Antwort"), T("Ob der DNS-Server Adressen geliefert hat")], SP.ruf, ["Domain", T("Der Name, nach dem gefragt wurde")],
+		[T("Adressen"), T("Was zurückkam (Adressen, Weiterleitungen)")], SP.pid, SP.proz],
+		dz.map(d => mit([d.t, make("span", "status " + (d.antworten.length ? "ok" : "warte"), d.antworten.length ? T("beantwortet") : T("ohne Antwort")), rz(d.ruf), d.name,
+			make("span", "adressen", ...d.antworten.slice(0, 12).map(a => make("span", "", a))), ...pz(d.p)], d.p)), T("Noch keine DNS-Frage."));
+	const gefahren = tab([SP.zeit, SP.ruf, [T("Name oder Adresse")], [T("Wo"), T("Wo es auftauchte: DNS, HTTP, HTTPS, TCP, UDP")], SP.pid, SP.proz, [T("Warum"), T("Welche Liste es führt, oder warum es auffällt")]],
+		nb.gefahren.map(g => mit([g.t, rz(g.ruf), g.name, g.wo, ...pz(g.p), g.ruf.warum.join(" · ")], g.p)), T("Nichts auf einer Sperrliste, nichts Auffälliges."));
+	return { web, verb, dns, gefahren, n: { web: nb.web.length, verb: vz.length, dns: dz.length, gefahren: nb.gefahren.length, versteckt: nb.verb.length - vz.length + nb.dns.length - dz.length } };
+}
+/* Whitelist und Sperrlisten: die eigenen Eintraege zum Bearbeiten, die Listen aus dem Netz mit Stand, die eingebauten heiklen Namen.
+ * zurueck: wohin "Zurück" fuehrt */
+async function rufblatt(zurueck) {
+	const r = await turbo.rufliste();
+	if (r.fehler) return note(r.fehler);
+	zurueck ||= () => show(null);
+	const feld = l => Object.assign(make("textarea", ""), { value: (l || []).join("\n"), spellcheck: false, rows: 8,
+		placeholder: T("Je Zeile ein Eintrag: example.com (mit allen Unternamen), 1.2.3.4, 1.2.3.0/24 oder AS13335. Nach # steht ein Kommentar.") });
+	const weiss = feld(r.eigene?.weiss), schwarz = feld(r.eigene?.schwarz);
+	const msg = make("p", "msg", "");
+	msg.setAttribute("role", "status");
+	const alter = t => { if (!t) return T("noch nie"); const h = (Date.now() / 1000 - t) / 3600; return h < 1 ? T`vor ${Math.max(1, Math.round(h * 60))} min` : h < 48 ? T`vor ${Math.round(h)} h` : T`vor ${Math.round(h / 24)} Tagen`; };
+	const ART = { 3: T("Sperrliste"), 2: T("Warnliste"), 0: T("Auskunft") };
+	const quellen = make("div", "");
+	const zeichne = x => quellen.replaceChildren(make("table", "bericht",
+		make("tr", "", ...[T("Liste"), T("Wozu"), T("Gilt als"), T("Einträge"), T("Stand")].map(k => make("th", "", k))),
+		...x.quellen.map(q => make("tr", "", make("td", "", Object.assign(make("a", "", q.name), { href: q.seite, target: "_blank", rel: "noopener noreferrer" })), make("td", "", q.wozu),
+			make("td", "", q.k === "tranco" ? T`Whitelist (Top ${(x.top || 0).toLocaleString(ort())})` : ART[q.stufe]), make("td", "", q.eintraege != null ? q.eintraege.toLocaleString(ort()) : "–"),
+			make("td", q.fehler ? "fehler" : "", alter(q.zeit) + (q.fehler ? " · " + T("Fehler: ") + q.fehler : "")))),
+	), make("p", "", make("small", "", x.stand?.laedt ? T`Lädt gerade: ${x.stand.jetzt || T("liest die Listen ein")} …` : x.stand?.bereit ? T("Die Listen sind eingelesen.")
+		: T("Eingelesen werden die Listen, sobald eine Analyse sie braucht (danach 20 Minuten lang, dann gibt das Hilfsprogramm den Speicher wieder frei)."))));
+	zeichne(r);
+	const warten = async () => { for (let i = 0; i < 200; i++) { await new Promise(z => setTimeout(z, 3000)); const x = await turbo.rufliste(); if (x.fehler || !quellen.isConnected) return; zeichne(x); if (!x.stand?.laedt) return; } };
+	const heikel = make("details", "", make("summary", "", T("Bekannt, aber oft missbraucht (zählt als auffällig, auch wenn sehr bekannt)")),
+		...(r.heikel || []).map(h => make("p", "", make("b", "", h.text), make("br"), make("small", "", h.namen.join(" · ")))));
+	const speichern = async () => {
+		const x = await turbo.rufaendern({ was: "eigen", weiss: weiss.value.split("\n"), schwarz: schwarz.value.split("\n") });
+		if (x.fehler) return void (msg.textContent = x.fehler);
+		weiss.value = x.eigene.weiss.join("\n");
+		schwarz.value = x.eigene.schwarz.join("\n");
+		msg.textContent = x.falsch?.length ? T("Gespeichert. Nicht verstanden und weggelassen: ") + x.falsch.join(", ") : T("Gespeichert. Gilt sofort, auch für alte Berichte.");
+	};
+	sheet(T("WHITELIST UND SPERRLISTEN"), T("Wie die Spalte „Rep“ bei any.run: Zu jedem Namen und jeder Adresse steht, ob sie sehr bekannt ist (✓), auffällt (!) oder auf einer Sperrliste steht (✖). Das Hilfsprogramm lädt die Listen ganz herunter und schlägt auf deinem PC nach: keine Adresse aus einer Analyse geht dafür hinaus."),
+		make("div", "vmdaten rufblatt",
+			make("h4", "", T("Meine Whitelist")), make("small", "", T("Was hier steht, gilt als vertrauenswürdig (✓), auch wenn eine Liste es sperrt.")), weiss,
+			make("h4", "", T("Meine Sperrliste")), make("small", "", T("Was hier steht, gilt als bösartig (✖).")), schwarz,
+			msg,
+			make("h4", "", T("Listen aus dem Netz (frei, ohne Konto)")), quellen, heikel,
+			make("p", "", make("small", "", T("Flaggen: Twemoji, CC-BY 4.0 (twitter/twemoji), als Schrift von country-flag-emoji-polyfill (MIT).")))),
+		button(T("Speichern"), speichern), button(T("Listen jetzt neu holen"), async () => { const x = await turbo.rufaendern({ was: "neu" }); if (x.fehler) return note(x.fehler); zeichne(x); warten(); }, "leise"),
+		button(T("Zurück"), zurueck, "leise"));
+	if (r.stand?.laedt) warten();
 }
 /* Was ein Lauf zeigt, wie die Markierungen bei any.run: je Fund eine Stufe (3 boesartig, 2 verdaechtig, 1 Hinweis), ein Satz, die
  * Technik nach MITRE ATT&CK und ein Beleg. Nur aus dem, was aufgezeichnet wurde: ein Virenscanner ist das nicht. */
@@ -1573,11 +1821,31 @@ function verhalten(b) {
 	if ((zahl.SetRenameInformationFile || 0) > 50) fund(3, T`Benennt sehr viele Dateien um (${zahl.SetRenameInformationFile} Mal): so verschlüsseln Erpresser`, "T1486", "");
 	/* Netz: nur, was das Programm selbst verbunden hat (Sysmon), nicht der Hintergrundverkehr von Windows im Mitschnitt */
 	const namen = new Set([...(b.netz?.dns || []).flatMap(d => d.antworten || []), ...(b.dns || []).flatMap(d => text(d.antwort).split(";").map(a => a.trim().replace(/^::ffff:/, "")))]);
+	/* Der Ruf (Hilfsprogramm: Whitelist, Sperrlisten, heikle Namen): was das Programm ansprach, und was sonst in der VM auf einer Sperrliste steht */
+	const rf = b.ruf || {}, ipname = new Map();          /* der Name zu einer Adresse: aus dem TLS-Hallo, sonst aus DNS */
+	for (const w of b.netz?.web || []) if (w.host && !istip(w.host)) ipname.set(String(w.ziel).replace(/:\d+$/, ""), w.host);
+	for (const d of b.netz?.dns || []) for (const a of d.antworten || []) if (istip(a) && !ipname.has(a)) ipname.set(a, d.name);
+	const ruffund = (x, beleg) => {
+		const art = { ip: [2, T("Fragt die eigene öffentliche IP-Adresse ab (das tun Datendiebe, um zu sehen, wo der PC steht)"), "T1016"],
+			ablage: [2, T("Holt etwas von einer Datei- oder Textablage (Pastebin, Discord, GitHub …), wie Schadprogramme ihren Nachschub"), "T1105"],
+			bot: [2, T("Spricht mit der Schnittstelle eines Chat-Dienstes (Telegram, Discord): so lassen sich manche Schadprogramme steuern"), "T1102"],
+			tunnel: [2, T("Nutzt einen dynamischen Namen oder Tunnel (DuckDNS, ngrok …), typisch für Fernsteuerungen"), "T1568.002"] }[x.art];
+		if (x.r === "boese") fund(3, T("Spricht mit einer Adresse von einer Sperrliste"), "T1071", `${beleg} · ${x.warum.join(" · ")}`);
+		else if (x.r === "auffaellig" && art) fund(...art, beleg);
+		else if (x.r === "auffaellig") fund(2, T("Spricht mit einer Adresse von einer Warnliste"), "T1071", `${beleg} · ${x.warum.join(" · ")}`);
+	};
+	for (const d of b.dns || []) if (d.frage) ruffund(rufaus(rf, d.frage), text(d.frage));
 	for (const v of b.verbindungen || []) {
 		if (/^(10\.0\.2\.|127\.|::1|fe80)/.test(text(v.ziel))) continue;
-		if (!v.name && v.ziel && !namen.has(v.ziel)) fund(2, T("Verbindet sich direkt mit einer Adresse, ohne Namen"), "T1071", `${v.ziel}:${v.port}`);
+		const x = rufaus(rf, v.name, ipname.get(text(v.ziel)), v.ziel);
+		if (x.r === "lokal") continue;
+		ruffund(x, `${ipname.get(text(v.ziel)) || v.name || v.ziel}:${v.port}`);
+		if (!v.name && v.ziel && !namen.has(v.ziel) && x.r !== "weiss") fund(2, T("Verbindet sich direkt mit einer Adresse, ohne Namen"), "T1071", `${v.ziel}:${v.port}`);
 		if (v.port && ![53, 80, 443].includes(+v.port)) fund(2, T("Spricht über einen ungewöhnlichen Port"), "T1571", `${v.name || v.ziel}:${v.port}`);
 	}
+	const seine = new Set([...(b.verbindungen || []).map(v => text(v.ziel)), ...(b.dns || []).map(d => text(d.frage).toLowerCase())]);
+	for (const d of b.netz?.dns || []) { const x = rufaus(rf, d.name); if (x.r === "boese" && !seine.has(d.name)) fund(2, T("Im Netz der VM: Frage nach einem Namen von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${d.name} · ${x.warum.join(" · ")}`); }
+	for (const v of b.netz?.verbindungen || []) { const x = rufaus(rf, v.ziel); if (x.r === "boese" && !seine.has(v.ziel)) fund(2, T("Im Netz der VM: Verbindung zu einer Adresse von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${v.ziel}:${v.port} · ${x.warum.join(" · ")}`); }
 	if ((b.verbindungen || []).length) fund(1, T("Verbindet sich mit dem Internet"), "T1071", [...new Set((b.verbindungen || []).map(v => v.name || v.ziel))].slice(0, 8).join(", "));
 	const pe = b.datei?.pe;
 	if (pe) {
@@ -1636,6 +1904,17 @@ async function bericht(m, b) {
 	const kurz = p => p == null ? "" : String(p).replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
 	const dl = paare => make("dl", "", ...paare.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [make("dt", "", k), make("dd", "", String(v))]));
 	const pr = b.probe || {}, nz = b.netz || {}, alle = b.prozesse || [], eigene = alle.filter(p => p.vomprogramm), um = b.umgebung || {};
+	/* Das Netz wie in der Live-Ansicht: wer es war (Sysmon: das Programm, sonst Windows), der Ruf (beim Lauf geprueft, beim Oeffnen
+	 * neu gefragt: die eigene Whitelist kann sich seitdem geaendert haben) */
+	const pidvon = bild => alle.find(p => p.vomprogramm && p.bild === bild)?.pid ?? "";
+	const wer = wervon([...(b.verbindungen || []).map(v => ({ ziel: v.ziel, port: v.port, bild: v.prozess, pid: pidvon(v.prozess), eigen: true })), ...(b.fremdnetz || []).map(v => ({ ...v, bild: v.prozess }))],
+		[...(b.dns || []).map(d => ({ ...d, bild: d.prozess, pid: pidvon(d.prozess), eigen: true })), ...(b.fremddns || []).map(d => ({ ...d, bild: d.prozess }))]);
+	const t0 = Date.parse(b.start) / 1000 || 0;
+	/* Gleich neu gefragt (hoechstens 1,5 s), damit auch Urteil und Verhalten die eigenen Listen von jetzt nehmen */
+	const frisch = await Promise.race([turbo.ruf(netzschluessel(netzbild(nz, {}, wer, t0), wer)), new Promise(z => setTimeout(z, 1500, null))]);
+	b = { ...b, ruf: { ...b.ruf } };
+	for (const [k, v] of Object.entries(frisch?.ruf || {})) if (v.r !== "pruefen" || !b.ruf[k]) b.ruf[k] = v;
+	let rf = b.ruf, lokal = false;
 	/* Prozessbaum: eingerueckt nach Eltern */
 	const kinder = {};
 	for (const p of eigene) (kinder[p.elternguid] ||= []).push(p);
@@ -1643,15 +1922,39 @@ async function bericht(m, b) {
 	for (const p of eigene.filter(p => !eigene.some(q => q.guid === p.elternguid))) tief(p, 0);
 	const sonst = alle.filter(p => !p.vomprogramm);
 	const funde = verhalten(b), [stufe, wort] = urteil(funde), vme = vmerkennung(b);
-	/* Was vom Programm kam: seine Ziele (Sysmon), damit lassen sich die Zeilen im Mitschnitt der ganzen VM zuordnen */
-	const seine = new Set((b.verbindungen || []).map(v => v.ziel));
-	const vomprogramm = x => seine.has(String(x || "").split(":")[0]) ? "★" : "";
 	const zahlen = [[T("Prozesse"), eigene.length], [T("Dateien"), (b.dateien || []).length], ["Registry", (b.registry || []).length],
-		[T("Verbindungen"), (b.verbindungen || []).length], [T("DNS-Fragen"), (b.dns || []).length], [T("Aufrufe"), Object.values(b.aufrufzahlen || {}).reduce((a, x) => a + x, 0)]];
+		[T("Verbindungen"), (b.verbindungen || []).length], [T("DNS-Fragen"), (b.dns || []).length], [T("Aufrufe"), Object.values(b.aufrufzahlen || {}).reduce((a, x) => a + x, 0)],
+		[T("Gefahren im Netz"), netzbild(nz, rf, wer, t0).gefahren.length]];
 	const zeichen = { 3: "!!!", 2: "!!", 1: "i" };
 	const liste = make("ul", "verhalten", ...funde.map(f => make("li", "s" + f.stufe, make("b", "", zeichen[f.stufe] + " "), f.was,
 		f.mitre ? make("small", "mitre", " " + f.mitre) : "", f.beleg ? make("small", "beleg", kurz(f.beleg)) : "")));
 	const pe = b.datei?.pe, bilder = make("div", "bilder");
+	const netzbox = make("div", ""), lokalhaken = Object.assign(make("input", ""), { type: "checkbox" });
+	const zeichnenetz = () => {
+		const nb = netzbild(nz, rf, wer, t0), nt = netztabellen(nb, { lang: true, lokal, danach: neuruf, zurueck: () => bericht(m, b) });
+		netzbox.replaceChildren(
+			make("p", "", make("small", "", T("Mitgeschnitten wird die ganze VM, auch was Windows selbst im Hintergrund tut. Rosa mit ★: vom Programm (Sysmon). ") + RUFHILFE + " "),
+				button(T("Whitelist und Sperrlisten …"), () => rufblatt(() => bericht(m, b)), "leise")),
+			make("h4", "", T`Gefahren im Netz (${nt.n.gefahren})`), nt.gefahren,
+			make("h4", "", T`Webseiten, HTTP und HTTPS (${nt.n.web})`), nt.web,
+			make("h4", "", T`DNS-Fragen (${nt.n.dns})`), nt.dns,
+			make("h4", "", T`Verbindungen ins Internet (${nt.n.verb})`), make("label", "haken", lokalhaken, " " + T`auch lokale zeigen (${nt.n.versteckt} ausgeblendet: Rundrufe, das Netz der VM)`), nt.verb,
+			make("h4", "", T("Wer verbunden hat (Sysmon, nur das Programm)")), tabelle([T("Zeit"), T("Prozess"), T("Ziel"), "Port"], (b.verbindungen || []).map(v => [uhr(v.zeit), String(v.prozess || "").split("\\").pop(), v.name || v.ziel, v.port])),
+			make("h4", "", T("Wer nach Namen gefragt hat (Sysmon, nur das Programm)")), tabelle([T("Zeit"), T("Prozess"), T("Name"), T("Antwort")], (b.dns || []).map(d => [uhr(d.zeit), String(d.prozess || "").split("\\").pop(), d.frage, d.antwort])),
+			make("p", "", make("small", "", T`${nz.pakete || 0} Pakete mitgeschnitten. Der Mitschnitt liegt beim Hilfsprogramm unter analysen/${c.id}/${b.nr}/mitschnitt.pcap (für Wireshark).`)));
+	};
+	lokalhaken.onchange = () => { lokal = lokalhaken.checked; zeichnenetz(); };
+	/* Beim Oeffnen und nach einer Aenderung der eigenen Listen: den Ruf neu fragen. Was noch geprueft wird, laesst den alten stehen */
+	async function neuruf() {
+		const x = await turbo.ruf(netzschluessel(netzbild(nz, {}, wer, t0), wer));
+		if (!x.ruf) return;
+		rf = { ...rf };
+		for (const [k, v] of Object.entries(x.ruf)) if (v.r !== "pruefen" || !rf[k]) rf[k] = v;
+		zeichnenetz();
+		if (x.stand?.laedt && netzbox.isConnected) setTimeout(neuruf, 4000);
+	}
+	zeichnenetz();
+	neuruf();
 	const seiten = {
 		[T("Übersicht")]: make("div", "",
 			make("p", "urteil u" + stufe, make("b", "", wort), T`  ·  ${funde.filter(f => f.stufe === 3).length} bösartig, ${funde.filter(f => f.stufe === 2).length} verdächtig, ${funde.filter(f => f.stufe === 1).length} Hinweise`),
@@ -1681,14 +1984,7 @@ async function bericht(m, b) {
 			make("h4", "", T("Abgelegt und noch da (mit SHA-256, zum Nachschlagen)")),
 			tabelle([T("Datei"), T("Größe"), "SHA-256", T("Programm")], (b.abgelegt || []).map(a => [kurz(a.pfad), a.groesse, a.sha256, a.programm ? "✓" : ""]))),
 		Registry: tabelle([T("Zeit"), T("Was"), T("Schlüssel"), T("Wert"), T("Prozess")], (b.registry || []).map(r => [uhr(r.zeit), r.art, kurz(r.schluessel), r.wert || r.neu || "", String(r.prozess || "").split("\\").pop()])),
-		[T("Netzwerk")]: make("div", "",
-			make("p", "", make("small", "", T("Mitgeschnitten wird die ganze VM, auch was Windows selbst im Hintergrund tut. ★: dorthin hat sich das Programm verbunden (Sysmon)."))),
-			make("h4", "", T("Webseiten (HTTP und HTTPS)")), tabelle(["★", T("Art"), T("Name"), T("Anfrage"), T("Ziel")], (nz.web || []).map(w => [vomprogramm(w.ziel), w.art, w.host, w.anfrage || "", w.ziel]).sort((x, y) => (y[0] ? 1 : 0) - (x[0] ? 1 : 0))),
-			make("h4", "", T("DNS-Fragen")), tabelle(["★", T("Name"), T("Typ"), T("Antworten")], (nz.dns || []).map(d => [(d.antworten || []).some(a => seine.has(a)) ? "★" : "", d.name, (d.typen || []).join(", "), (d.antworten || []).join(", ")]).sort((x, y) => (y[0] ? 1 : 0) - (x[0] ? 1 : 0))),
-			make("h4", "", T("Verbindungen (alles, was hinausging)")), tabelle(["★", T("Protokoll"), T("Ziel"), "Port", T("hinaus"), T("herein")], (nz.verbindungen || []).map(v => [vomprogramm(v.ziel), v.protokoll, v.ziel, v.port, v.raus, v.rein]).sort((x, y) => (y[0] ? 1 : 0) - (x[0] ? 1 : 0))),
-			make("h4", "", T("Wer verbunden hat (Sysmon)")), tabelle([T("Zeit"), T("Prozess"), T("Ziel"), "Port"], (b.verbindungen || []).map(v => [uhr(v.zeit), String(v.prozess || "").split("\\").pop(), v.name || v.ziel, v.port])),
-			make("h4", "", T("Wer nach Namen gefragt hat (Sysmon)")), tabelle([T("Zeit"), T("Prozess"), T("Name"), T("Antwort")], (b.dns || []).map(d => [uhr(d.zeit), String(d.prozess || "").split("\\").pop(), d.frage, d.antwort])),
-			make("p", "", make("small", "", T`${nz.pakete || 0} Pakete mitgeschnitten. Der Mitschnitt liegt beim Hilfsprogramm unter analysen/${c.id}/${b.nr}/mitschnitt.pcap (für Wireshark).`))),
+		[T("Netzwerk")]: netzbox,
 		[T("Aufrufe")]: make("div", "", make("p", "", Object.entries(b.aufrufzahlen || {}).sort((a, x) => x[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ")),
 			tabelle([T("Zeit"), T("Prozess"), T("Aufruf"), T("Pfad"), T("Ergebnis"), T("Mehr")], (b.aufrufe || []).map(a => [String(a.zeit || "").slice(0, 12), a.prozess, a.aufruf, kurz(a.pfad), a.ergebnis, String(a.mehr || "").slice(0, 160)]),
 				T("Keine aufgezeichnet.")),
@@ -1704,7 +2000,7 @@ async function bericht(m, b) {
 			make("h4", "", "WMI"), tabelle([T("Zeit"), T("Was"), "Name", T("Befehl")], (b.wmi || []).map(x => [uhr(x.zeit), x.art, x.name, x.befehl || x.ziel])),
 			make("p", "", button(T("Bericht speichern (JSON)"), () => save(new Blob([JSON.stringify(b, null, 1)], { type: "application/json" }), `bericht-${pr.name || "probe"}-${b.nr}.json`), "leise"))),
 	};
-	const leiste = make("div", "leiste");
+	const leiste = make("nav", "bereiche");    /* wie in den anderen Blaettern: senkrecht links (als Zeile nahm sie im Raster die ganze Breite) */
 	const box = make("div", "seiten bericht", ...Object.values(seiten));
 	const zeige = k => { for (const [n, e] of Object.entries(seiten)) e.hidden = n !== k; for (const x of leiste.children) x.classList.toggle("an", x.textContent === k); };
 	leiste.append(...Object.keys(seiten).map(k => button(k, () => zeige(k), "leise")));
@@ -3053,7 +3349,8 @@ async function verbinde(m, frisch) {
 		},
 		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
-		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), fehler: t => hinweis(t) } : {}),
+		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), fehler: t => hinweis(t),
+			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
 			if (m.torzu) return halt(m);          /* der Tor Browser ging zu, das anonyme Linux ist schon unterwegs nach aus */

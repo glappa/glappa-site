@@ -147,9 +147,17 @@ export function probe(id, file, sekunden, sag, einstellungen = {}) {
 export const ablagerein = (id, text) => schick("ablage", { id, text });
 export const kopiert = (id, n) => fetch(base + "ablage?" + new URLSearchParams({ id, n }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ n }));
 export const analyseneu = id => schick("analyseneu", { id });
+/* Das Fenster der Analyse-VM ist w x h gross: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst (ab 1280 x 720) */
+export const bildgroesse = (id, w, h) => schick("bildgroesse", { id, w, h });
 export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchParams({ id, ab }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "nichts" }));
 /* Waehrend es laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie "Stop" und "Add time" bei any.run */
 export const steuer = (id, was, sekunden) => schick("analysesteuer", { id, was, sekunden });
+/* Ruf von Namen und Adressen, wie die Spalte "Rep" bei any.run (vmturbo.py Ruf): {ruf: {name: {r, warum, cc, asn, org, rang}}, stand}.
+ * Nachgeschlagen wird im Hilfsprogramm, in Listen, die es ganz heruntergeladen hat: keine Adresse geht dafuer hinaus */
+export const ruf = keys => schick("ruf", { keys });
+/* Die Listen (Stand, eigene Whitelist und Sperrliste) und Aenderungen daran: {was: "eigen", weiss, schwarz}, {was: "dazu", liste, eintrag}, {was: "neu"} */
+export const rufliste = () => fetch(base + "rufliste", { cache: "no-store" }).then(r => r.json()).catch(() => ({ fehler: T("Das Hilfsprogramm antwortet nicht.") }));
+export const rufaendern = daten => schick("rufliste", daten);
 export const analysebild = (id, nr, n) => fetch(base + "analysebild?" + new URLSearchParams({ id, nr, n })).then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
 /* Ihr Netzwerkkabel ziehen und wieder stecken */
 export async function netz(id, an) { const r = await schick("netz", { id, an }); if (r.fehler) throw new Error(r.fehler); }
@@ -507,6 +515,10 @@ export async function schirm(box, url, on, qemu) {
 		if (r.scaleViewport !== da) r.scaleViewport = da;
 		clearTimeout(passend.t);
 		if (da && !ruhe) passend.t = setTimeout(melden, 200, 40);
+		/* Ohne Grafiktreiber (Analyse-VM) stellt die VM selbst eine passende Aufloesung ein (on.groesse), in Punkten der Seite:
+		 * dann ist die Schrift so gross wie auf einem gewoehnlichen Bildschirm */
+		clearTimeout(passend.g);
+		if (da && on.groesse) passend.g = setTimeout(() => box.clientWidth && on.groesse(box.clientWidth, box.clientHeight), 900);
 	};
 	/* Wie gross genau, bestimmt die Seite (on.mass). Ob die VM das annimmt, weiss man erst kurz nach dem Verbinden. */
 	const melden = mal => {

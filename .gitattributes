@@ -3,3 +3,4 @@ _docker/** text=auto eol=lf
 *.sh text eol=lf
 *.ttf binary
 *.png binary
+*.woff2 binary
