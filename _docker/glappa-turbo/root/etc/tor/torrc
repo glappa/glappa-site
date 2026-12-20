@@ -1,4 +1,10 @@
-# Tor, nur fuer den anonymen Firefox (anonym). Startet erst, wenn man ihn braucht.
+# Tor, fuer den anonymen Firefox (anonym) und fuer "alles ueber Tor" (/etc/glappa/torweg, Schalter im Internet-Fenster
+# der Webseite). Startet erst, wenn man ihn braucht. TransPort und DNSPort nimmt nur torweg: dahin lenkt die Firewall
+# dann den ganzen Verkehr der VM (/etc/glappa/tor.nft).
 SocksPort 127.0.0.1:9050
+TransPort 127.0.0.1:9040
+DNSPort 127.0.0.1:9053
+AutomapHostsOnResolve 1
+VirtualAddrNetworkIPv4 10.192.0.0/10
 DataDirectory /var/lib/tor
 Log notice syslog

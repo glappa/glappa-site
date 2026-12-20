@@ -38,7 +38,7 @@ COPY dwm-anzeige/anzeige /usr/local/bin/
 COPY glappa-turbo/root/ /
 RUN set -e; \
     chmod 755 / /etc /etc/glappa /usr/local/bin; chmod 755 /etc/glappa/* /usr/local/bin/* /etc/local.d/* /etc/acpi/PWRF/*; \
-    chmod -R u=rwX,go=rX /etc/firefox /etc/unbound /etc/tor /usr/share/glappa; chmod 644 /etc/inittab /etc/nftables.nft /etc/mpv/mpv.conf /etc/xdg/mimeapps.list; mkdir -p /var/lib/glappa; cp /etc/glappa/pakete /var/lib/glappa/geholt; \
+    chmod -R u=rwX,go=rX /etc/firefox /etc/unbound /etc/tor /usr/share/glappa; chmod 644 /etc/inittab /etc/nftables.nft /etc/glappa/tor.nft /etc/mpv/mpv.conf /etc/xdg/mimeapps.list; mkdir -p /var/lib/glappa /etc/nftables.d; cp /etc/glappa/pakete /var/lib/glappa/geholt; \
     adduser -D -s /bin/bash user; for g in wheel video input audio tty users; do adduser user $g; done; rm -f /home/user/.xsession /etc/skel/.xsession; \
     printf 'permit nopass :wheel\npermit nopass :users as root cmd /etc/glappa/tordienst\n' > /etc/doas.d/glappa.conf; chmod 600 /etc/doas.d/glappa.conf; \
     chmod 644 /usr/lib/firefox-esr/glappa.cfg /usr/lib/firefox-esr/defaults/pref/glappa.js; \

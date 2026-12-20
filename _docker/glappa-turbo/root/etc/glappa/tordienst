@@ -4,7 +4,8 @@
 case $1 in
 an) rc-service tor status >/dev/null 2>&1 || rc-service tor start >/dev/null 2>&1 ;;
 laeuft) rc-service tor status >/dev/null 2>&1 ;;
-aus) rc-service tor stop >/dev/null 2>&1 ;;
+aus) [ -e /var/lib/glappa/torweg ] && { echo "Tor bleibt an: die ganze VM geht gerade darueber ins Internet (Internet-Fenster der Webseite)." >&2; exit 1; }
+	rc-service tor stop >/dev/null 2>&1 ;;
 stand) awk '/Tor 0.*running on/ { p = 0 } /Bootstrapped [0-9]+%/ { sub(/.*Bootstrapped /, ""); p = $0 + 0 } END { print p + 0 }' /var/log/messages ;;
 *) echo "tordienst an|aus|laeuft|stand" >&2; exit 2 ;;
 esac

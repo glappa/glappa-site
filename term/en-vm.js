@@ -18,6 +18,22 @@ export default {
 	"WAN direkt": "WAN direct",
 	"WAN": "WAN",
 	"Schalte um …": "Switching …",
+	"Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Firefox ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.":
+		"Tor: on right now. The whole VM goes to the internet anonymously through the Tor network, websites only see a Tor exit, not your address. Anything that cannot go through Tor (UDP, IPv6) is blocked. Firefox is not the Tor Browser here, and some sites block Tor: use WAN for those.",
+	"Tor, Klick schaltet um: Die ganze VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu. Bleibt auch nach einem Neustart der VM.":
+		"Tor, click to switch: the whole VM then goes to the internet anonymously through the Tor network, websites only see a Tor exit. Open connections are closed. Stays on after the VM restarts.",
+	"WAN, Klick schaltet um: Die VM geht dann wieder direkt über deinen PC ins Internet (mit seinem VPN, falls er eins hat), nicht anonym.":
+		"WAN, click to switch: the VM then goes to the internet directly through your PC again (with its VPN, if it has one), not anonymously.",
+	"WAN: gerade an. Die VM geht direkt über deinen PC ins Internet, mit seinem VPN, falls er eins hat. Nicht anonym: Webseiten sehen die Adresse deines Anschlusses oder VPNs.":
+		"WAN: on right now. The VM goes to the internet directly through your PC, with its VPN if it has one. Not anonymous: websites see the address of your connection or VPN.",
+	"{0} geht jetzt nur noch über Tor ins Internet (anonym). Beim ersten Mal braucht Tor ein paar Sekunden, bis es verbunden ist.":
+		"{0} now goes to the internet only through Tor (anonymous). The first time, Tor needs a few seconds to connect.",
+	"{0} geht jetzt wieder direkt über deinen PC ins Internet (WAN, nicht anonym).": "{0} now goes to the internet directly through your PC again (WAN, not anonymous).",
+	"Weg ins Internet: gerade alles über Tor (anonym)": "Route to the internet: everything via Tor right now (anonymous)",
+	"Weg ins Internet: gerade direkt über deinen PC (WAN, nicht anonym)": "Route to the internet: directly through your PC right now (WAN, not anonymous)",
+	"über deinen PC, alles über Tor (anonym)": "through your PC, everything via Tor (anonymous)",
+	"Die VM hat nicht geantwortet. Läuft sie noch?": "The VM did not answer. Is it still running?",
+	"Umschalten ging in der VM nicht.": "Switching did not work inside the VM.",
 	"Tor: gerade an (empfohlen). Die Server-VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang und nicht den Glappa-Server. Manche Seiten sperren Tor, etwa Outlook.com: dafür WAN.":
 		"Tor: on right now (recommended). The server VM goes to the internet anonymously through the Tor network, websites only see a Tor exit and not the Glappa server. Some sites block Tor, such as Outlook.com: use WAN for those.",
 	"Tor (empfohlen), Klick schaltet um: Die Server-VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu.":

@@ -62,7 +62,8 @@ WIN = sys.platform == 'win32'
 # 8 verwackelter Takt der anonymen VM (ZITTERN)  9 Kaefig: QEMU eingesperrt (bubblewrap, seccomp), Steuerung nur mit Schluessel
 # 10 Tastenfang unter Windows: Strg+W, Strg+T ... und im Vollbild Alt+Tab, Windows-Taste gehen an die VM (vmnetz.py Tastenfang)
 # 11 startet nach dem Aktualisieren auch unter Windows wirklich neu (neu_starten), ein neues loest ein aelteres laufendes ab
-WERKZEUGE = 11
+# 12 holt eine neuere veroeffentlichte Grundplatte (FERTIG) beim Start einer VM im Hintergrund, der naechste Start zieht um
+WERKZEUGE = 12
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -71,7 +72,7 @@ BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinter
 ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
-FERTIG = {'glappa64': ('d51ce45da5f7', '3a16a3de326497c71b808673a0f8889bfbbb51b46c062bd678f4db0596efe69a', 418),
+FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4778a1650ef02bada40bbdb42', 418),
           'privat64': ('caddf3b2967b', '256b9ae7a249f4925cf562b6a6996fe4e915f9182003f14c19a92df2cff7d3c1', 444),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
@@ -1801,6 +1802,10 @@ class Turbo:
         return None
 
     # ── Betriebssystem holen ──
+    def fertig_da(self, art):
+        """Liegt die veroeffentlichte Fassung dieser Grundplatte (FERTIG) schon hier?"""
+        return os.path.exists(self.wirt.p('basis', f'{art}-{FERTIG[art][0]}', 'vmlinuz'))
+
     def holen_los(self, art):
         if art not in ('mint', 'ubuntu', 'debian', 'virtio', *FERTIG) or self.laden.get(art, {}).get('teil') is not None:
             return
@@ -1822,7 +1827,7 @@ class Turbo:
                 return
             ziel = self.wirt.p('basis' if art in BASEN else '' if art in FERTIG else 'treiber' if art == 'virtio' else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
-            if os.path.exists(ziel) or (self.fassung(art) if art in BASEN else art in FERTIG and self.eigenes()):
+            if os.path.exists(ziel) or (self.fertig_da(art) if art in BASEN else art in FERTIG and self.eigenes()):
                 z.update(teil=None, fertig=name)
                 return
             h, teil = hashlib.sha256(), ziel + '.teil'
@@ -1949,6 +1954,10 @@ class Turbo:
             time.sleep(0.25)
         if d.get('basis') in BASEN and d['basis'] not in FLUECHTIG and not (i in self.vms and self.lebt(self.vms[i])):
             self.umzug(i, d['basis'], geheim)
+        # Gibt es eine neuere veroeffentlichte Grundplatte, kommt sie jetzt im Hintergrund, diese VM startet noch mit ihrer.
+        # Beim naechsten Start zieht sie um (umzug). Ohne das bekam, wer schon eine hatte, nie eine neue.
+        if d.get('basis') in BASEN and self.fassung(d['basis']) and not self.fertig_da(d['basis']):
+            self.holen_los(d['basis'])
         with self.lock:
             if i in self.vms and self.lebt(self.vms[i]):
                 return {'ok': 'läuft schon', 'ton': self.vms[i].get('ton')}

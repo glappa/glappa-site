@@ -6,6 +6,14 @@ arg() { sed -n "s/.*glappa\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 resize2fs /dev/vda >/dev/null 2>&1 &
 n=$(arg name); [ -n "$n" ] && { hostname "$n"; echo "$n" > /etc/hostname; printf '127.0.0.1 localhost %s\n' "$n" > /etc/hosts; }
 tz=$(arg tz); [ -f "/usr/share/zoneinfo/$tz" ] && echo "export TZ='$tz'" > /run/tz
+# Kann die Grafikkarte der VM 3D (virgl: QEMU zeichnet auf der Grafikkarte des PCs), zeichnet X auf ihr (glamor, mit DRI3),
+# und Firefox auch (/usr/lib/firefox-esr/glappa.cfg liest /run/glappa/3d). Gemessen beim Scrollen in Firefox: rund 100
+# statt 45 Bilder je Sekunde. Ohne 3D bleibt es beim Zeichnen ohne Beschleunigung.
+mkdir -p /run/glappa
+a=none; dmesg | grep -q '\[drm\] features: +virgl' && a=glamor && touch /run/glappa/3d
+sed -i "s/\"AccelMethod\" \"[a-z]*\"/\"AccelMethod\" \"$a\"/" /etc/X11/xorg.conf.d/10-glappa.conf
+# Alles ueber Tor (torweg): die Firewall lenkt schon um (nftables.d), jetzt noch Tor selbst starten
+[ -e /var/lib/glappa/torweg ] && /etc/glappa/torweg an &
 [ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
 mkdir -p /var/lib/dbus; ln -sf /etc/machine-id /var/lib/dbus/machine-id
 # Programme, die seit dem Anlegen dieser VM dazugekommen sind (umzug hat kein Netz), holt sie sich einmal selbst. Wer eins

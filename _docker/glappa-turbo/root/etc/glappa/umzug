@@ -16,7 +16,8 @@ cp -a /usr/bin/dwm /usr/bin/st /usr/bin/dmenu /usr/bin/dmenu_run /usr/bin/dmenu_
 cp -a /etc/glappa/. $z/etc/glappa/ && cp -a /etc/inittab $z/etc/inittab &&
 cp -a /etc/acpi/. $z/etc/acpi/ && cp -a /etc/X11/xorg.conf.d/. $z/etc/X11/xorg.conf.d/ &&
 cp -a /etc/firefox/. $z/etc/firefox/ && mkdir -p $z/etc/mpv $z/etc/xdg && cp -a /etc/mpv/. $z/etc/mpv/ && cp -a /etc/xdg/mimeapps.list $z/etc/xdg/ && cp -a /usr/share/glappa/. $z/usr/share/glappa/ &&
-cp -a /usr/lib/firefox-esr/glappa.cfg $z/usr/lib/firefox-esr/ && cp -a /usr/lib/firefox-esr/defaults/pref/glappa.js $z/usr/lib/firefox-esr/defaults/pref/ || { umount $z; ende 'FEHLER kopieren'; }
+cp -a /usr/lib/firefox-esr/glappa.cfg $z/usr/lib/firefox-esr/ && cp -a /usr/lib/firefox-esr/defaults/pref/glappa.js $z/usr/lib/firefox-esr/defaults/pref/ &&
+cp -a /etc/tor/torrc $z/etc/tor/ && cp -a /etc/nftables.nft $z/etc/ && mkdir -p $z/etc/nftables.d || { umount $z; ende 'FEHLER kopieren'; }
 cp -a /usr/local/bin/. $z/usr/local/bin/ || { umount $z; ende 'FEHLER Programme'; }   # alle unsere, auch neue (anzeige fehlte so)
 # Tor starten ging bisher ueber "doas rc-service": aeltere VMs haben dafuer "permit nopass :wheel", das reicht auch fuer tordienst
 k=$(uname -r); [ -d $z/lib/modules/$k ] || { rm -rf $z/lib/modules/*; cp -a /lib/modules/$k $z/lib/modules/ || { umount $z; ende 'FEHLER Module'; }; }

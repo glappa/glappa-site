@@ -202,8 +202,13 @@ export function laufende() {
 		/* Die Server-VM: Tor (Vorgabe) oder direkt, das waehlt man, und es weiss nur shellgate. Ihre eigene Statuszeile sagt
 		 * immer "Tor an" (shellvm/root/etc/glappa/draht), darum zaehlt bei ihr t.Tor nicht. */
 		const sertor = fern(c) && server.jetzt?.tor !== false;
-		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || (fern(c) ? sertor : !!t.Tor), verkehr: nz ? nz.ab_s + nz.auf_s : 0,
-			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor (anonym)") : T("direkt über den Glappa-Server (WAN, nicht anonym)")) : pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
+		/* Glappa-Linux (64-Bit) schaltet selbst zwischen Tor und direkt (torweg), sobald seine Grundplatte das kann: dann hat es
+		 * beim Verbinden gesagt, was gilt (m.torweg) */
+		const tw = typeof m.torweg === "boolean";
+		return { id: c.id, name: c.name, logo: () => logo(c), netz: !m.netzaus, tor: privat(c) || (fern(c) ? sertor : tw ? m.torweg : !!t.Tor), verkehr: nz ? nz.ab_s + nz.auf_s : 0,
+			ueber: fern(c) ? "server" : "pc",
+			weg: privat(c) ? T("nur über Tor") : fern(c) ? (sertor ? T("über Tor (anonym)") : T("direkt über den Glappa-Server (WAN, nicht anonym)")) : tw && m.torweg ? T("über deinen PC, alles über Tor (anonym)")
+				: pcnetz || m.lan ? T("über deinen PC") + (m.netz ? ", " + m.netz.replace(T("Netz: "), "") : "") : T("über den Browser, nur Webseiten"),
 			werte: { cpu: nur("CPU") || x && x.cpu + " %", ram: nur("RAM") || x && `${zahl(x.ram / 1024, 1)}/${zahl((c.mem || ram(c)) / 1024, 1)} GB`,
 				netz: nz ? `↓ ${tempo(nz.ab_s)} · ↑ ${tempo(nz.auf_s)}` : t["↓"], summe: nz ? T`seit dem Start ↓ ${menge(nz.ab)} · ↑ ${menge(nz.auf)}` : t["Σ"], platte: nur(T("Platte")) },
 			bearbeiten: hier(() => edit(c)), ports: pcnetz && !privat(c) ? hier(() => edit(c)) : undefined,
@@ -211,9 +216,18 @@ export function laufende() {
 				try { if (pcnetz || fern(c)) await wirt(c).netz(c.id, an); } catch (e) { return e.message; }
 				m.netzaus = !an;
 			},
-			/* Nur die Server-VM: ueber Tor oder direkt ueber den Glappa-Server. Privat surfen ist immer Tor, die schnellen VMs
-			 * gehen ohnehin direkt ueber den PC. */
-			waehle: fern(c) ? async tor => { try { await server.weg(c.id, tor); } catch (e) { return e.message; } } : undefined };
+			/* Die Server-VM: ueber Tor oder direkt ueber den Glappa-Server. Glappa-Linux (64-Bit): alles ueber Tor oder direkt ueber
+			 * den PC. Privat surfen ist immer Tor, die anderen schnellen VMs (Mint, Windows ...) gehen direkt ueber den PC. */
+			waehle: fern(c) ? async tor => { try { await server.weg(c.id, tor); } catch (e) { return e.message; } } : tw ? tor => torweg(m, tor) : undefined };
+	});
+}
+/* Glappa-Linux (64-Bit): die ganze VM ueber Tor oder direkt (/etc/glappa/torweg in der VM, ueber den Draht). Wartet auf ihre
+ * Antwort ("torweg an|aus|fehler"), liefert nichts, wenn es geklappt hat, sonst was schiefging. */
+function torweg(m, an) {
+	return new Promise(ok => {
+		const zeit = setTimeout(() => { m.torwarte = null; ok(T("Die VM hat nicht geantwortet. Läuft sie noch?")); }, 20000);
+		m.torwarte = r => { clearTimeout(zeit); ok(r === (an ? "an" : "aus") ? "" : T("Umschalten ging in der VM nicht.")); };
+		ctl(m, "torweg " + (an ? "an" : "aus"));
 	});
 }
 /* Datenverkehr lesbar: Tempo in Bit je Sekunde (wie bei Internetanschluessen) mit Bytes je Sekunde dahinter, Mengen in Bytes */
@@ -527,7 +541,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 11;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 12;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
 	/* Startet es gerade mit der neuen Fassung neu, ist es ein paar Sekunden weg: das ist kein Fehler (still: nur ein Hinweis) */
@@ -2113,6 +2127,10 @@ function verdrahte(m) {
 			if (Array.isArray(m.c.ssh) && !privat(m.c)) ctl(m, ssh.draht(m.c.ssh));
 		}
 		else if (cmd === "ssh") m.sshlage = rest;   /* /etc/glappa/ssh: wie viele Schluessel, ob dropbear laeuft */
+		else if (cmd === "torweg") {                /* Glappa-Linux (64-Bit): geht alles ueber Tor? (torweg) */
+			if (rest === "an" || rest === "aus") m.torweg = rest === "an";
+			const w = m.torwarte; m.torwarte = null; w?.(rest);
+		}
 		else if (cmd === "desk" && m.eins) desks(m, rest);
 		else if (cmd === "lage" && m.eins) { m.desk.lage = rest.split(" "); ausschnitt(m); }
 		/* Die Server-VM weiss nicht, ob ihr Ausgang gerade Tor oder direkt geht, und sagt immer "Tor an": hier richtigstellen */

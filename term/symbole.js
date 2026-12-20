@@ -84,17 +84,23 @@ symbol("netz", {
 		const box = el("div", "inhalt");
 		let alt;
 		const neu = () => {
-			const l = laufende(), jetzt = JSON.stringify([l.map(v => [v.id, v.netz, v.tor, v.name]), vomPC(), pc?.ip]);
+			const l = laufende(), jetzt = JSON.stringify([l.map(v => [v.id, v.netz, v.tor, v.name, !!v.waehle]), vomPC(), pc?.ip]);
 			if (jetzt !== alt) {
 				alt = jetzt;
 				box.replaceChildren(el("div", "posten", bild(NETZ[art()][1]), el("b", "", t("Dieser PC")), el("small", "", vomPC() + (pc?.ip ? " · " + pc.ip : ""))),
 					...l.map(v => {
 						const b = Object.assign(knopf(v.netz ? t("An") : t("Aus"), async () => { b.disabled = true; msg.textContent = await v.schalte(!v.netz) || ""; neu(); b.disabled = false; }, "schalter" + (v.netz ? " an" : "")), { title: v.netz ? t("Dieser VM das Internet abdrehen") : t("Dieser VM das Internet wieder geben") });
 						b.setAttribute("aria-pressed", v.netz);
-						/* Die Server-VM: Tor oder WAN (direkt ueber den Glappa-Server). Der Weg, der gerade gilt, leuchtet, ein Klick auf
-						 * den anderen schaltet um, und darunter steht, was jetzt gilt (oder was schiefging). Beim Drueberfahren sagt jeder
-						 * Knopf, ob er gerade gilt, was er bedeutet und dass Tor empfohlen ist. */
-						const erklaert = {
+						/* Die Server-VM und Glappa-Linux (64-Bit): Tor oder WAN (direkt ueber den Glappa-Server bzw. den PC). Der Weg, der
+						 * gerade gilt, leuchtet, ein Klick auf den anderen schaltet um, und darunter steht, was jetzt gilt (oder was
+						 * schiefging). Beim Drueberfahren sagt jeder Knopf, ob er gerade gilt und was er bedeutet; bei der Server-VM auch,
+						 * dass Tor empfohlen ist. */
+						const ampc = v.ueber === "pc";
+						const erklaert = ampc ? {
+							true: v.tor ? t("Tor: gerade an. Die ganze VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang, nicht deine Adresse. Was nicht über Tor geht (UDP, IPv6), ist gesperrt. Firefox ist dabei kein Tor Browser, und manche Seiten sperren Tor: dafür WAN.")
+								: t("Tor, Klick schaltet um: Die ganze VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu. Bleibt auch nach einem Neustart der VM."),
+							false: v.tor ? t("WAN, Klick schaltet um: Die VM geht dann wieder direkt über deinen PC ins Internet (mit seinem VPN, falls er eins hat), nicht anonym.")
+								: t("WAN: gerade an. Die VM geht direkt über deinen PC ins Internet, mit seinem VPN, falls er eins hat. Nicht anonym: Webseiten sehen die Adresse deines Anschlusses oder VPNs.") } : {
 							true: v.tor ? t("Tor: gerade an (empfohlen). Die Server-VM geht anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang und nicht den Glappa-Server. Manche Seiten sperren Tor, etwa Outlook.com: dafür WAN.")
 								: t("Tor (empfohlen), Klick schaltet um: Die Server-VM geht dann anonym über das Tor-Netz ins Internet, Webseiten sehen nur einen Tor-Ausgang. Offene Verbindungen gehen dabei zu."),
 							false: v.tor ? t("WAN, Klick schaltet um: Die Server-VM geht dann direkt über den Glappa-Server ins Internet, nicht anonym, Webseiten sehen seine Adresse. Nur nehmen, wenn eine Seite Tor sperrt, etwa Outlook.com. Offene Verbindungen gehen dabei zu.")
@@ -102,7 +108,8 @@ symbol("netz", {
 						const weg = v.waehle && el("span", "weg", ...[[true, t("Tor")], [false, t("WAN")]].map(([tor, text]) => {
 							const titel = erklaert[tor];
 							const k = Object.assign(knopf(text, async () => {
-								const satz = tor ? t("Die Server-VM geht jetzt über Tor ins Internet (anonym).") : t("Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).");
+								const satz = ampc ? (tor ? t("{0} geht jetzt nur noch über Tor ins Internet (anonym). Beim ersten Mal braucht Tor ein paar Sekunden, bis es verbunden ist.", v.name) : t("{0} geht jetzt wieder direkt über deinen PC ins Internet (WAN, nicht anonym).", v.name))
+									: tor ? t("Die Server-VM geht jetzt über Tor ins Internet (anonym).") : t("Die Server-VM geht jetzt direkt über den Glappa-Server ins Internet (WAN, nicht anonym).");
 								if (v.tor === tor) return void (msg.textContent = satz);
 								for (const x of weg.children) x.disabled = true;
 								msg.textContent = t("Schalte um …");
@@ -113,7 +120,8 @@ symbol("netz", {
 							k.setAttribute("aria-pressed", v.tor === tor);
 							return k;
 						}));
-						if (weg) weg.title = v.tor ? t("Weg ins Internet: gerade über Tor (anonym, empfohlen)") : t("Weg ins Internet: gerade direkt über den Glappa-Server (WAN, nicht anonym)");
+						if (weg) weg.title = ampc ? (v.tor ? t("Weg ins Internet: gerade alles über Tor (anonym)") : t("Weg ins Internet: gerade direkt über deinen PC (WAN, nicht anonym)"))
+							: v.tor ? t("Weg ins Internet: gerade über Tor (anonym, empfohlen)") : t("Weg ins Internet: gerade direkt über den Glappa-Server (WAN, nicht anonym)");
 						const z = el("div", "posten", v.logo(), el("b", "", v.name), el("small", "", ""), weg ? el("span", "zwei", weg, b) : b);
 						z.dataset.id = v.id;
 						return z;

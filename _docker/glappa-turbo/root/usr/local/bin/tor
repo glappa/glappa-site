@@ -8,7 +8,7 @@ stand() { doas /etc/glappa/tordienst stand; }
 adresse() { curl -s -m 15 --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip | sed 's/.*"IsTor":true.*"IP":"\([^"]*\)".*/\1/; /[{}]/d'; }
 case $1 in
 ''|an|start) ;;
-aus|stop|stopp) doas /etc/glappa/tordienst aus; echo "Tor ist aus."; exit ;;
+aus|stop|stopp) doas /etc/glappa/tordienst aus && echo "Tor ist aus."; exit ;;
 status) doas /etc/glappa/tordienst laeuft || { echo "Tor ist aus. Starten: tor"; exit 1; }
 	a=$(adresse); [ "$a" ] && echo "Tor läuft. Webseiten sehen die Adresse $a, nicht deine." || echo "Tor läuft, ist aber noch nicht verbunden ($(stand) %)."; exit ;;
 *) exec /usr/bin/tor "$@" ;;

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Der Weg ins Internet: alles ueber Tor oder direkt (WAN, ueber den PC). Die Webseite schaltet es im Internet-Fenster,
+# ueber den Draht (/etc/glappa/draht: torweg an|aus), als root. Es bleibt ueber einen Neustart: /etc/nftables.nft holt
+# die Regeln aus /etc/nftables.d/, bevor Programme ins Netz gehen, und rc schaltet es noch einmal an (startet Tor). Dort
+# liegt nur ein Verweis auf tor.nft: bringt umzug neue Regeln, gelten sie.
+#   torweg an     alles ueber Tor (startet Tor, die Firewall lenkt um und sperrt den Rest)
+#   torweg aus    wieder direkt
+#   torweg stand  an oder aus
+f=/etc/nftables.d/tor.nft
+case $1 in
+an)
+	mkdir -p /etc/nftables.d /var/lib/glappa
+	ln -sfn /etc/glappa/tor.nft $f
+	nft -f /etc/glappa/tor.nft || { rm -f $f; exit 1; }
+	touch /var/lib/glappa/torweg
+	/etc/glappa/tordienst an
+	rc-service tor status >/dev/null 2>&1 ;;
+aus)
+	rm -f $f /var/lib/glappa/torweg
+	nft delete table inet glappa_tor 2>/dev/null
+	true ;;
+stand) [ -e /var/lib/glappa/torweg ] && echo an || echo aus ;;
+*) echo "torweg an|aus|stand" >&2; exit 2 ;;
+esac

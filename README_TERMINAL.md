@@ -466,6 +466,13 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Grafikkarte 40 bis 60 s bis zum Desktop, bis dahin ist das Bild wirklich schwarz. Im Bearbeiten-Blatt laesst sich die
   Grafikkarte je VM abschalten. Echtes Durchreichen (PCI-Passthrough) geht unter Windows nicht, die Karte wird geteilt.
   Bremse war vorher QEMUs VNC: nach jedem Durchgang ohne Neues wartete es 50 ms (`glappa.patch`, `vnc_refresh`).
+  In Glappa-Linux (64-Bit) zeichnet mit Grafikkarte auch die VM selbst darauf: `/etc/glappa/rc` sieht im Kernel-Protokoll
+  `features: +virgl`, stellt X auf glamor (mit DRI3) und legt `/run/glappa/3d` an, dann nimmt Firefox WebRender auf der
+  Karte und scrollt weich (`glappa.cfg`). Vorher zeichnete X ohne Beschleunigung und Firefox auf dem Prozessor, jedes Bild
+  ging so einmal durch virgl auf die Karte und zurueck: beim Scrollen kamen rund 45 Bilder je Sekunde, jetzt rund 100
+  (gemessen in 1776 x 1232 auf einer NVIDIA-Karte). Ohne 3D (virtio-vga, kein virgl) bleibt alles wie vorher, Firefox
+  zeichnet in Software und springt beim Scrollen. Das erste Video nach jeder neuen VNC-Verbindung braucht rund 0,2 s,
+  solange NVENC anlaeuft.
 - `neofetch` zeigt unser Logo (die Dose aus `img/favicon.ico`, weichgezeichnet, in echten Farben) und „Glappa OS (basiert auf
   Alpine Linux)“ (`/etc/glappa/neofetch.conf`).
 - Tasten: Sie gehen an die VM, nur Alt+1 bis 9 (auch mit Umschalt) immer an die Seite. Strg+Alt+G gibt
@@ -489,10 +496,27 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   DNS fuer das ganze System nur verschluesselt (unbound, TLS an Quad9 und Mullvad, DNSSEC), Firewall
   (nftables, nichts kommt herein), `anonym`: ein zweiter Firefox nur ueber Tor, eigenes Profil,
   gegen Wiedererkennung gehaertet, aber ausdruecklich kein Tor-Browser.
+- **Alles ueber Tor:** Im Internet-Fenster (Netz-Symbol oben rechts) hat Glappa-Linux (64-Bit) wie die Server-VM
+  die Knoepfe Tor und WAN. Tor schickt die ganze VM durch Tor: `/etc/glappa/torweg` (ueber den Draht, `torweg an|aus`)
+  startet Tor und laedt `/etc/glappa/tor.nft`, das jede TCP-Verbindung an Tors TransPort (9040) und jede DNS-Frage an
+  seinen DNSPort (9053) lenkt und alles andere sperrt (UDP, ICMP, IPv6; nur der Benutzer tor darf direkt). Offene
+  Verbindungen brechen dabei ab, statt am Tor vorbei weiterzulaufen. Es bleibt ueber einen Neustart
+  (`/var/lib/glappa/torweg`, `/etc/nftables.d/tor.nft` laedt `/etc/nftables.nft`), `tor aus` geht dann nicht.
+  WAN ist der normale Weg ueber den PC (und sein VPN). Die Seite erfaehrt beim Verbinden, was gilt (`torweg an|aus` auf
+  `hallo`); aeltere Grundplatten antworten nicht, dann gibt es die Knoepfe nicht. Mint, Ubuntu, Debian und Windows
+  haben keinen Draht dafuer, dort gibt es den Schalter nicht.
+- YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
+  ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
+  fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf
+  google.com/sorry.
 - Besucher laden die Grundplatten fertig von GitHub (Release `grundplatten-...`, nicht vom VPS). Das
   Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh`, die
   Dateien aus `~/glappa-vms/basis/NAME-FASSUNG/` in ein `NAME-FASSUNG.tar` packen, als Release hochladen,
   `FERTIG` und `FERTIG_VON` anpassen. Fuer "Privat surfen" regelmaessig, darin steckt der Tor Browser.
+  Wer schon eine aeltere Grundplatte hat, bekommt die neue beim naechsten Start einer VM dieser Art im Hintergrund
+  (`anlaufen`, `fertig_da`, ab Hilfsprogramm 12; vorher lud es nur, wenn noch gar keine da war), der Start danach zieht
+  die VM um. Das Archiv enthaelt die Dateien ohne Ordner (`tar --owner=0 --group=0 --numeric-owner -cf NAME-FASSUNG.tar
+  glappa64.qcow2 vmlinuz initramfs SHA256SUMS umzug post draht` im Ordner der Fassung).
 - Neben jeder Platte liegt `ID.karte` mit Name und Einstellungen. So findet jeder Browser und jede Adresse dieser
   Seite (localhost, home.glappa.de) die VMs wieder, die auf dem PC liegen.
 - Chrome fragt auf home.glappa.de einmal, ob die Seite auf Programme auf dem Geraet zugreifen darf. Ohne das Ja

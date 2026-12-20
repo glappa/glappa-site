@@ -44,9 +44,7 @@
       "browser.send_pings": { "Value": false, "Status": "default" },
       "browser.newtabpage.activity-stream.feeds.telemetry": { "Value": false, "Status": "locked" },
       "browser.ping-centre.telemetry": { "Value": false, "Status": "locked" },
-      "dom.private-attribution.submission.enabled": { "Value": false, "Status": "locked" },
-      "gfx.webrender.software": { "Value": true, "Status": "default" },
-      "general.smoothScroll": { "Value": false, "Status": "default" }
+      "dom.private-attribution.submission.enabled": { "Value": false, "Status": "locked" }
     }
   }
 }

@@ -1,0 +1,26 @@
+# Alles ueber Tor (/etc/glappa/torweg an): jede TCP-Verbindung geht an Tors TransPort, jede DNS-Frage an seinen DNSPort,
+# alles andere kommt nicht hinaus (UDP, ICMP, IPv6). Nur Tor selbst (Benutzer tor) darf direkt. Was schon offen war, bevor
+# es galt, bricht ab (tcp reset), statt am Tor vorbei weiterzulaufen. Laeuft Tor nicht, geht gar nichts hinaus.
+# In sperre zaehlt das Ziel, nicht oif: nach dem Umlenken auf 127.0.0.1 steht dort noch die Schnittstelle von vorher.
+# Die ersten beiden Zeilen ersetzen eine schon geladene Fassung in einem Zug, ohne einen Augenblick ganz ohne Regeln.
+table inet glappa_tor
+delete table inet glappa_tor
+table inet glappa_tor {
+	chain umlenken {
+		type nat hook output priority dstnat; policy accept;
+		meta skuid tor return
+		meta nfproto ipv4 udp dport 53 redirect to :9053
+		ip daddr 127.0.0.0/8 return
+		meta nfproto ipv4 meta l4proto tcp redirect to :9040
+	}
+	chain sperre {
+		type filter hook output priority filter; policy accept;
+		oif lo accept
+		ip daddr 127.0.0.0/8 accept
+		ip6 daddr ::1 accept
+		meta skuid tor accept
+		udp dport 67 accept
+		meta l4proto tcp reject with tcp reset
+		reject
+	}
+}

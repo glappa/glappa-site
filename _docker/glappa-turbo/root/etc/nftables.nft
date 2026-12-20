@@ -1,5 +1,6 @@
 #!/usr/sbin/nft -f
-# Von aussen kommt nichts herein, nur Antworten auf das, was die VM selbst angefragt hat.
+# Von aussen kommt nichts herein, nur Antworten auf das, was die VM selbst angefragt hat. Am Ende, was sonst noch gilt
+# (/etc/nftables.d/: tor.nft, wenn alles ueber Tor geht, /etc/glappa/torweg).
 flush ruleset
 table inet filter {
 	chain input {
@@ -16,3 +17,4 @@ table inet filter {
 		type filter hook output priority 0; policy accept;
 	}
 }
+include "/etc/nftables.d/*.nft"
