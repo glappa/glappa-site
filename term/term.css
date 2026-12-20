@@ -615,9 +615,9 @@ progress.laden { width: min(420px, 80%); height: 10px; margin: 6px 0; accent-col
 .ablagefeld { display: grid; place-items: center; gap: 4px; min-height: 84px; padding: 10px; border: 1px dashed var(--neon-green); border-radius: 4px; cursor: pointer; text-align: center; }
 .ablagefeld.ueber, .ablagefeld:hover { background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
 .ablagefeld b { font-size: 16px; word-break: break-all; }
-.regler { display: flex; gap: 10px; align-items: center; }
-.regler input { flex: 1; accent-color: var(--neon-green); }
-button.gross { font-size: 16px; font-weight: bold; padding: 8px 22px; }
+.neueanalyse .regler { display: flex; gap: 10px; align-items: center; }
+.neueanalyse .regler input { flex: 1; accent-color: var(--neon-green); }
+button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /* nicht .gross: so heisst der Maximieren-Knopf der Fenster */
 .maschine.live { display: grid; grid-template-columns: minmax(0, 1fr) min(380px, 36%); grid-template-rows: minmax(0, 1fr) minmax(140px, 36%); }
 .maschine.live > .vnc { position: relative; grid-area: 1 / 1; width: auto; height: auto; min-height: 0; }
 .liverechts { grid-area: 1 / 2 / 3 / 3; display: flex; flex-direction: column; min-height: 0; overflow: hidden; font-size: 12px; background: var(--grund); border-left: 1px solid var(--g5); }

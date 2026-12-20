@@ -1382,7 +1382,7 @@ function analysieren(m, vorher) {
 				kasten(T("Rechte"), rechte),
 				kasten(T("Wie ein Mensch"), mausL),
 				kasten(T("Vorsicht"), make("small", "", T("An deinen PC und dein Netz kommt die VM nicht (Filter, Käfig). Eine Garantie gegen jede Schadsoftware ist das nicht: nimm nichts, dessen Ausbruch aus einer VM du fürchten musst."))))),
-		msg, button(T("▶ Analyse starten"), los, "gross"), button(T("Letzter Bericht"), () => bericht(m), "leise"), button(T("Zurück"), () => show(c.id), "leise"));
+		msg, button(T("▶ Analyse starten"), los, "analyselos"), button(T("Letzter Bericht"), () => bericht(m), "leise"), button(T("Zurück"), () => show(c.id), "leise"));
 	umschalten(artlink);
 	adresse.onkeydown = e => { if (e.key === "Enter") los(); };
 }
