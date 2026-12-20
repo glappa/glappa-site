@@ -1466,7 +1466,7 @@ async function liveansicht(m, name, vorher) {
 		const prozesse = [...st.p.values()];
 		/* der Bericht bis hierher, fuer das Urteil (verhalten) */
 		const b = { prozesse: prozesse.map(p => ({ ...p, vomprogramm: p.eigen, guid: p.g, elternguid: p.pg })), dateien: st.d, registry: st.r,
-			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256 }, ruf: st.rf };
+			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256, link: r.link }, ruf: st.rf };
 		const l = verhalten(b), [stufe, wort] = l.length ? urteil(l) : [0, ""];
 		urteilz.className = "liveurteil u" + stufe;
 		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : r.schritt || "";
@@ -1769,6 +1769,15 @@ function verhalten(b) {
 	const out = [], text = x => String(x || ""), da = new Set();
 	const fund = (stufe, was, mitre, beleg) => { const k = was + "|" + beleg; if (!da.has(k)) { da.add(k); out.push({ stufe, was, mitre, beleg: text(beleg).slice(0, 400) }); } };
 	const prozesse = (b.prozesse || []).filter(p => p.vomprogramm), funde = b.funde || [], zahl = b.aufrufzahlen || {}, probe = text(b.probe?.pfad).toLowerCase();
+	/* Bei einem Link ist der Browser selbst die Probe: dass er seine Daten liest (Cookies, Anmeldungen; beim ersten Start auch die eines
+	 * anderen Browsers, zum Uebernehmen), Erweiterungen auspackt (Temp\scoped_dir…\CRX_INSTALL) und seine Verknuepfungen anlegt, ist
+	 * normal. Das gilt nur fuer echte Browser an ihrem Ort: ein Programm, das sich nur so nennt oder woanders liegt, faellt weiter auf */
+	const link = !!b.probe?.link;
+	const echt = bild => link && /^[a-z]:\\program files( \(x86\))?\\(microsoft\\(edge|edgewebview|edgecore|edgeupdate)|google\\chrome|bravesoftware|mozilla firefox|vivaldi)\\|\\appdata\\local\\(programs\\opera|yandex\\yandexbrowser|vivaldi|bravesoftware|google\\chrome)\\/i.test(text(bild));
+	const browsername = new Map();               /* Name -> sind alle Prozesse dieses Namens im Baum echte Browser? */
+	for (const p of prozesse) { const n = text(p.bild).split("\\").pop().toLowerCase(); browsername.set(n, browsername.get(n) !== false && echt(p.bild)); }
+	const vombrowser = name => link && browsername.get(text(name).split("\\").pop().toLowerCase()) === true;
+	const browserintern = (pfad, bild) => echt(bild) && /\\(Temp\\scoped_dir\d+_\d+|Internet Explorer\\Quick Launch|User Data)\\/i.test(pfad);
 	for (const r of b.registry || []) {
 		const k = text(r.schluessel), w = k + (r.wert ? " = " + r.wert : "");
 		if (/\\(Run|RunOnce|RunServices|RunOnceEx)(\\|$)/i.test(k)) fund(2, T("Trägt sich in den Autostart ein"), "T1547.001", w);
@@ -1783,6 +1792,7 @@ function verhalten(b) {
 		const p = text(d.pfad);
 		if (/\\Start Menu\\Programs\\Startup\\/i.test(p)) fund(2, T("Legt etwas in den Autostart-Ordner"), "T1547.001", p);
 		else if (/\\drivers\\etc\\hosts$/i.test(p)) fund(3, T("Ändert die hosts-Datei (leitet Namen um)"), "T1565.001", p);
+		else if (browserintern(p, d.prozess)) { /* der Browser bei sich selbst (Link-Analyse): Erweiterungen, Profil, Verknuepfungen */ }
 		else if (/angelegt|Programm abgelegt/.test(d.art) && /\.(exe|dll|scr|sys|com|pif)$/i.test(p)) fund(2, T("Legt ein Programm ab"), "T1105", p);
 		else if (d.art === "angelegt" && /\.(ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|lnk)$/i.test(p)) fund(2, T("Legt ein Skript oder eine Verknüpfung ab"), "T1059", p);
 		if (/geloescht/.test(d.art) && p.toLowerCase() === probe) fund(2, T("Löscht sich selbst"), "T1070.004", p);
@@ -1809,7 +1819,8 @@ function verhalten(b) {
 		else if (e.art === "Prozess manipuliert") fund(3, T("Verändert einen laufenden Prozess (Hollowing)"), "T1055.012", text(e.ziel));
 	}
 	const gruppe = k => funde.filter(f => f.k === k), belege = l => [...new Set(l.map(f => f.pfad))].slice(0, 4).join(" · ");
-	if (gruppe("stehlen.browser").length) fund(3, T("Liest Passwörter, Cookies oder Formulardaten von Browsern"), "T1555.003", belege(gruppe("stehlen.browser")));
+	const diebstahl = gruppe("stehlen.browser").filter(f => !vombrowser(f.prozess));
+	if (diebstahl.length) fund(3, T("Liest Passwörter, Cookies oder Formulardaten von Browsern"), "T1555.003", belege(diebstahl));
 	if (gruppe("stehlen.geld").length) fund(3, T("Sucht nach Krypto-Geldbörsen"), "T1005", belege(gruppe("stehlen.geld")));
 	if (gruppe("stehlen.zugang").length) fund(3, T("Sucht Zugangsdaten anderer Programme (Mail, FTP, Messenger, Windows-Tresor)"), "T1552.001", belege(gruppe("stehlen.zugang")));
 	const vm = funde.filter(f => /^(vm\.|sandbox|werkzeug|hardware)/.test(f.k));
@@ -1835,8 +1846,11 @@ function verhalten(b) {
 		else if (x.r === "auffaellig") fund(2, T("Spricht mit einer Adresse von einer Warnliste"), "T1071", `${beleg} · ${x.warum.join(" · ")}`);
 	};
 	for (const d of b.dns || []) if (d.frage) ruffund(rufaus(rf, d.frage), text(d.frage));
+	/* Lokal auch am Namen: Process Monitor schreibt fuer Rundrufe den Namen (mdns.mcast.net statt 224.0.0.251), dazu Namen ohne Punkt
+	 * (Rechner im lokalen Netz, wpad) und .local */
+	const lokalname = n => /(^|\.)mcast\.net$|\.local$|^localhost$|^[^.:]+$/i.test(text(n));
 	for (const v of b.verbindungen || []) {
-		if (/^(10\.0\.2\.|127\.|::1|fe80)/.test(text(v.ziel))) continue;
+		if (/^(10\.0\.2\.|127\.|::1|fe80)/.test(text(v.ziel)) || lokalname(v.ziel)) continue;
 		const x = rufaus(rf, v.name, ipname.get(text(v.ziel)), v.ziel);
 		if (x.r === "lokal") continue;
 		ruffund(x, `${ipname.get(text(v.ziel)) || v.name || v.ziel}:${v.port}`);
@@ -1846,7 +1860,8 @@ function verhalten(b) {
 	const seine = new Set([...(b.verbindungen || []).map(v => text(v.ziel)), ...(b.dns || []).map(d => text(d.frage).toLowerCase())]);
 	for (const d of b.netz?.dns || []) { const x = rufaus(rf, d.name); if (x.r === "boese" && !seine.has(d.name)) fund(2, T("Im Netz der VM: Frage nach einem Namen von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${d.name} · ${x.warum.join(" · ")}`); }
 	for (const v of b.netz?.verbindungen || []) { const x = rufaus(rf, v.ziel); if (x.r === "boese" && !seine.has(v.ziel)) fund(2, T("Im Netz der VM: Verbindung zu einer Adresse von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${v.ziel}:${v.port} · ${x.warum.join(" · ")}`); }
-	if ((b.verbindungen || []).length) fund(1, T("Verbindet sich mit dem Internet"), "T1071", [...new Set((b.verbindungen || []).map(v => v.name || v.ziel))].slice(0, 8).join(", "));
+	const draussen = (b.verbindungen || []).filter(v => !/^(10\.0\.2\.|127\.|::1|fe80|22[4-9]\.|23\d\.)/.test(text(v.ziel)) && !lokalname(v.ziel));
+	if (draussen.length) fund(1, T("Verbindet sich mit dem Internet"), "T1071", [...new Set(draussen.map(v => ipname.get(text(v.ziel)) || v.name || v.ziel))].slice(0, 8).join(", "));
 	const pe = b.datei?.pe;
 	if (pe) {
 		const imp = new Set((pe.importe || []).flatMap(i => i.funktionen));
