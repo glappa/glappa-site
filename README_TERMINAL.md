@@ -566,6 +566,23 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Administrator (das Einrichten und der Agent nehmen den Schutz jetzt ab; die Wache gibt nach 3 Versuchen auf). Getestet am
   2026-12-20: Live-Ansicht und Bericht mit dem harmlosen Testprogramm, Agent-Update 4 → 5 mit Ausstatten, Zwischenablage mit
   Umlauten in beide Richtungen, zwei gleichnamige Dateien nach Downloads.
+- **Analyse-VM ab Hilfsprogramm 18 (Agent 11)**: Der Agent liest Sysmon in C# (`WartungSy`, `WartungLive`: `EventLogReader`
+  mit den Feldern, die gebraucht werden, ein eigener Faden liest ab einem Lesezeichen nach). Vorher lief jedes Ereignis durch
+  `Get-WinEvent` und `ToXml` in PowerShell: Ein Installer erzeugte in 70 s rund 87000 Ereignisse (66000 davon Registry, fast alle
+  von Windows selbst), die Live-Ansicht hing Minuten hinterher und zeigte in der ganzen Zeit nur die ersten 20 s, der Bericht brauchte
+  über 3 Minuten. Jetzt stehen das Programm und seine Kinder nach 1 bis 3 s in der Liste, der Bericht eines 30-s-Laufs ist rund 10 s
+  nach dem Ende da. Gleich nach dem Start meldet der Agent, ob Windows das Programm gestartet hat (`LIVE {t: start}`, mit dem Fehler
+  von Windows und ob die Datei mit „MZ“ beginnt). Startet nichts, endet die Aufzeichnung nach 5 s, und Process Monitor wird nicht
+  exportiert. Schon das Blatt „Neue Analyse“ warnt, wenn eine .exe oder .dll gar kein Windows-Programm ist (`dateiwarnung`, etwa
+  eine verschluesselte oder kaputte Datei). **Stopp geht immer**: im Lauf wertet es aus (ein zweites Mal oder ohne Antwort nach 30 s:
+  sofort), vor dem Lauf bricht es ab, und solange der Bericht in Windows entsteht oder haengt, kommt der Bericht aus dem, was die
+  Live-Ansicht schon hat (`notbericht`, im Bericht als abgebrochen vermerkt). Die Uhr zeigt dann, wie lange der Bericht schon
+  entsteht. CPU und RAM kommen aus Windows selbst (Agent: `GetSystemTimes`, `GlobalMemoryStatusEx`); von aussen am QEMU-Prozess
+  stand nach ein paar Minuten immer RAM 100 %. Der Prozessbaum hat zwei Gruppen, „Vom Programm“ (offen) und „Windows im
+  Hintergrund“ (zum Aufklappen), je Prozess Name und PID, darunter Zaehler und Befehlszeile. Knoepfe und Reiter der Live-Ansicht
+  sind im Look des Terminals (Monospace, eckig, gruener Rahmen wie im Fenster „Aussehen“). Getestet am 2026-12-21 mit einer Datei
+  aus Zufallsdaten (Startfehler, Bericht nach 18 s) und einem Inno-Setup-Installer (Installer und Kind live, Stopp im Lauf, Stopp
+  waehrend des Berichts, voller Bericht mit Process Monitor).
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf

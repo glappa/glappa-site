@@ -73,7 +73,9 @@ WIN = sys.platform == 'win32'
 #    Aufloesung folgt dem Fenster (bildgroesse, Agent BILD), invariante TSC mit festem Takt (tsc_hz), MSI still installieren
 # 17 Ruf der Adressen (Ruf, /netz/turbo/ruf, rufliste), Analyse-VM auch als Windows 11 Pro mit eigenem Schluessel (analysepro,
 #    Agent AKTIVIEREN, aktiviert vor dem sauberen Stand)
-WERKZEUGE = 17
+# 18 Analyse-VM: Stopp geht immer (auch waehrend der Bericht entsteht: Notbericht aus der Live-Ansicht), Agent 11 liest Sysmon
+#    in C# (Live-Ansicht kommt mit, Bericht in Sekunden), meldet gleich, ob das Programm startete, und wie ausgelastet Windows ist
+WERKZEUGE = 18
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -420,14 +422,14 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 10
+$Fassung = 11
 $Ausstattung = 2                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
 New-Item -ItemType Directory -Force -Path $Proben | Out-Null
 
-Add-Type -TypeDefinition @"
-using System; using System.Text; using System.Runtime.InteropServices;
+Add-Type -ReferencedAssemblies System.Core -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices; using System.Collections; using System.Collections.Generic;
 public static class WartungHilfe {
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr CreateDesktop(string name, IntPtr dev, IntPtr devmode, uint flags, uint access, IntPtr sa);
@@ -484,6 +486,200 @@ public static class WartungHilfe {
         }
         if (bw == 0) { bw = kw; bh = kh; }
         return bw == 0 ? "?" : Bildschirm(bw, bh);
+    }
+    // Wie ausgelastet Windows selbst ist (fuer die Live-Ansicht): CPU seit dem letzten Aufruf und belegter Arbeitsspeicher, in Prozent.
+    // Von aussen (QEMU) sah man nur, wie viel Speicher die VM je beruehrt hat: nach ein paar Minuten immer 100 %
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kern, out long benutzer);
+    [StructLayout(LayoutKind.Sequential)] class SPEICHER { public uint dwLength = 64; public uint dwMemoryLoad; public ulong a, b, c, d, e, f, g; }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] SPEICHER m);
+    static long li, lk, lu;
+    public static int[] Last() {
+        long i, k, u; GetSystemTimes(out i, out k, out u);
+        long di = i - li, dk = k - lk, du = u - lu; li = i; lk = k; lu = u;
+        int cpu = dk + du > 0 ? (int)Math.Round(100.0 * (dk + du - di) / (dk + du)) : 0;
+        SPEICHER m = new SPEICHER(); GlobalMemoryStatusEx(m);
+        return new int[] { Math.Max(0, Math.Min(100, cpu)), (int)m.dwMemoryLoad };
+    }
+}
+// Sysmon lesen, schnell: EventLogReader mit den Feldern, die gebraucht werden. Get-WinEvent mit ToXml je Ereignis schaffte bei einem
+// Installer nicht einmal ein Zehntel (66000 Registry-Ereignisse in 70 s: die Live-Ansicht hing Minuten hinterher, der Bericht auch)
+public static class WartungSy {
+    public static string Log = "Microsoft-Windows-Sysmon/Operational";
+    static readonly string[] Namen = { "ProcessGuid", "ProcessId", "Image", "CommandLine", "IntegrityLevel", "User", "Hashes", "Company", "Description",
+        "ParentProcessGuid", "ParentProcessId", "ParentImage", "SourceProcessGuid", "SourceImage", "TargetImage", "GrantedAccess", "StartFunction",
+        "TargetFilename", "EventType", "TargetObject", "Details", "NewName", "DestinationIp", "DestinationHostname", "DestinationPort", "Protocol",
+        "QueryName", "QueryResults", "QueryStatus", "PipeName", "Name", "Destination", "Query" };
+    static System.Diagnostics.Eventing.Reader.EventLogPropertySelector sel;
+    static System.Diagnostics.Eventing.Reader.EventLogPropertySelector Sel {
+        get {
+            if (sel == null) { var l = new string[Namen.Length]; for (int k = 0; k < Namen.Length; k++) l[k] = "Event/EventData/Data[@Name='" + Namen[k] + "']"; sel = new System.Diagnostics.Eventing.Reader.EventLogPropertySelector(l); }
+            return sel;
+        }
+    }
+    static string Text(string name, object o) {
+        if (o == null) return null;
+        if (o is Guid) return "{" + ((Guid)o).ToString().ToUpperInvariant() + "}";     // wie in der XML-Form von Sysmon
+        if (name == "GrantedAccess" && (o is uint || o is int)) return "0x" + Convert.ToUInt32(o).ToString("x");
+        if (o is DateTime) return ((DateTime)o).ToUniversalTime().ToString("o");
+        return Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
+    }
+    // Ein Ereignis als Tabelle: id, rid, zeit und die Felder, die es hat (Namen wie bei Sysmon)
+    public static Hashtable Felder(System.Diagnostics.Eventing.Reader.EventRecord e) {
+        var h = new Hashtable(StringComparer.OrdinalIgnoreCase);
+        h["id"] = e.Id; h["rid"] = e.RecordId.HasValue ? e.RecordId.Value : 0;
+        h["zeit"] = e.TimeCreated.HasValue ? e.TimeCreated.Value.ToUniversalTime().ToString("o") : "";
+        var r = e as System.Diagnostics.Eventing.Reader.EventLogRecord;
+        if (r != null) {
+            var v = r.GetPropertyValues(Sel);
+            for (int k = 0; k < Namen.Length && k < v.Count; k++) { string t = Text(Namen[k], v[k]); if (t != null) h[Namen[k]] = t; }
+        }
+        return h;
+    }
+    public static string S(Hashtable f, string k) { string s = f[k] as string; return string.IsNullOrEmpty(s) ? null : s; }
+    // Fuer den Bericht: alle Ereignisse seit dem Leeren, gezaehlt je Art. Behalten wird, was der Bericht braucht: Prozesse (1, 5), Netz und
+    // DNS aller (3, 22: wer welche Verbindung hatte), WMI (19-21) und alles von neuen Prozessen (die des Programms sind darunter)
+    public static Hashtable Alle() {
+        var behalten = new ArrayList(); var arten = new System.Collections.Specialized.OrderedDictionary(); int n = 0;
+        var neu = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var q = new System.Diagnostics.Eventing.Reader.EventLogQuery(Log, System.Diagnostics.Eventing.Reader.PathType.LogName, "*");
+        using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(q)) {
+            r.BatchSize = 512;
+            for (;;) {
+                var e = r.ReadEvent();
+                if (e == null) break;
+                using (e) {
+                    n++; int id = e.Id; string k = id.ToString();
+                    arten[k] = (arten.Contains(k) ? (int)arten[k] : 0) + 1;
+                    var f = Felder(e);
+                    string g = S(f, "ProcessGuid"), sg = S(f, "SourceProcessGuid");
+                    if (id == 1 && g != null) neu[g] = true;
+                    if (id == 1 || id == 5 || id == 3 || id == 22 || (id >= 19 && id <= 21) || (g != null && neu.ContainsKey(g)) || (sg != null && neu.ContainsKey(sg))) behalten.Add(f);
+                }
+            }
+        }
+        var h = new Hashtable(); h["ereignisse"] = behalten; h["arten"] = arten; h["zahl"] = n;
+        return h;
+    }
+}
+// Die Live-Ansicht: ein eigener Faden liest Sysmon nach, sobald etwas dazukommt (Lesezeichen statt alles von vorn), und legt die
+// LIVE-Zeilen (JSON) bereit; der Agent holt sie ab (Holen) und schickt sie. Was dazugehoert, wie frueher in PowerShell: neue Prozesse,
+// die des Programms (eigen: es selbst und alles, was es startet), ihre Dateien, Registry, Netz, DNS, Eingriffe; Zaehler je Prozess;
+// das Netz der anderen Prozesse nur mit PID und Name (fuer die Spalten der Seite)
+public class WartungLive {
+    readonly string probe, ordner; volatile int startpid; volatile bool aus;
+    readonly System.Collections.Concurrent.ConcurrentQueue<string> raus = new System.Collections.Concurrent.ConcurrentQueue<string>();
+    readonly Dictionary<string, bool> neu = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase), eigen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, int[]> zahl = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> geaendert = new HashSet<string>(StringComparer.OrdinalIgnoreCase), wer = new HashSet<string>();
+    int gesendet; long zuletzt = -1; System.Diagnostics.Eventing.Reader.EventBookmark marke;
+    readonly System.Threading.Thread faden;
+    public int Gelesen, Fehler;
+    public WartungLive(string probe, string ordner) {
+        this.probe = probe; this.ordner = ordner;
+        faden = new System.Threading.Thread(Lauf); faden.IsBackground = true; faden.Start();
+    }
+    // Die PID, die Start-Process zurueckgab: auch sie ist das Programm (falls die Befehlszeile es nicht nennt)
+    public void Pid(int p) { startpid = p; }
+    public string[] Holen() { var l = new List<string>(); string s; while (raus.TryDequeue(out s)) l.Add(s); return l.ToArray(); }
+    // Schluss: noch einmal alles nachlesen, dann hoert der Faden auf
+    public void Aus() { aus = true; faden.Join(15000); }
+    void Lauf() {
+        for (;;) {
+            bool letzte = aus;
+            try { Runde(); } catch { Fehler++; System.Threading.Thread.Sleep(500); }
+            if (letzte) return;
+            System.Threading.Thread.Sleep(150);
+        }
+    }
+    void Runde() {
+        var q = new System.Diagnostics.Eventing.Reader.EventLogQuery(WartungSy.Log, System.Diagnostics.Eventing.Reader.PathType.LogName, "*");
+        using (var r = marke == null ? new System.Diagnostics.Eventing.Reader.EventLogReader(q) : new System.Diagnostics.Eventing.Reader.EventLogReader(q, marke)) {
+            r.BatchSize = 512;
+            for (;;) {
+                var e = r.ReadEvent();
+                if (e == null) break;
+                using (e) {
+                    long rid = e.RecordId.HasValue ? e.RecordId.Value : 0;
+                    if (rid <= zuletzt) continue;
+                    zuletzt = rid; marke = e.Bookmark; Gelesen++;
+                    Eins(e);
+                }
+            }
+        }
+        if (geaendert.Count > 0) {
+            var sb = new StringBuilder("{\"t\":\"z\",\"n\":[");
+            bool erst = true;
+            foreach (string g in geaendert) { int[] z = zahl[g]; sb.Append(erst ? "" : ",").Append("[").Append(J(g)).Append(",").Append(z[0]).Append(",").Append(z[1]).Append(",").Append(z[2]).Append("]"); erst = false; }
+            raus.Enqueue(sb.Append("]}").ToString());
+            geaendert.Clear();
+        }
+    }
+    bool Eigenes(Hashtable f) {
+        string bild = WartungSy.S(f, "Image") ?? "", befehl = WartungSy.S(f, "CommandLine") ?? "";
+        return bild.StartsWith(ordner + "\\", StringComparison.OrdinalIgnoreCase) ||
+            (bild.EndsWith("\\wevtutil.exe", StringComparison.OrdinalIgnoreCase) && befehl.IndexOf("Sysmon", StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+    // Ist ein neuer Prozess das Programm? Es selbst, oder er oeffnet es (rundll32, msiexec, ein Programm fuer Dokumente)
+    bool Wurzel(Hashtable f) {
+        string bild = WartungSy.S(f, "Image") ?? "", befehl = WartungSy.S(f, "CommandLine") ?? "";
+        int pid; int.TryParse(WartungSy.S(f, "ProcessId"), out pid);
+        return string.Equals(bild, probe, StringComparison.OrdinalIgnoreCase) || befehl.IndexOf(probe, StringComparison.OrdinalIgnoreCase) >= 0 ||
+            (probe.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) && bild.EndsWith("\\msiexec.exe", StringComparison.OrdinalIgnoreCase)) || (startpid > 0 && pid == startpid);
+    }
+    void Eins(System.Diagnostics.Eventing.Reader.EventRecord e) {
+        var f = WartungSy.Felder(e); int id = e.Id;
+        string g = WartungSy.S(f, "ProcessGuid"), zeit = (string)f["zeit"];
+        Func<string, string> F = feld => WartungSy.S(f, feld);
+        if (id == 1) {
+            if (Eigenes(f)) return;                    // die Werkzeuge der Aufzeichnung selbst
+            string pg = F("ParentProcessGuid");
+            bool ist = Wurzel(f) || (pg != null && eigen.ContainsKey(pg));
+            if (g != null) { neu[g] = true; if (ist) eigen[g] = true; }
+            raus.Enqueue(Obj("t", "p", "z", zeit, "pid", F("ProcessId"), "ppid", F("ParentProcessId"), "g", g, "pg", pg, "bild", F("Image"),
+                "befehl", F("CommandLine"), "stufe", F("IntegrityLevel"), "eltern", F("ParentImage"), "eigen", ist));
+            return;
+        }
+        string quelle = F("SourceProcessGuid") ?? g;
+        // Netz der anderen Prozesse (Windows selbst, Dienste): nur wer es war, fuer die Spalten PID und Prozess der Seite
+        if ((id == 3 || id == 22) && !(quelle != null && eigen.ContainsKey(quelle)) && wer.Count < 1500 && !Eigenes(f)) {
+            string s = id == 3 ? F("ProcessId") + " " + F("DestinationIp") + " " + F("DestinationPort") : F("ProcessId") + " " + F("QueryName");
+            if (wer.Add(s))
+                raus.Enqueue(id == 3 ? Obj("t", "w", "ziel", F("DestinationIp"), "port", F("DestinationPort"), "protokoll", F("Protocol"), "pid", F("ProcessId"), "bild", F("Image"), "z", zeit)
+                                     : Obj("t", "w", "frage", F("QueryName"), "antwort", F("QueryResults"), "pid", F("ProcessId"), "bild", F("Image"), "z", zeit));
+        }
+        if (quelle == null || !neu.ContainsKey(quelle)) return;
+        int k = (id == 2 || id == 11 || id == 15 || id == 23 || id == 26 || id == 29) ? 0 : (id >= 12 && id <= 14) ? 1 : (id == 3 || id == 22) ? 2 : -1;
+        if (k >= 0) { int[] z; if (!zahl.TryGetValue(quelle, out z)) zahl[quelle] = z = new int[3]; z[k]++; geaendert.Add(quelle); }
+        if (id == 5) { raus.Enqueue(Obj("t", "e", "g", g, "z", zeit)); return; }
+        if (!eigen.ContainsKey(quelle) || gesendet > 4000) return;
+        string bild = F("SourceImage") ?? F("Image"), x = null;
+        if (k == 0) x = Obj("t", "d", "art", id == 2 ? "Zeitstempel geaendert" : id == 11 ? "angelegt" : id == 15 ? "Datenstrom" : id == 29 ? "Programm abgelegt" : "geloescht", "pfad", F("TargetFilename"), "g", quelle, "z", zeit, "bild", bild);
+        else if (k == 1) x = Obj("t", "r", "art", F("EventType"), "schluessel", F("TargetObject"), "wert", F("Details"), "g", quelle, "z", zeit, "bild", bild);
+        else if (id == 3) x = Obj("t", "n", "ziel", F("DestinationIp"), "name", F("DestinationHostname"), "port", F("DestinationPort"), "protokoll", F("Protocol"), "g", quelle, "z", zeit, "bild", bild);
+        else if (id == 22) x = Obj("t", "q", "frage", F("QueryName"), "antwort", F("QueryResults"), "g", quelle, "z", zeit, "bild", bild);
+        else if (id == 8 || id == 10 || id == 25) x = Obj("t", "x", "art", id == 8 ? "Thread in fremdem Prozess" : id == 10 ? "Zugriff auf Prozess" : "Prozess manipuliert", "von", bild, "ziel", F("TargetImage"), "g", quelle, "z", zeit, "bild", bild);
+        if (x != null) { raus.Enqueue(x); gesendet++; }
+    }
+    // JSON von Hand (ohne zusaetzliche Bibliothek): Text, Wahr/Falsch, null
+    public static string J(string s) {
+        if (s == null) return "null";
+        var sb = new StringBuilder("\"");
+        foreach (char c in s) {
+            if (c == '"') sb.Append("\\\""); else if (c == '\\') sb.Append("\\\\");
+            else if (c < 0x20 || c == 0x2028 || c == 0x2029) sb.Append("\\u").Append(((int)c).ToString("x4"));
+            else sb.Append(c);
+        }
+        return sb.Append('"').ToString();
+    }
+    static string Obj(params object[] kv) {
+        var sb = new StringBuilder("{");
+        for (int i = 0; i + 1 < kv.Length; i += 2) {
+            if (i > 0) sb.Append(",");
+            sb.Append(J((string)kv[i])).Append(":");
+            object v = kv[i + 1];
+            sb.Append(v is bool ? ((bool)v ? "true" : "false") : J(v as string));
+        }
+        return sb.Append("}").ToString();
     }
 }
 // Zeilen von der Verbindung zum Hilfsprogramm, mit Zeitgrenze: so kann der Agent zwischendurch anderes tun (Zwischenablage).
@@ -637,13 +833,6 @@ function Base64Lesen {
     [Convert]::FromBase64String($sb.ToString())
 }
 
-# Die Felder eines Sysmon-Ereignisses als Tabelle
-function Felder($e) {
-    $x = [xml]$e.ToXml(); $d = @{ id = $e.Id; zeit = $e.TimeCreated.ToUniversalTime().ToString('o') }
-    foreach ($p in $x.Event.EventData.Data) { $d[$p.Name] = $p.'#text' }
-    $d
-}
-
 # Wonach ein Programm sucht, an den Pfaden seiner Aufrufe (Process Monitor): Spuren einer VM oder Sandbox, Analysewerkzeuge,
 # die Hersteller-Angaben, dazu, was Diebe suchen. Der Bericht (vm.js verhalten) macht daraus Worte
 $Muster = [ordered]@{
@@ -725,61 +914,28 @@ function Starten([string]$probe, $opt) {
     Start-Process -FilePath $probe -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop
 }
 
-# Waehrend es laeuft: jede Sekunde die neuen Sysmon-Ereignisse als LIVE-Zeilen, Befehle (STOPP, MEHR) annehmen
-function Live([string]$probe, [int]$sekunden) {
+# Waehrend es laeuft: zweimal je Sekunde, was der Live-Faden (WartungLive) aus Sysmon gelesen hat, als LIVE-Zeilen; dazu die Zeit und
+# wie ausgelastet Windows ist. Befehle (STOPP, MEHR) annehmen
+function Live([string]$probe, [int]$sekunden, $lw) {
     $script:Ende = (Get-Date).AddSeconds($sekunden)
-    $letzte = [long]0; $neu = @{}; $eigen = @{}; $zahl = @{}; $geaendert = @{}; $gesendet = 0; $wer = @{}
-    while ((Get-Date) -lt $script:Ende) {
-        try {
-            while ($script:L -and $script:L.Wartet) {
-                $c = Lies
-                if ($c -eq 'STOPP') { $script:Ende = Get-Date }
-                elseif ($c -like 'MEHR *') { $script:Ende = $script:Ende.AddSeconds([Math]::Min(900, [int]$c.Substring(5))) }
-            }
-        } catch { Trennen }
-        if (-not $script:L) { try { Anrufen } catch { } }
-        $ev = @(Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath "*[System[EventRecordID > $letzte]]" -ErrorAction SilentlyContinue | Sort-Object RecordId)
-        foreach ($e in $ev) {
-            $letzte = [Math]::Max($letzte, [long]$e.RecordId)
-            $f = Felder $e; $id = [int]$f.id; $g = $f.ProcessGuid
-            if ($id -eq 1) {
-                if (Eigenes $f) { continue }    # die Werkzeuge der Aufzeichnung selbst
-                $ist = (Wurzel $f $probe) -or ($f.ParentProcessGuid -and $eigen.ContainsKey($f.ParentProcessGuid))
-                $neu[$g] = $true; if ($ist) { $eigen[$g] = $true }
-                Senden ('LIVE ' + (Json ([ordered]@{ t = 'p'; z = $f.zeit; pid = $f.ProcessId; ppid = $f.ParentProcessId; g = $g; pg = $f.ParentProcessGuid; bild = $f.Image
-                    befehl = $f.CommandLine; stufe = $f.IntegrityLevel; eltern = $f.ParentImage; eigen = $ist })))
-                continue
-            }
-            $quelle = if ($f.SourceProcessGuid) { $f.SourceProcessGuid } else { $g }
-            # Netz der anderen Prozesse (Windows selbst, Dienste): nur wer es war, fuer die Spalten PID und Prozess der Seite
-            if (($id -eq 3 -or $id -eq 22) -and -not ($quelle -and $eigen.ContainsKey($quelle)) -and $wer.Count -lt 1500 -and -not (Eigenes $f)) {
-                $s = if ($id -eq 3) { "$($f.ProcessId) $($f.DestinationIp) $($f.DestinationPort)" } else { "$($f.ProcessId) $($f.QueryName)" }
-                if (-not $wer.ContainsKey($s)) {
-                    $wer[$s] = $true
-                    $w = if ($id -eq 3) { [ordered]@{ t = 'w'; ziel = $f.DestinationIp; port = $f.DestinationPort; protokoll = $f.Protocol } } else { [ordered]@{ t = 'w'; frage = $f.QueryName; antwort = $f.QueryResults } }
-                    $w.pid = $f.ProcessId; $w.bild = $f.Image; $w.z = $f.zeit
-                    Senden ('LIVE ' + (Json $w))
+    [void][WartungHilfe]::Last()
+    try {
+        while ((Get-Date) -lt $script:Ende) {
+            try {
+                while ($script:L -and $script:L.Wartet) {
+                    $c = Lies
+                    if ($c -eq 'STOPP') { $script:Ende = Get-Date }
+                    elseif ($c -like 'MEHR *') { $script:Ende = $script:Ende.AddSeconds([Math]::Min(900, [int]$c.Substring(5))) }
                 }
-            }
-            if (-not $quelle -or -not $neu.ContainsKey($quelle)) { continue }
-            $k = switch ($id) { { $_ -in 2, 11, 15, 23, 26, 29 } { 'd' } { $_ -in 12, 13, 14 } { 'r' } { $_ -in 3, 22 } { 'n' } default { '' } }
-            if ($k) { if (-not $zahl.ContainsKey($quelle)) { $zahl[$quelle] = @{ d = 0; r = 0; n = 0 } }; $zahl[$quelle][$k]++; $geaendert[$quelle] = $true }
-            if ($id -eq 5) { Senden ('LIVE ' + (Json @{ t = 'e'; g = $g; z = $f.zeit })); continue }
-            if (-not $eigen.ContainsKey($quelle) -or $gesendet -gt 4000) { continue }
-            $x = switch ($id) {
-                { $_ -in 2, 11, 15, 23, 26, 29 } { [ordered]@{ t = 'd'; art = @{ 2 = 'Zeitstempel geaendert'; 11 = 'angelegt'; 15 = 'Datenstrom'; 23 = 'geloescht'; 26 = 'geloescht'; 29 = 'Programm abgelegt' }[$id]; pfad = $f.TargetFilename } }
-                { $_ -in 12, 13, 14 } { [ordered]@{ t = 'r'; art = $f.EventType; schluessel = $f.TargetObject; wert = $f.Details } }
-                3 { [ordered]@{ t = 'n'; ziel = $f.DestinationIp; name = $f.DestinationHostname; port = $f.DestinationPort; protokoll = $f.Protocol } }
-                22 { [ordered]@{ t = 'q'; frage = $f.QueryName; antwort = $f.QueryResults } }
-                { $_ -in 8, 10, 25 } { [ordered]@{ t = 'x'; art = @{ 8 = 'Thread in fremdem Prozess'; 10 = 'Zugriff auf Prozess'; 25 = 'Prozess manipuliert' }[$id]; von = $(if ($f.SourceImage) { $f.SourceImage } else { $f.Image }); ziel = $f.TargetImage } }
-                default { $null }
-            }
-            if ($x) { $x.g = $quelle; $x.z = $f.zeit; $x.bild = $(if ($f.SourceImage) { $f.SourceImage } else { $f.Image }); Senden ('LIVE ' + (Json $x)); $gesendet++ }
+            } catch { Trennen }
+            if (-not $script:L) { try { Anrufen } catch { } }
+            foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
+            $last = [WartungHilfe]::Last()
+            Senden ('LIVE ' + (Json @{ t = 's'; rest = [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds); cpu = $last[0]; ram = $last[1] }))
+            Start-Sleep -Milliseconds 500
         }
-        if ($geaendert.Count) { Senden ('LIVE ' + (Json @{ t = 'z'; n = @($geaendert.Keys | ForEach-Object { , @($_, $zahl[$_].d, $zahl[$_].r, $zahl[$_].n) }) })); $geaendert = @{} }
-        Senden ('LIVE ' + (Json @{ t = 's'; rest = [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds) }))
-        Start-Sleep -Milliseconds 900
-    }
+    } finally { $lw.Aus() }
+    foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
     Senden 'AUSWERTEN'
 }
 
@@ -789,19 +945,30 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     wevtutil cl Microsoft-Windows-Sysmon/Operational
     Remove-Item "$Ordner\pm.pml", "$Ordner\pm.csv" -ErrorAction SilentlyContinue
     $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0)
+    $lw = [WartungLive]::new($probe, $Ordner)      # liest ab jetzt mit (der Faden wartet nicht auf Process Monitor)
     Start-Sleep -Seconds 4
     $p = $null; $fehler = ''
     try { $p = Starten $probe $opt } catch { $fehler = $_.Exception.Message }
     $gestartet = [bool]$p -or ($opt.link -and -not $fehler)
-    Live $probe $sekunden
+    if ($p) { $lw.Pid($p.Id) }
+    # Gleich sagen, ob Windows es gestartet hat (sonst sah man nur, dass nichts kam). Kein Windows-Programm (kein "MZ" am Anfang):
+    # das sagt die Seite dazu. Startete nichts, gibt es auch nichts abzuwarten: nach 5 s der Bericht
+    $mz = $null
+    if (-not $opt.link) { $kopf = [byte[]]::new(2); try { $st = [IO.File]::OpenRead($probe); [void]$st.Read($kopf, 0, 2); $st.Close(); $mz = $kopf[0] -eq 0x4D -and $kopf[1] -eq 0x5A } catch { } }
+    Senden ('LIVE ' + (Json ([ordered]@{ t = 'start'; ok = [bool]$gestartet; pid = $(if ($p) { $p.Id } else { 0 }); name = $(if ($p) { $p.ProcessName } else { '' })
+        bild = $probe; fehler = ($fehler -replace '\s+', ' '); mz = $mz })))
+    if (-not $gestartet) { $sekunden = [Math]::Min($sekunden, 5) }
+    Live $probe $sekunden $lw
     $gelaufen = [int]((Get-Date) - $start).TotalSeconds - 5
     [void][WartungHilfe]::Verborgen("$Ordner\pmlog.exe", '/Terminate', 120000)
     Start-Sleep -Seconds 2
     # Die CSV entsteht im Hintergrund (bei einem Browser Minuten), derweil wird Sysmon ausgelesen; gewartet wird erst vor der CSV
     $export = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /OpenLog `"$Ordner\pm.pml`" /SaveAs `"$Ordner\pm.csv`"", 0)
 
-    # Sysmon: alle Ereignisse seit dem Start, dann der Baum der Prozesse, die auf das Programm zurueckgehen
-    $alle = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; StartTime = $start } -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object { Felder $_ })
+    # Sysmon: alle Ereignisse seit dem Start (WartungSy: nur die, die der Bericht braucht), dann der Baum der Prozesse, die auf das
+    # Programm zurueckgehen
+    $sy = [WartungSy]::Alle()
+    $alle = $sy.ereignisse
     $neu = @($alle | Where-Object { $_.id -eq 1 })
     # Nicht jedes Ereignis hat eine Prozess-Kennung: ein Schluessel $null bricht in PowerShell ab, darum immer ueber drin
     $baum = @{}
@@ -847,15 +1014,16 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     $aufrufe = New-Object System.Collections.Generic.List[object]; $zaehlung = [ordered]@{}
     $funde = New-Object System.Collections.Generic.List[object]
     $schreib = New-Object System.Collections.Generic.List[double]; $zuletzt = 0.0
-    if ($export -gt 0) { Wait-Process -Id $export -Timeout 900 -ErrorAction SilentlyContinue }
-    if (Test-Path "$Ordner\pm.csv") {
+    # Kein Prozess des Programms (es startete nicht): in der CSV stuende nichts davon, nicht auf sie warten
+    if ($export -gt 0 -and -not $pids.Count) { Stop-Process -Id $export -Force -ErrorAction SilentlyContinue; Remove-Item "$Ordner\pm.csv" -ErrorAction SilentlyContinue }
+    elseif ($export -gt 0) { Wait-Process -Id $export -Timeout 900 -ErrorAction SilentlyContinue }
+    if ($pids.Count -and (Test-Path "$Ordner\pm.csv")) {
         $pmx = [WartungPm]::Auswerten("$Ordner\pm.csv", [int[]]@($pids.Keys), [string[]]@($Muster.Keys), [string[]]@($Muster.Values), [double]$s0)
         $zaehlung = $pmx.zaehlung; $aufrufe = $pmx.aufrufe; $funde = $pmx.funde; $zuletzt = $pmx.zuletzt; $schreib = $pmx.schreib
         # Verbindungen, wie Process Monitor sie sieht: falls Sysmon keine meldet
         if (-not $verbindungen.Count -and $pmx.netz.Count) { $verbindungen = @($pmx.netz) }
     }
-    $arten = [ordered]@{}
-    foreach ($e in $alle) { $arten["$($e.id)"] = 1 + [int]$arten["$($e.id)"] }
+    $arten = $sy.arten
     # Danach: wie lange das Programm lief, und was es nach seiner letzten Suche nach einer VM noch tat
     $vm = @($funde | Where-Object { $_.k -like 'vm.*' -or $_.k -in 'sandbox', 'werkzeug', 'hardware' } | ForEach-Object { $_.nach } | Where-Object { $null -ne $_ })
     $letztesuche = if ($vm.Count) { ($vm | Measure-Object -Maximum).Maximum } else { $null }
@@ -901,7 +1069,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
             laufzeit = (Laufzeit); bildschirm = [WartungHilfe]::Aktuell(); procmon = $pm }
         prozesse = $prozesse; beendet = $ende; dateien = $dateien; registry = $registry; verbindungen = $verbindungen; dns = $dns
         fremdnetz = $fremdnetz; fremddns = $fremddns
-        eingriffe = $eingriffe; pipes = $pipes; wmi = $wmi; aufrufe = $aufrufe; aufrufzahlen = $zaehlung; sysmonereignisse = $alle.Count
+        eingriffe = $eingriffe; pipes = $pipes; wmi = $wmi; aufrufe = $aufrufe; aufrufzahlen = $zaehlung; sysmonereignisse = $sy.zahl
         funde = $funde; aktiv = $aktiv; abgelegt = $abgelegt; defender = $defender; ereignisarten = $arten
         ausstattung = $(if (Test-Path "$Ordner\ausstatten.log") { @(Get-Content "$Ordner\ausstatten.log" | Where-Object { $_ -match '^  ' } | ForEach-Object { $_.Trim() }) } else { @() })
     }
@@ -2040,6 +2208,37 @@ def entropie(b):
         return 0.0
     n, z = len(b), collections.Counter(b)
     return round(-sum(c / n * math.log2(c / n) for c in z.values()), 2)
+
+
+def notbericht(a, opt, warum):
+    """Der Bericht, wenn Windows keinen schickt (Stopp, waehrend er entstand, oder er hing): aus dem, was die Live-Ansicht hat (Sysmon:
+    Prozesse, Dateien, Registry, Netz, DNS, Eingriffe). Was nur Windows am Ende weiss (Process Monitor, Defender, Signatur, abgelegte
+    Dateien mit Hash), fehlt. Netz, Ruf und Datei kommen wie sonst dazu (analyse_lauf)"""
+    live, st = a.get('live', []), a.get('start') or {}
+    proz = {e.get('g'): e for e in live if e.get('t') == 'p' and e.get('g')}
+    von = lambda t: [e for e in live if e.get('t') == t]
+    zeit = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t)) if t else ''
+    link = (opt or {}).get('link', '')
+    return {
+        'fassung': 0, 'abgebrochen': warum,
+        'probe': {'name': a.get('name', ''), 'pfad': st.get('bild', ''), 'groesse': a.get('groesse', 0), 'link': link, 'browser': (opt or {}).get('browser', '') if link else '',
+                  'sha256': str(a.get('sha256', '')).upper(), 'md5': str(a.get('md5', '')).upper(), 'gestartet': bool(st.get('ok')) if st else None,
+                  'fehler': st.get('fehler', ''), 'pid': st.get('pid', 0), 'signatur': '', 'signiert': ''},
+        'start': zeit(a.get('gestartet')), 'ende': zeit(a.get('auswertung') or time.time()),
+        'sekunden': int((a.get('auswertung') or time.time()) - (a.get('gestartet') or time.time())), 'einstellungen': opt or {},
+        'prozesse': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'eltern': e.get('ppid'), 'guid': e.get('g'), 'elternguid': e.get('pg'), 'bild': e.get('bild'),
+                      'befehl': e.get('befehl'), 'stufe': e.get('stufe'), 'elternbild': e.get('eltern'), 'vomprogramm': bool(e.get('eigen'))} for e in proz.values()],
+        'beendet': [{'zeit': e.get('z'), 'pid': proz[e['g']].get('pid'), 'bild': proz[e['g']].get('bild')} for e in von('e') if proz.get(e.get('g'), {}).get('eigen')],
+        'dateien': [{'zeit': e.get('z'), 'art': e.get('art'), 'pfad': e.get('pfad'), 'prozess': e.get('bild')} for e in von('d')],
+        'registry': [{'zeit': e.get('z'), 'art': e.get('art'), 'schluessel': e.get('schluessel'), 'wert': e.get('wert'), 'prozess': e.get('bild')} for e in von('r')],
+        'verbindungen': [{'zeit': e.get('z'), 'protokoll': e.get('protokoll'), 'ziel': e.get('ziel'), 'name': e.get('name'), 'port': e.get('port'), 'prozess': e.get('bild')} for e in von('n')],
+        'dns': [{'zeit': e.get('z'), 'frage': e.get('frage'), 'antwort': e.get('antwort'), 'prozess': e.get('bild')} for e in von('q')],
+        'fremdnetz': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'prozess': e.get('bild'), 'ziel': e.get('ziel'), 'port': e.get('port'), 'protokoll': e.get('protokoll')}
+                      for e in von('w') if e.get('ziel')],
+        'fremddns': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'prozess': e.get('bild'), 'frage': e.get('frage'), 'antwort': e.get('antwort')} for e in von('w') if e.get('frage')],
+        'eingriffe': [{'zeit': e.get('z'), 'art': e.get('art'), 'von': e.get('von'), 'ziel': e.get('ziel')} for e in von('x')],
+        'pipes': [], 'wmi': [], 'aufrufe': [], 'aufrufzahlen': {}, 'funde': [], 'aktiv': {}, 'abgelegt': [], 'defender': [], 'ereignisarten': {},
+    }
 
 
 def datei_lesen(b):
@@ -3910,7 +4109,8 @@ class Turbo:
         return out
 
     def analysesteuer(self, d):
-        """Waehrend eine Analyse laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie bei any.run"""
+        """Waehrend eine Analyse laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie bei any.run. Stopp geht immer: vor
+        dem Lauf bricht es ab, waehrend der Bericht in Windows entsteht (oder haengt), nimmt es, was die Live-Ansicht schon hat"""
         i = str(d.get('id', ''))
         vm, a = self.vms.get(i), self.analysen.get(i, {})
         if d.get('was') == 'eilig':             # nicht warten, bis Windows ausgestattet ist und lange genug laeuft (analyse_lauf)
@@ -3918,8 +4118,18 @@ class Turbo:
                 return {'fehler': 'Gerade wartet keine Analyse.'}
             a['eilig'] = True
             return {'ok': True}
+        if d.get('was') == 'stopp' and a.get('stand') == 'laeuft' and not a.get('laeuft'):
+            a['abbruch'] = time.time()         # analyse_lauf sieht es in jeder Warteschleife
+            return {'ok': 'abbruch'}
+        if d.get('was') == 'stopp' and a.get('stand') != 'laeuft':
+            return {'ok': 'schon zu Ende'}
         if not vm or not a.get('laeuft') or not vm.get('draht'):
             return {'fehler': 'Gerade läuft kein Programm.'}
+        if d.get('was') == 'stopp':            # zweimal Stopp, oder Windows reagiert nicht darauf: gleich aufhoeren (analyse_lauf)
+            if a.get('stopp'):
+                a['abbruch'] = time.time()
+                return {'ok': 'abbruch'}
+            a['stopp'] = time.time()
         try:
             vm['draht'].senden(b'STOPP\n' if d.get('was') == 'stopp' else b'MEHR %d\n' % max(10, min(int(d.get('sekunden') or 60), 900)))
         except (OSError, ValueError):
@@ -4165,6 +4375,7 @@ class Turbo:
         nr = time.strftime('%Y%m%d-%H%M%S')
         self.analysen[i] = {'stand': 'laeuft', 'schritt': 'Bereite vor …', 'nr': nr, 'name': name, 'sekunden': sek, 'bilder': 0, 'seit': time.time(),
                             'md5': hashlib.md5(daten).hexdigest(), 'sha256': hashlib.sha256(daten).hexdigest(), 'einstellungen': opt, 'maus': d.get('maus') != 'nein',
+                            'groesse': 0 if link else len(daten),
                             **({'link': link} if link else {})}
         if link:
             daten = b''
@@ -4319,6 +4530,7 @@ class Turbo:
             schritt(text)
             ende = time.time() + zeit
             while time.time() < ende:
+                halt()
                 try:
                     p = d.ping(5)
                 except OSError:
@@ -4327,6 +4539,10 @@ class Turbo:
                 if p:
                     return p
             raise OSError('Der Agent in Windows antwortet nicht. Ist Windows fertig eingerichtet? (Das dauert nach dem Anlegen etwa 20 Minuten.)')
+        def halt():
+            """Stopp auf der Seite, bevor das Programm laeuft: die Analyse endet hier"""
+            if a.get('abbruch'):
+                raise OSError('Abgebrochen.')
         pausiert = False
         with d.schloss:
             try:
@@ -4352,6 +4568,7 @@ class Turbo:
                     schritt(f'Wartet, bis {z["was"]} fertig installiert ist, dann pausiert das Ausstatten …' if a.get('eilig') else
                             f'Windows wird noch ausgestattet ({nr}gerade {z["was"]}{noch}) …')
                     time.sleep(4)
+                    halt()
                     fassung, lz, zustand = agent(a['schritt'], 600)
                 a.pop('fortschritt', None)
                 if a.get('eilig') and (pausiert or not self.sauber_passt(i, vm)):
@@ -4364,6 +4581,7 @@ class Turbo:
                         schritt(f'Windows soll vor dem ersten Lauf {TARN_LAUFZEIT // 60} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): '
                                 f'noch {-(-(TARN_LAUFZEIT - lz) // 60)} min …')
                         time.sleep(5)
+                        halt()
                         fassung, lz, zustand = agent(a['schritt'])
                     a['wartet'] = None
                     p = self.pro_lesen(i)
@@ -4397,8 +4615,9 @@ class Turbo:
                     b64 = base64.b64encode(daten)
                     d.senden(f'PROBE {name} {sek} {o64}\n'.encode() + b''.join(b64[k:k + 4096] + b'\n' for k in range(0, len(b64), 4096)) + b'ENDE\n')
                 ende = time.time() + 300 + len(daten) / 2e6
-                while (z := d.zeile(max(1, ende - time.time()))) != b'ERHALTEN':
-                    if z is None or time.time() > ende:
+                while (z := d.zeile(1)) != b'ERHALTEN':
+                    halt()
+                    if time.time() > ende:
                         raise OSError('Windows hat das Programm nicht angenommen.')
                 # Jetzt laeuft es. Der Agent meldet live (LIVE), bis die Zeit um ist (AUSWERTEN). Alle 4 s ein Bildschirmfoto, das Netz
                 # aus dem Mitschnitt alle 2 s, die Maus bewegt sich wie von Hand
@@ -4418,7 +4637,11 @@ class Turbo:
                             if isinstance(e, dict) and e.get('t') == 's':
                                 a['rest'] = int(e.get('rest') or 0)
                                 grenze = time.time() + a['rest'] + 180
+                                if 'cpu' in e:        # wie ausgelastet Windows selbst ist (Agent ab Fassung 11)
+                                    a['gast'] = {'cpu': e.get('cpu'), 'ram': e.get('ram')}
                             elif isinstance(e, dict) and len(a['live']) < 30000:
+                                if e.get('t') == 'start':   # ob Windows es gestartet hat, und wenn nicht, warum (fuer den Notbericht)
+                                    a['start'] = e
                                 a['live'].append(e)
                         elif z and z.startswith(b'FEHLER '):
                             raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
@@ -4436,23 +4659,38 @@ class Turbo:
                             netz = jetzt + 2
                         if jetzt > grenze:
                             raise OSError('Windows meldet sich nicht mehr.')
+                        if a.get('abbruch') or a.get('stopp') and jetzt - a['stopp'] > 30:
+                            a['abbruch'] = a.get('abbruch') or jetzt
+                            break
                 finally:
                     a['laeuft'] = False
+                    a['auswertung'] = time.time()
                 schritt('Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …')
-                text, ende = [], time.time() + 900 + sek
-                while (z := d.zeile(max(1, ende - time.time()))) != b'BERICHT':
+                # Stopp (oder haengt es zu lange): nicht weiter warten, der Bericht kommt aus dem, was die Live-Ansicht schon hat
+                text, ende, bericht = [], time.time() + 900 + sek, None
+                while (z := d.zeile(1)) != b'BERICHT':
                     if z is not None and z.startswith(b'FEHLER '):
                         raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
-                    if time.time() > ende:
-                        raise OSError('Windows wurde mit dem Bericht nicht fertig.')
-                schritt('Holt den Bericht …')
-                while (z := d.zeile(300)) != b'ENDE':
-                    if z is None:
-                        raise OSError('Der Bericht kam nicht ganz an.')
-                    text.append(z.strip())
-                os.remove(mit + '.an')
+                    if a.get('abbruch') or time.time() > ende:
+                        bericht = notbericht(a, opt, 'Gestoppt, bevor Windows den Bericht fertig hatte.' if a.get('abbruch') else
+                                             'Windows wurde mit dem Bericht nicht fertig.')
+                        break
+                if bericht is None:
+                    schritt('Holt den Bericht …')
+                    ende = time.time() + 300
+                    while (z := d.zeile(1)) != b'ENDE':
+                        if a.get('abbruch') or time.time() > ende:
+                            bericht = notbericht(a, opt, 'Gestoppt, bevor der Bericht ganz da war.' if a.get('abbruch') else 'Der Bericht kam nicht ganz an.')
+                            break
+                        if z is not None:
+                            text.append(z.strip())
+                try:
+                    os.remove(mit + '.an')
+                except OSError:
+                    pass
                 time.sleep(1.5)
-                bericht = json.loads(base64.b64decode(b''.join(text)))
+                if bericht is None:
+                    bericht = json.loads(base64.b64decode(b''.join(text)))
                 if bericht.get('fehler') and not bericht.get('probe'):
                     raise OSError('Windows meldet: ' + str(bericht['fehler']))
                 schritt('Wertet den Netzwerkverkehr aus …')

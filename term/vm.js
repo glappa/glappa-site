@@ -587,7 +587,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 17;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 18;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 15;                        /* die Analyse-VM, wie sie jetzt ist (getarnt, Agent ueber das Netz) */
 async function diagnose(i) {
 	const win = /Windows/.test(navigator.userAgent), mac = /Mac OS X/.test(navigator.userAgent), war = turbo.war(), klein = t => make("small", "", t);
@@ -1316,6 +1316,19 @@ async function einrichtung(m) {
 		war = t;
 	}
 }
+/* Vor dem Start: ist eine Programmdatei (.exe, .dll …) gar kein Windows-Programm (kein "MZ" am Anfang), startet Windows sie nicht.
+ * Sieht der Anfang aus wie Zufall, ist sie vermutlich verschlüsselt oder beschaedigt. "" heisst: nichts aufgefallen */
+async function dateiwarnung(d) {
+	if (!/\.(exe|dll|scr|com|cpl|sys|ocx|efi)$/i.test(d.name || "")) return "";
+	let b;
+	try { b = new Uint8Array(await d.slice(0, 1 << 16).arrayBuffer()); } catch { return ""; }
+	if (b.length < 2 || b[0] === 0x4D && b[1] === 0x5A) return "";
+	const n = new Array(256).fill(0);
+	for (const x of b) n[x]++;
+	const e = -n.reduce((s, k) => k ? s + k / b.length * Math.log2(k / b.length) : s, 0);
+	return T("Achtung: Das ist kein Windows-Programm, es beginnt nicht mit „MZ“. Windows wird es nicht starten.")
+		+ (e > 7.9 ? " " + T("Der Inhalt sieht aus wie Zufall: vermutlich verschlüsselt oder beschädigt.") : "");
+}
 /* Neue Analyse, wie "Deep analysis" bei any.run: links das Programm und wie es startet (Ort, passende Endung, Befehlszeile,
  * Dauer, Netz, Tor), rechts das System (getarnt), mit welchen Rechten, Mausbewegung. Ein Knopf, dann die Live-Ansicht. */
 function analysieren(m, vorher) {
@@ -1329,7 +1342,12 @@ function analysieren(m, vorher) {
 	const datei = Object.assign(make("input", ""), { type: "file", hidden: true });
 	const feld = make("div", "ablagefeld", make("b", "", T("Datei hierher ziehen oder klicken")), make("small", "", T("ein Programm, eine DLL, ein Dokument, ein Skript … bis 256 MB")));
 	let gewaehlt = vorher instanceof Blob ? vorher : null;
-	const zeigdatei = () => { if (gewaehlt) feld.replaceChildren(make("b", "", gewaehlt.name), make("small", "", T`${(gewaehlt.size / 1e6).toFixed(2)} MB · anderes: klicken oder ziehen`)); };
+	const zeigdatei = async () => {
+		if (!gewaehlt) return;
+		const d = gewaehlt, warn = await dateiwarnung(d);
+		if (d !== gewaehlt) return;
+		feld.replaceChildren(make("b", "", d.name), make("small", "", T`${(d.size / 1e6).toFixed(2)} MB · anderes: klicken oder ziehen`), ...(warn ? [make("small", "warn", warn)] : []));
+	};
 	zeigdatei();
 	feld.onclick = () => datei.click();
 	datei.onchange = () => { gewaehlt = datei.files[0] || gewaehlt; zeigdatei(); };
@@ -1415,16 +1433,28 @@ async function liveansicht(m, name, vorher) {
 	/* Bild gross: die Tabellen unten weg, rechts schmaler. Das Fenster der VM waechst, und Windows nimmt eine groessere Aufloesung */
 	const gross = Object.assign(button("⤢", () => m.el.classList.toggle("nurbild"), "leise"), { title: T("Bildschirm groß oder mit Tabellen") });
 	const mehr = button(T("+60 s"), () => turbo.steuer(c.id, "mehr", 60).then(r => r.fehler && note(r.fehler)), "leise");
-	const halt = button(T("Stopp"), () => turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)), "stopp");
+	/* Stopp geht immer: im Lauf wertet es gleich aus (zweimal: sofort), solange der Bericht entsteht (oder haengt), nimmt es, was die
+	 * Live-Ansicht schon hat, vorher bricht es ab (vmturbo.py analysesteuer) */
+	const halt = button(T("Stopp"), () => { halt.classList.add("gedrueckt"); turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)); }, "stopp");
+	/* Startete Windows das Programm nicht (Agent: t "start"), steht hier warum */
+	const startfehler = make("div", "livefehler");
+	startfehler.hidden = true;
 	const last = make("div", "livelast");
 	const reiter = make("div", "livereiter"), baum = make("div", "livebaum"), funde = make("ul", "verhalten livefunde");
+	/* Der Baum in zwei Gruppen: oben, was vom Programm kommt (immer offen), darunter, was Windows nebenher startet (zum Aufklappen).
+	 * Die Elemente bleiben, nur ihr Inhalt wechselt: so bleibt eine aufgeklappte Gruppe offen und der Klick darauf geht nicht verloren */
+	const kopfeigen = make("div", "gruppe eigen", make("span", "", T("★ Vom Programm")), make("small", "", "")), listeeigen = make("div", "");
+	const kopfwin = make("summary", "gruppe", make("span", "", T("Windows im Hintergrund")), make("small", "", "")), listewin = make("div", "");
+	const gruppewin = make("details", "", kopfwin, listewin);
+	kopfwin.title = T("Neue Prozesse, die nicht vom Programm kommen: Dienste, WMI, Hintergrundaufgaben von Windows. Ihr Netz steht trotzdem in den Tabellen unten.");
+	baum.append(kopfeigen, listeeigen, gruppewin);
 	const zeigbaum = button("", () => { baum.hidden = false; funde.hidden = true; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !k)); }, "leise");
 	const zeigfunde = button("", () => { baum.hidden = true; funde.hidden = false; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !!k)); }, "leise");
 	reiter.append(zeigbaum, zeigfunde);
 	funde.hidden = true;
 	zeigbaum.classList.add("an");
 	const knoepfe = make("div", "liveknoepfe");
-	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt, gross), warte, last, reiter, baum, funde, knoepfe);
+	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt, gross), startfehler, warte, last, reiter, baum, funde, knoepfe);
 	/* unten */
 	const tabs = {}, untenreiter = make("div", "livereiter"), untenbox = make("div", "livetabellen"), legende = make("div", "legende");
 	/* Unter den Reitern, was die Tabelle zeigt, wie weit die Listen fuer den Ruf sind, und der Weg zur Whitelist */
@@ -1475,8 +1505,21 @@ async function liveansicht(m, name, vorher) {
 		urteilz.className = "liveurteil u" + stufe;
 		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : r.schritt || "";
 		kopf.lastChild.textContent = (r.link ? T`Link · ${r.einstellungen?.browser || ""}` : `MD5 ${r.md5 || ""}`) + ` · Windows 11 · ${new Date(r.seit * 1000).toLocaleTimeString()}`;
-		uhr.textContent = r.laeuft ? zeit(r.rest || 0) : r.stand === "fertig" ? T("fertig") : "--:--";
-		mehr.disabled = halt.disabled = !r.laeuft;
+		/* die Zeit: im Lauf, was noch bleibt; danach, wie lange der Bericht schon entsteht */
+		const ende = r.stand === "fertig" || r.stand === "fehler" || r.stand === "nichts";
+		uhr.textContent = r.laeuft ? zeit(r.rest || 0) : ende ? (r.stand === "fertig" ? T("fertig") : "--:--")
+			: r.auswertung ? T`Bericht ${zeit(Math.max(0, Date.now() / 1000 - r.auswertung))}` : "--:--";
+		uhr.title = r.laeuft ? T("So lange läuft das Programm noch") : r.auswertung && !ende ? T("So lange entsteht der Bericht schon. Stopp nimmt, was bis jetzt da ist.") : "";
+		mehr.disabled = !r.laeuft;
+		halt.disabled = ende;
+		halt.title = r.laeuft ? (r.stopp ? T("Noch einmal: sofort aufhören, ohne auf Windows zu warten") : T("Jetzt aufhören und auswerten"))
+			: r.auswertung ? T("Nicht länger auf den Bericht warten: er kommt aus dem, was die Live-Ansicht schon hat") : T("Die Analyse abbrechen");
+		if (!r.stopp && !r.abbruch) halt.classList.remove("gedrueckt");
+		/* startete das Programm nicht: warum (und ob es ueberhaupt ein Windows-Programm ist) */
+		const sf = st.los;
+		startfehler.hidden = !sf || sf.ok;
+		if (sf && !sf.ok) startfehler.replaceChildren(make("b", "", T("Windows hat es nicht gestartet.")), " " + (sf.fehler || ""),
+			...(sf.mz === false ? [make("small", "", T("Die Datei ist kein Windows-Programm: sie beginnt nicht mit „MZ“, wie jedes Programm für Windows. Vermutlich ist sie verschlüsselt, beschädigt oder unvollständig heruntergeladen. Ein Abgleich der SHA-256 mit der Seite des Herstellers zeigt das."))] : []));
 		warte.hidden = !r.wartet;
 		if (r.wartet) {
 			const f = r.fortschritt || {}, balken = warte.firstChild;
@@ -1486,29 +1529,44 @@ async function liveansicht(m, name, vorher) {
 			warte.lastChild.disabled = !!r.eilig;
 			warte.lastChild.textContent = r.eilig ? T("Gleich: sobald das Programm fertig installiert ist, das gerade dran ist …") : T("Nicht warten: Probe gleich starten");
 		}
-		const x = m.mess;
+		/* CPU und RAM: wie Windows selbst sie sieht (Agent ab Fassung 11), sonst von aussen am QEMU-Prozess (der hat nach ein paar Minuten
+		 * jeden Speicher einmal beruehrt und zeigt dann immer 100 %) */
+		const x = r.gast ? { cpu: r.gast.cpu, ram: r.gast.ram, mem: 100 } : m.mess;
 		const ram = x ? Math.min(100, Math.round(x.ram / x.mem * 100)) : 0;   /* QEMU braucht selbst etwas mehr, als die VM hat */
 		last.replaceChildren(...(x ? [make("span", "", `CPU ${x.cpu ?? 0} %`, make("i", "", make("i", "", "")))]  : []), ...(x ? [make("span", "", `RAM ${ram} %`, make("i", "", make("i", "", "")))] : []));
 		if (x) { last.children[0].lastChild.firstChild.style.width = (x.cpu ?? 0) + "%"; last.children[1].lastChild.firstChild.style.width = ram + "%"; }
 		/* der neueste Fund unten, wie bei any.run "Warning [7568] hamachi-2.exe Suspicious use of NETSH.EXE" */
 		for (const f of l) if (!st.gesagt.has(f.was + f.beleg)) { st.gesagt.add(f.was + f.beleg); st.neu = f; }
 		if (st.neu) statuszeile.replaceChildren(make("b", "s" + st.neu.stufe, { 3: T("Gefahr"), 2: T("Warnung"), 1: "Info" }[st.neu.stufe]), " " + st.neu.was + (st.neu.beleg ? " · " + kurz(st.neu.beleg).slice(0, 120) : ""));
+		else if (st.los && !st.los.ok) statuszeile.replaceChildren(make("b", "s3", T("Fehler")), " " + T`Windows hat „${name}“ nicht gestartet: ${st.los.fehler || "?"}`);
 		else statuszeile.textContent = r.schritt || "";
-		zeigbaum.textContent = T`Prozesse ${prozesse.length}`;
 		zeigfunde.textContent = T`Verhalten ${l.length}`;
 		funde.replaceChildren(...l.map(f => make("li", "s" + f.stufe, make("b", "", { 3: "!!!", 2: "!!", 1: "i" }[f.stufe] + " "), f.was, f.mitre ? make("small", "mitre", " " + f.mitre) : "", f.beleg ? make("small", "beleg", kurz(f.beleg)) : "")));
-		/* der Baum: erst die des Programms, darunter neue Prozesse von Windows (Dienste, WMI) */
+		/* der Baum, in zwei Gruppen: vom Programm (es selbst und was es startet), und neue Prozesse von Windows (Dienste, WMI, COM).
+		 * Eine Wurzel ist, wessen Eltern nicht in der Liste stehen, oder ein Prozess des Programms unter einem von Windows (msiexec) */
+		const wurzel = p => !st.p.has(p.pg) || p.eigen && !st.p.get(p.pg).eigen;
 		const kinder = {};
-		for (const p of prozesse) (kinder[st.p.has(p.pg) ? p.pg : ""] ||= []).push(p);
-		const zeilen = [], tief = (p, t) => {
-			const marke = p.eigen ? "★" : /\\services\.exe$/i.test(p.eltern || "") ? "SER" : /\\wmiprvse\.exe$/i.test(p.eltern || "") ? "WMI" : /\\svchost\.exe$/i.test(p.eltern || "") ? "COM" : "";
-			zeilen.push(make("div", "proz" + (p.eigen ? " eigen" : "") + (p.ende ? " ende" : ""), make("span", "tief", "  ".repeat(t) + (t ? "└ " : "")), make("span", "pid", p.pid),
-				marke ? make("span", "marke " + marke, marke) : "", make("b", "", kurzbild(p.bild)), make("span", "befehl", " " + kurz(p.befehl || "").replace(/^"[^"]*"\s*|^\S+\s*/, "").slice(0, 120)),
-				make("span", "zahlen", `📄 ${p.dz || 0}  🔑 ${p.rz || 0}  🌐 ${p.nz || 0}`)));
-			for (const k of kinder[p.g] || []) tief(k, t + 1);
+		for (const p of prozesse) if (!wurzel(p)) (kinder[p.pg] ||= []).push(p);
+		const zeile = (p, t) => {
+			const marke = p.eigen ? "" : /\\services\.exe$/i.test(p.eltern || "") ? "SER" : /\\wmiprvse\.exe$/i.test(p.eltern || "") ? "WMI" : /\\svchost\.exe$/i.test(p.eltern || "") ? "COM" : "";
+			const arg = kurz(p.befehl || "").replace(/^"[^"]*"\s*|^\S+\s*/, "").slice(0, 160);
+			const z = make("div", "proz" + (p.eigen ? " eigen" : "") + (p.ende ? " ende" : "") + (t ? " kind" : ""),
+				make("div", "z1", marke ? make("span", "marke", marke) : "", make("b", "", kurzbild(p.bild)), make("span", "pid", p.pid ? "PID " + p.pid : "")),
+				make("div", "z2", make("span", "zahlen", `📄 ${p.dz || 0}  🔑 ${p.rz || 0}  🌐 ${p.nz || 0}`), arg ? make("span", "befehl", arg) : ""));
+			z.style.marginLeft = Math.min(t, 6) * 14 + "px";
+			z.title = [p.bild, p.befehl, p.ende ? T("beendet") : ""].filter(Boolean).join("\n");
+			return z;
 		};
-		for (const p of (kinder[""] || []).sort((a, x) => x.eigen - a.eigen)) tief(p, 0);
-		baum.replaceChildren(...(zeilen.length ? zeilen : [make("p", "nichts", T("Noch kein neuer Prozess."))]));
+		const baumvon = l => { const z = [], tief = (p, t) => { z.push(zeile(p, t)); for (const k of kinder[p.g] || []) tief(k, t + 1); }; for (const p of l) tief(p, 0); return z; };
+		const neeigen = prozesse.filter(p => p.eigen).length, nwin = prozesse.length - neeigen;
+		const vom = baumvon(prozesse.filter(p => wurzel(p) && p.eigen)), win = baumvon(prozesse.filter(p => wurzel(p) && !p.eigen));
+		kopfeigen.lastChild.textContent = String(neeigen);
+		listeeigen.replaceChildren(...(vom.length ? vom : [make("p", "nichts", st.los && !st.los.ok ? T("Es läuft nicht: Windows hat es nicht gestartet.") : T("Noch kein Prozess des Programms."))]));
+		kopfwin.lastChild.textContent = String(nwin);
+		gruppewin.hidden = !nwin;
+		listewin.replaceChildren(...win);
+		zeigbaum.textContent = T`Prozesse ${neeigen}`;
+		zeigbaum.title = T`${neeigen} vom Programm, dazu ${nwin} neue von Windows`;
 		/* unten: das Netz aus dem Mitschnitt, mit dem Prozess (Sysmon: vom Programm n und q, von Windows w) und dem Ruf (Hilfsprogramm) */
 		const wer = wervon([...st.n, ...st.w.filter(w => w.ziel)], [...st.q, ...st.w.filter(w => w.frage)]);
 		const nb = netzbild(r.netz, st.rf, wer, r.gestartet || r.seit);
@@ -1540,7 +1598,12 @@ async function liveansicht(m, name, vorher) {
 		const r = await turbo.analyse(c.id, st.ab);
 		if (aus) return;
 		for (const e of r.live || []) {
-			if (e.t === "p") st.p.set(e.g, { ...e, dz: 0, rz: 0, nz: 0, eigen: !!e.eigen });
+			if (e.t === "start") {        /* gestartet: das Programm gleich im Baum, bis Sysmon es meldet (dann mit allem) */
+				st.los = e;
+				if (e.ok && e.pid && e.name && ![...st.p.values()].some(p => p.eigen && +p.pid === +e.pid))
+					st.p.set("start:" + e.pid, { t: "p", g: "start:" + e.pid, pid: e.pid, bild: e.name + ".exe", befehl: "", eigen: true, dz: 0, rz: 0, nz: 0 });
+			}
+			else if (e.t === "p") { if (e.eigen) st.p.delete("start:" + e.pid); st.p.set(e.g, { ...e, dz: 0, rz: 0, nz: 0, eigen: !!e.eigen }); }
 			else if (e.t === "e") { const p = st.p.get(e.g); if (p) p.ende = e.z; }
 			else if (e.t === "z") for (const [g, dz, rz, nz] of e.n || []) { const p = st.p.get(g); if (p) Object.assign(p, { dz, rz, nz }); }
 			else if (e.t === "w") st.w.push(e);   /* Netz von Windows selbst: nur wer es war (PID, Prozess) */
@@ -1548,12 +1611,17 @@ async function liveansicht(m, name, vorher) {
 		}
 		st.ab = r.n ?? st.ab;
 		zeichne(r);
+		if (r.stand === "nichts") {       /* das Hilfsprogramm weiss nichts mehr davon (neu gestartet): nicht ewig weiter warten */
+			statuszeile.textContent = T("Die Analyse ist beim Hilfsprogramm nicht mehr da (wurde es neu gestartet?).");
+			knoepfe.replaceChildren(button(T("Nochmal"), () => analysieren(m, vorher)), button(T("Schließen"), () => m.live?.weg(), "leise"));
+			return;
+		}
 		if (r.stand === "fertig" || r.stand === "fehler") {
 			if (r.stand === "fertig" && r.bericht) {
-				const l = verhalten(r.bericht), [stufe, wort] = urteil(l);
-				urteilz.className = "liveurteil u" + stufe;
-				urteilz.textContent = wort;
-				statuszeile.textContent = T("Fertig. Windows ist wieder sauber.") + " " + vmerkennung(r.bericht).fazit;
+				const l = verhalten(r.bericht), [stufe, wort] = urteil(l), nie = r.bericht.probe?.gestartet === false && !r.bericht.probe?.link;
+				urteilz.className = "liveurteil u" + (nie && stufe < 2 ? 0 : stufe);
+				urteilz.textContent = nie && stufe < 2 ? T("Startete nicht") : wort;
+				statuszeile.textContent = (r.bericht.abgebrochen ? r.bericht.abgebrochen + " " + T("Der Bericht kommt aus der Live-Ansicht.") : T("Fertig. Windows ist wieder sauber.") + " " + vmerkennung(r.bericht).fazit);
 				knoepfe.replaceChildren(button(T("Ganzer Bericht"), () => bericht(m, r.bericht)), button(T("Neue Analyse"), () => analysieren(m)), button(T("Schließen"), () => m.live?.weg(), "leise"));
 				m.vorher = vorher;
 				note(T("Die Analyse ist fertig."));
@@ -1977,6 +2045,7 @@ async function bericht(m, b) {
 	const seiten = {
 		[T("Übersicht")]: make("div", "",
 			make("p", "urteil u" + stufe, make("b", "", wort), T`  ·  ${funde.filter(f => f.stufe === 3).length} bösartig, ${funde.filter(f => f.stufe === 2).length} verdächtig, ${funde.filter(f => f.stufe === 1).length} Hinweise`),
+			b.abgebrochen ? make("p", "msg", b.abgebrochen + " " + T("Dieser Bericht kommt aus der Live-Ansicht: Process Monitor, Defender, Signatur und abgelegte Dateien fehlen.")) : "",
 			dl([[pr.link ? "Link" : T("Datei"), pr.name], ["Browser", pr.browser], [T("Größe"), pr.link ? "" : pr.groesse + " Bytes"], ["SHA-256", pr.sha256], ["MD5", pr.md5], [T("Art"), pr.link ? T("Adresse im Browser") : b.datei?.art],
 				[T("Signatur"), pr.link ? "" : pr.signiert ? `${pr.signiert} (${pr.signatur})` : pr.signatur === "NotSigned" ? T("nicht signiert") : pr.signatur],
 				[T("Gestartet"), pr.gestartet ? T("ja, PID ") + pr.pid : T("nein: ") + (pr.fehler || "")], [T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`]]),
