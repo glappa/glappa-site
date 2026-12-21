@@ -650,6 +650,7 @@ button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /
 .liveknoepfe button:first-child { color: #000; background: var(--neon-green); border-color: var(--neon-green); }
 .livefehler { margin: 2px 8px 6px; padding: 4px 8px; color: #fff; background: color-mix(in srgb, #ff3355 22%, var(--grund)); border: 1px solid #ff3355; word-break: break-word; }
 .livefehler b { color: #ff3355; } .livefehler small { display: block; margin-top: 3px; color: var(--neon-yellow); }
+.rechner button.oeffnen.ueber { outline: 2px dashed var(--neon-green); outline-offset: -4px; background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
 .ablagefeld small.warn { color: var(--neon-yellow); max-width: 52ch; }
 .livebaum, .livefunde { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 6px; }
 /* Der Prozessbaum in zwei Gruppen (vm.js liveansicht): vom Programm (rosa, immer offen) und Windows im Hintergrund (aufklappbar).

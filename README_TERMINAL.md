@@ -583,6 +583,33 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   sind im Look des Terminals (Monospace, eckig, gruener Rahmen wie im Fenster „Aussehen“). Getestet am 2026-12-21 mit einer Datei
   aus Zufallsdaten (Startfehler, Bericht nach 18 s) und einem Inno-Setup-Installer (Installer und Kind live, Stopp im Lauf, Stopp
   waehrend des Berichts, voller Bericht mit Process Monitor).
+- **Analyse-VM als Vorlage, eine Wegwerf-VM je Datei (ab Hilfsprogramm 19, Agent 12)**: Die Analyse-VM laeuft nicht mehr
+  dauerhaft. Ihr eingerichtetes Windows liegt als Vorlage in `ID.qcow2`, sein Arbeitsspeicher im sauberen Stand in `.ID.zustand`
+  (`.ID.sauber`: JSON mit `sig`, Agent-Fassung, vorlaeufig). Klick auf ihre Karte (oder eine Datei darauf ziehen) oeffnet das Blatt
+  „Neue Analyse“; „Analyse starten“ schaltet sie erst jetzt ein: QEMU startet mit `-incoming file:.ID.zustand` und einer leeren
+  Wegwerf-Platte `.ID.lauf/wegwerf.qcow2` ueber der Vorlage (nur lesbar, im Kaefig gebunden), Windows ist in Sekunden auf dem
+  Desktop, dann geht die Datei hinein (`analyseauftrag`, `analyseschicken`). Die Aufzeichnung laeuft ohne Zeitgrenze, bis man
+  „Beenden“ drueckt (oder nach einer gewaehlten Zeit): installieren, starten, darin ausprobieren. Danach entsteht der Bericht, die VM
+  geht aus und ihre Platte ist geloescht (`wegwerfen`); auch Ausschalten loescht sie. Bericht, Bilder und Mitschnitt bleiben in
+  `analysen/ID/NR/`: ⋮ → „Berichte …“ (`analysen`, `analysedatei`), je Lauf oeffnen, **als HTML speichern** (eine Datei fuer sich,
+  `berichtspeichern`, mit eingebetteten Bildern) und den Mitschnitt als pcap. Den sauberen Stand nimmt ein Vorlage-Lauf auf
+  (`vorlage_aufnehmen`): anhalten, `blockdev-snapshot-sync` auf die Wegwerf-Platte (die Vorlage bleibt genau so), Arbeitsspeicher per
+  `migrate file:` (Bandbreite ohne Grenze, sonst 128 MB/s), weiter. Ein Vorlage-Lauf kommt, wenn der Stand nicht zur Hardware passt
+  (`stand_kennung` ohne `-incoming`) oder der Agent neuer ist; er stattet Windows aus, wartet 15 min Laufzeit und geht danach von
+  selbst aus. Analyse-VMs bis Hilfsprogramm 18 hatten den Stand als Schnappschuss in der Platte: vor ihrem ersten Vorlage-Lauf geht
+  die Platte darauf zurueck und er wird geloescht (`vorlage_umstellen`). Tor schaltet die Analyse-VM erst im Betrieb zu
+  (`tor_spaeter`), sonst passte der saubere Stand nur zu einer Art. Jeder Lauf hat **16 GB** und bis zu 8 Kerne (die Seite stuft
+  einmal hoch, `c.ram16`). Fluessiger ohne Grafiktreiber (Ausstattung 3): Animationen, Schatten und Transparenz aus
+  (`WartungHilfe.Fluessig`, SystemParametersInfo), denn Windows zeichnet ohne Treiber alles mit der CPU; keine VM-Treiber und kein
+  Hypervisor-Bit, die Tarnung bleibt. Process Monitor zeichnet nur die ersten 10 Minuten auf (`PmGrenze`), der Mitschnitt hoechstens
+  1 GB (`ZAEHLER`), der Bericht kommt aus dem, was der Live-Faden mitliest (bei langen Laeufen ueberschreibt Sysmon sein 1-GB-Protokoll),
+  Bildschirmfotos erst alle 4 s, nach 2 min alle 15 s, nach 30 min jede Minute. Falle: der saubere Stand wird angehalten
+  aufgenommen, und so kommt er nach `-incoming` auch an (QEMU nimmt den Laufzustand mit): `weiter_nach_laden` sagt `cont`.
+  Getestet am 2026-12-21 mit einer Test-VM aus Hilfsprogramm 18: Umstellung vom alten Schnappschuss, Vorlage-Lauf mit 16 GB
+  (Agent 11 → 12, Ausstattung 3, nach 15 min Stand aufgenommen, 7 GB, rund 35 s, danach aus), dann Laeufe aus dem Stand: Laden
+  8–10 s, vom Klick bis das Programm laeuft rund 25 s, ohne Zeitgrenze bis „Beenden“, mit 1 min von selbst, Bericht rund 13 s,
+  danach QEMU und Wegwerf-Platte weg, Vorlage unveraendert; Ausschalten mitten im Lauf loescht ebenso; Berichte-Liste, HTML
+  (3,4 MB mit 10 Bildern) und pcap. Nicht getestet: Laeufe ueber 10 min (Process-Monitor-Grenze, 1-GB-Grenze des Mitschnitts).
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf

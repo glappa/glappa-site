@@ -75,7 +75,9 @@ WIN = sys.platform == 'win32'
 #    Agent AKTIVIEREN, aktiviert vor dem sauberen Stand)
 # 18 Analyse-VM: Stopp geht immer (auch waehrend der Bericht entsteht: Notbericht aus der Live-Ansicht), Agent 11 liest Sysmon
 #    in C# (Live-Ansicht kommt mit, Bericht in Sekunden), meldet gleich, ob das Programm startete, und wie ausgelastet Windows ist
-WERKZEUGE = 18
+# 19 Analyse-VM als Vorlage: jeder Lauf startet aus dem sauberen Stand (Datei, -incoming) mit eigener Wegwerf-Platte und ist nach
+#    dem Ausschalten weg, Laeufe ohne Zeitgrenze, 16 GB, Tor erst im Betrieb, fruehere Berichte und Mitschnitte (analysen, analysedatei)
+WERKZEUGE = 19
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -422,8 +424,8 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 11
-$Ausstattung = 2                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
+$Fassung = 12
+$Ausstattung = 3                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
 New-Item -ItemType Directory -Force -Path $Proben | Out-Null
@@ -493,6 +495,18 @@ public static class WartungHilfe {
     [StructLayout(LayoutKind.Sequential)] class SPEICHER { public uint dwLength = 64; public uint dwMemoryLoad; public ulong a, b, c, d, e, f, g; }
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] SPEICHER m);
     static long li, lk, lu;
+    // Ohne Grafiktreiber zeichnet Windows alles mit der CPU: Animationen, Schatten und Transparenz aus, dann reagiert es flott. Gilt
+    // gleich (SystemParametersInfo), nicht erst nach der naechsten Anmeldung
+    [StructLayout(LayoutKind.Sequential)] struct ANIMATIONINFO { public uint cbSize; public int iMinAnimate; }
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint u, ref ANIMATIONINFO p, uint f);
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint u, IntPtr p, uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);
+    public static void Fluessig() {
+        ANIMATIONINFO ai = new ANIMATIONINFO(); ai.cbSize = 8; ai.iMinAnimate = 0;
+        SystemParametersInfo(0x0049, 8, ref ai, 3);
+        foreach (uint a in new uint[] { 0x1043, 0x1003, 0x1005, 0x1007, 0x1013, 0x1015, 0x1017, 0x101B, 0x1025 }) SystemParametersInfo(a, 0, IntPtr.Zero, 3);
+        IntPtr r; SendMessageTimeout((IntPtr)0xffff, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 3000, out r);
+    }
     public static int[] Last() {
         long i, k, u; GetSystemTimes(out i, out k, out u);
         long di = i - li, dk = k - lk, du = u - lu; li = i; lk = k; lu = u;
@@ -572,6 +586,11 @@ public class WartungLive {
     readonly Dictionary<string, int[]> zahl = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> geaendert = new HashSet<string>(StringComparer.OrdinalIgnoreCase), wer = new HashSet<string>();
     int gesendet; long zuletzt = -1; System.Diagnostics.Eventing.Reader.EventBookmark marke;
+    // fuer den Bericht: was er braucht (wie WartungSy.Alle), gesammelt waehrend es laeuft. Bei langen Laeufen ueberschreibt Sysmon sein
+    // Protokoll (1 GB), am Ende waere der Anfang weg
+    readonly ArrayList behalten = new ArrayList(); readonly System.Collections.Specialized.OrderedDictionary arten = new System.Collections.Specialized.OrderedDictionary();
+    readonly Dictionary<string, bool> alleneu = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); int alle;
+    public Hashtable Daten() { var h = new Hashtable(); h["ereignisse"] = behalten; h["arten"] = arten; h["zahl"] = alle; return h; }
     readonly System.Threading.Thread faden;
     public int Gelesen, Fehler;
     public WartungLive(string probe, string ordner) {
@@ -630,6 +649,10 @@ public class WartungLive {
         var f = WartungSy.Felder(e); int id = e.Id;
         string g = WartungSy.S(f, "ProcessGuid"), zeit = (string)f["zeit"];
         Func<string, string> F = feld => WartungSy.S(f, feld);
+        alle++; string ak = id.ToString(); arten[ak] = (arten.Contains(ak) ? (int)arten[ak] : 0) + 1;
+        if (id == 1 && g != null) alleneu[g] = true;
+        string sg0 = F("SourceProcessGuid");
+        if (behalten.Count < 250000 && (id == 1 || id == 5 || id == 3 || id == 22 || (id >= 19 && id <= 21) || (g != null && alleneu.ContainsKey(g)) || (sg0 != null && alleneu.ContainsKey(sg0)))) behalten.Add(f);
         if (id == 1) {
             if (Eigenes(f)) return;                    // die Werkzeuge der Aufzeichnung selbst
             string pg = F("ParentProcessGuid");
@@ -917,7 +940,8 @@ function Starten([string]$probe, $opt) {
 # Waehrend es laeuft: zweimal je Sekunde, was der Live-Faden (WartungLive) aus Sysmon gelesen hat, als LIVE-Zeilen; dazu die Zeit und
 # wie ausgelastet Windows ist. Befehle (STOPP, MEHR) annehmen
 function Live([string]$probe, [int]$sekunden, $lw) {
-    $script:Ende = (Get-Date).AddSeconds($sekunden)
+    $ohne = $sekunden -le 0                    # ohne Grenze: bis die Seite STOPP sagt (so lange, wie man ausprobieren will)
+    $script:Ende = if ($ohne) { [DateTime]::MaxValue } else { (Get-Date).AddSeconds($sekunden) }
     [void][WartungHilfe]::Last()
     try {
         while ((Get-Date) -lt $script:Ende) {
@@ -925,18 +949,30 @@ function Live([string]$probe, [int]$sekunden, $lw) {
                 while ($script:L -and $script:L.Wartet) {
                     $c = Lies
                     if ($c -eq 'STOPP') { $script:Ende = Get-Date }
-                    elseif ($c -like 'MEHR *') { $script:Ende = $script:Ende.AddSeconds([Math]::Min(900, [int]$c.Substring(5))) }
+                    elseif ($c -like 'MEHR *' -and -not $ohne) { $script:Ende = $script:Ende.AddSeconds([Math]::Min(900, [int]$c.Substring(5))) }
                 }
             } catch { Trennen }
             if (-not $script:L) { try { Anrufen } catch { } }
             foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
+            if (-not $script:PmZu -and ((Get-Date) - $script:PmSeit).TotalSeconds -gt $PmGrenze) { PmZu }
             $last = [WartungHilfe]::Last()
-            Senden ('LIVE ' + (Json @{ t = 's'; rest = [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds); cpu = $last[0]; ram = $last[1] }))
+            Senden ('LIVE ' + (Json @{ t = 's'; rest = $(if ($ohne) { -1 } else { [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds) }); cpu = $last[0]; ram = $last[1]; pm = [bool]$script:PmZu }))
             Start-Sleep -Milliseconds 500
         }
     } finally { $lw.Aus() }
     foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
     Senden 'AUSWERTEN'
+}
+
+# Process Monitor zeichnet jeden Aufruf der ganzen VM auf: bei langen Laeufen wuerde die Datei riesig und der Export dauerte ewig. Darum
+# nur die ersten $PmGrenze Sekunden (da sucht ein Programm nach einer VM und richtet sich ein), danach entsteht die CSV im Hintergrund
+$PmGrenze = 600
+function PmZu {
+    if ($script:PmZu) { return }
+    $script:PmZu = $true
+    [void][WartungHilfe]::Verborgen("$Ordner\pmlog.exe", '/Terminate', 120000)
+    Start-Sleep -Seconds 2
+    $script:PmExport = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /OpenLog `"$Ordner\pm.pml`" /SaveAs `"$Ordner\pm.csv`"", 0)
 }
 
 function Analyse([string]$probe, [int]$sekunden, $opt) {
@@ -945,6 +981,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     wevtutil cl Microsoft-Windows-Sysmon/Operational
     Remove-Item "$Ordner\pm.pml", "$Ordner\pm.csv" -ErrorAction SilentlyContinue
     $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0)
+    $script:PmZu = $false; $script:PmSeit = Get-Date; $script:PmExport = 0
     $lw = [WartungLive]::new($probe, $Ordner)      # liest ab jetzt mit (der Faden wartet nicht auf Process Monitor)
     Start-Sleep -Seconds 4
     $p = $null; $fehler = ''
@@ -957,17 +994,16 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     if (-not $opt.link) { $kopf = [byte[]]::new(2); try { $st = [IO.File]::OpenRead($probe); [void]$st.Read($kopf, 0, 2); $st.Close(); $mz = $kopf[0] -eq 0x4D -and $kopf[1] -eq 0x5A } catch { } }
     Senden ('LIVE ' + (Json ([ordered]@{ t = 'start'; ok = [bool]$gestartet; pid = $(if ($p) { $p.Id } else { 0 }); name = $(if ($p) { $p.ProcessName } else { '' })
         bild = $probe; fehler = ($fehler -replace '\s+', ' '); mz = $mz })))
-    if (-not $gestartet) { $sekunden = [Math]::Min($sekunden, 5) }
+    if (-not $gestartet) { $sekunden = 5 }
     Live $probe $sekunden $lw
     $gelaufen = [int]((Get-Date) - $start).TotalSeconds - 5
-    [void][WartungHilfe]::Verborgen("$Ordner\pmlog.exe", '/Terminate', 120000)
-    Start-Sleep -Seconds 2
-    # Die CSV entsteht im Hintergrund (bei einem Browser Minuten), derweil wird Sysmon ausgelesen; gewartet wird erst vor der CSV
-    $export = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /OpenLog `"$Ordner\pm.pml`" /SaveAs `"$Ordner\pm.csv`"", 0)
+    # Die CSV entsteht im Hintergrund (bei einem Browser Minuten), derweil wird Sysmon ausgewertet; gewartet wird erst vor der CSV
+    PmZu
+    $export = $script:PmExport
 
-    # Sysmon: alle Ereignisse seit dem Start (WartungSy: nur die, die der Bericht braucht), dann der Baum der Prozesse, die auf das
-    # Programm zurueckgehen
-    $sy = [WartungSy]::Alle()
+    # Sysmon: was der Live-Faden gesammelt hat (nur, was der Bericht braucht), dann der Baum der Prozesse, die auf das Programm
+    # zurueckgehen. Ging beim Mitlesen etwas schief, alles noch einmal aus dem Protokoll
+    $sy = if ($lw.Fehler -lt 20) { $lw.Daten() } else { [WartungSy]::Alle() }
     $alle = $sy.ereignisse
     $neu = @($alle | Where-Object { $_.id -eq 1 })
     # Nicht jedes Ereignis hat eine Prozess-Kennung: ein Schluessel $null bricht in PowerShell ab, darum immer ueber drin
@@ -1151,6 +1187,14 @@ function Ausstatten {
     powercfg /setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
     powercfg /setdcvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
     powercfg /setactive SCHEME_CURRENT | Out-Null
+    # Fluessig ohne Grafiktreiber (Windows zeichnet mit der CPU): keine Animationen, Schatten, Transparenz. Die Schrift bleibt glatt
+    Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting' 3
+    Reg 'HKCU:\Control Panel\Desktop\WindowMetrics' 'MinAnimate' '0' 'String'
+    Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'TaskbarAnimations' 0
+    Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'EnableTransparency' 0
+    Reg 'HKCU:\Software\Microsoft\Windows\DWM' 'EnableAeroPeek' 0
+    Reg 'HKCU:\Control Panel\Desktop' 'UserPreferencesMask' ([byte[]](0x90, 0x12, 0x03, 0x80, 0x10, 0x00, 0x00, 0x00)) 'Binary'
+    try { [WartungHilfe]::Fluessig() } catch { }
 
     $lager = "$env:TEMP\ausstatten"
     New-Item -ItemType Directory -Force -Path $lager | Out-Null
@@ -1339,7 +1383,8 @@ while ($true) {
             }
             if ($z -like 'PROBE *' -or $z -like 'LINK *') {
                 $t = $z.Split(' '); $link = $t[0] -eq 'LINK'
-                $sek = [Math]::Max(10, [Math]::Min(900, [int]$t[$(if ($link) { 1 } else { 2 })]))
+                $sek = [int]$t[$(if ($link) { 1 } else { 2 })]       # 0: ohne Grenze, bis STOPP
+                if ($sek -ne 0) { $sek = [Math]::Max(10, [Math]::Min(86400, $sek)) }
                 $o = $t[$(if ($link) { 2 } else { 3 })]
                 $opt = @{}
                 if ($o) { try { $opt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($o)) | ConvertFrom-Json } catch { } }
@@ -1660,16 +1705,18 @@ ZAEHLER = r'''import os, socket, struct, sys, threading, time
 summe = [0, 0]
 # Mitschnitt fuer die Analyse-VM (Turbo.analyse_los): gibt es MITSCHNITT.an, kommt jedes Paket beider Richtungen in MITSCHNITT (pcap)
 mit, an, schreib = (sys.argv[5] if len(sys.argv) > 5 else ''), [False], threading.Lock()
-pcap = [None]
+pcap, voll = [None], [0]
+GRENZE = 1 << 30                               # ein langer Lauf (Video im Browser) wuerde sonst GB gross: danach nichts mehr
 AGENT = bytes((10, 0, 2, 5))                   # der Agent der Analyse-VM spricht ueber das Netz: das gehoert nicht in den Mitschnitt
 def merk(paket):
     t = paket[12:14]
     if t == b'\x08\x00' and AGENT in (paket[26:30], paket[30:34]) or t == b'\x08\x06' and AGENT in (paket[28:32], paket[38:42]):
         return
     with schreib:
-        if pcap[0]:
+        if pcap[0] and voll[0] < GRENZE:
             t = time.time()
             pcap[0].write(struct.pack('<IIII', int(t), int(t % 1 * 1e6), len(paket), len(paket)) + paket)
+            voll[0] += 16 + len(paket)
 def lies(port, k):
     fehlt = 0
     while fehlt < 60:
@@ -1710,6 +1757,7 @@ while any(t.is_alive() for t in leser):
         if soll and not pcap[0]:
             pcap[0] = open(mit, 'wb')
             pcap[0].write(struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))
+            voll[0] = 0
         elif not soll and pcap[0]:
             pcap[0].close(); pcap[0] = None
         an[0] = soll
@@ -2193,12 +2241,17 @@ def quelle(art):
     raise fehler
 
 
+def agent_fassung():
+    """Welche Fassung des Agents (ANALYSE_AGENT) dieses Hilfsprogramm mitbringt"""
+    return int(re.search(r'^\$Fassung = (\d+)', ANALYSE_AGENT, re.M)[1])
+
+
 def stand_kennung(text):
     """Woran man sieht, ob ein sauberer Stand (Schnappschuss mit Arbeitsspeicher) zur Hardware einer laufenden VM passt: ihre
     QEMU-Argumente (ab -name) ohne Pfade, Ports und Medien, dazu welches QEMU. text: die Argumente mit Leerzeichen dazwischen"""
     q = re.search(r'qemu-[0-9a-f]{12}', text)
     t = text[text.find('-name glappa-'):] if '-name glappa-' in text else text
-    t = re.sub(r'(?:path|file)=[^,\s]*|unix:\S*|tcp:127\.0\.0\.1:\S*|127\.0\.0\.1:\d+\S*|port=\d+|-loadvm \S+|-serial \S+', '', t)
+    t = re.sub(r'(?:path|file)=[^,\s]*|unix:\S*|tcp:127\.0\.0\.1:\S*|127\.0\.0\.1:\d+\S*|port=\d+|-loadvm \S+|-incoming \S+|-serial \S+', '', t)
     return hashlib.sha256(((q[0] if q else 'qemu') + ' ' + ' '.join(t.split())).encode()).hexdigest()[:16]
 
 
@@ -3636,7 +3689,7 @@ class Turbo:
                 m = schluessel and ('', k[1], str(n), str(4400 + n))     # wie ein Treffer oben: ID, n, QMP-Port
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
-                                       'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'sig': stand_kennung(z),
+                                       'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'sig': stand_kennung(z), 'wegwerf': 'wegwerf.qcow2' in z,
                                        'vga': 'virtio' if 'virtio-vga' in z else 'std' if ' -device VGA,' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
                                        **({'schluessel': schluessel, 'lauf': True} if k else {})}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
@@ -3797,6 +3850,8 @@ class Turbo:
             elif a == '-serial' and b.startswith('file:'):
                 rw.append(b[5:])
                 anlegen.append(b[5:])
+            elif a == '-incoming' and b.startswith('file:'):    # ein Lauf der Analyse-VM: ihr sauberer Stand, die Vorlage unter der Wegwerf-Platte
+                ro += [b[5:], w.q(f'{i}.qcow2')]
         if smb:                                   # smbd startet in ihrem Kaefig und braucht ihren Ordner und seinen
             rw += [w.q('geteilt', i), w.q('geteilt', f'.{i}.smb')]
         if any(a.startswith('if=none,id=post,') for a in argv):   # Dateien vom PC kommen als CD aus post/ID (cd_einlegen)
@@ -3992,6 +4047,18 @@ class Turbo:
             return -1
         m = re.findall(r'Bootstrapped (\d+)%', t)
         return int(m[-1]) if m else 0
+
+    def tor_spaeter(self, i, vm):
+        """Die Analyse-VM ueber Tor: umschalten, sobald sie laeuft (ein Lauf kommt erst aus seinem sauberen Stand)"""
+        for _ in range(240):
+            if self.vms.get(i) is not vm or not self.lebt(vm):
+                return
+            if (self.qmp(vm, 'query-status') or {}).get('status') == 'running':
+                f = self.torweg_an(i, vm)
+                if f:
+                    vm['einrichtung'] = {'phase': 'fehler', 'text': 'Tor: ' + f}
+                return
+            time.sleep(0.5)
 
     def torweg_an(self, i, vm):
         """Eine laufende VM ab jetzt ueber Tor: Router starten, tx-Umleitung in QEMU einbauen (QMP), dann .ID.tor fuer den Filter"""
@@ -4323,7 +4390,7 @@ class Turbo:
         if i in self.vms and self.lebt(self.vms[i]):
             return {'fehler': 'Sie läuft noch: erst ausschalten.'}
         self.vms.pop(i, None)
-        for f in (f'{i}.qcow2', f'.{i}.sauber', f'.{i}.tarn', f'.{i}.antwort.iso', f'.{i}.tor'):
+        for f in (f'{i}.qcow2', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn', f'.{i}.antwort.iso', f'.{i}.tor'):
             try:
                 os.remove(self.wirt.p(f))
             except OSError:
@@ -4332,6 +4399,33 @@ class Turbo:
             p.update(aktiviert=False, versuche=0, zeit=0, text='')
             self.pro_schreiben(i, p)
         return {'ok': 'neu'}
+
+    def analysen_liste(self, i):
+        """Die Berichte, die von den Laeufen der Analyse-VM i geblieben sind (analysen/ID/NR, die VM selbst ist weg), neueste zuerst:
+        [{nr, name, link, start, sekunden, bilder, abgebrochen, gestartet, pcap (Bytes)}]"""
+        out, wo = [], self.wirt.p('analysen', i) if re.fullmatch(r'[a-z0-9]{1,16}', str(i)) else None
+        for nr in sorted(os.listdir(wo), reverse=True)[:200] if wo and os.path.isdir(wo) else []:
+            try:
+                with open(os.path.join(wo, nr, 'bericht.json'), encoding='utf-8') as f:
+                    b = json.load(f)
+            except (OSError, ValueError):
+                continue
+            pr = b.get('probe') or {}
+            pcap = os.path.join(wo, nr, 'mitschnitt.pcap')
+            out.append({'nr': nr, 'name': pr.get('name', ''), 'link': pr.get('link', ''), 'start': b.get('start', ''), 'sekunden': b.get('sekunden', 0),
+                        'bilder': b.get('bilder', 0), 'abgebrochen': b.get('abgebrochen', ''), 'gestartet': pr.get('gestartet'),
+                        'pcap': os.path.getsize(pcap) if os.path.exists(pcap) else 0})
+        return {'berichte': out}
+
+    def analyse_datei(self, i, nr, name):
+        """Was von einem Lauf geblieben ist: bericht.json oder mitschnitt.pcap (fuer Wireshark)"""
+        if not (re.fullmatch(r'[a-z0-9]{1,16}', str(i)) and re.fullmatch(r'\d{8}-\d{6}', str(nr)) and name in ('bericht.json', 'mitschnitt.pcap')):
+            return None
+        try:
+            with open(self.wirt.p('analysen', i, nr, name), 'rb') as f:
+                return f.read()
+        except OSError:
+            return None
 
     def analyse_bild(self, i, nr, n):
         p = self.wirt.p('analysen', i, str(nr), f'bild-{int(n):03d}.png') if re.fullmatch(r'\d{8}-\d{6}', str(nr)) and str(n).isdigit() else None
@@ -4358,7 +4452,9 @@ class Turbo:
             return {'fehler': 'Die Analyse-VM ist aus.'}
         if self.analysen.get(i, {}).get('stand') == 'laeuft':
             return {'fehler': 'Es läuft schon eine Analyse.'}
-        sek = max(10, min(int(d.get('sekunden', 60)) if str(d.get('sekunden', '')).isdigit() else 60, 900))
+        # Wie lange: 0 heisst, bis man auf der Seite beendet (so lange, wie man in der VM ausprobieren will), sonst 10 s bis 24 h
+        sek = int(d['sekunden']) if str(d.get('sekunden', '')).isdigit() else 0
+        sek = sek and max(10, min(sek, 86400))
         opt = {'ort': d.get('ort') if d.get('ort') in ('downloads', 'temp', 'desktop', 'appdata') else 'downloads',
                'befehl': str(d.get('befehl', ''))[:500], 'rechte': 'benutzer' if d.get('rechte') == 'benutzer' else 'admin',
                'msi': 'fenster' if d.get('msi') == 'fenster' else 'still'}
@@ -4382,20 +4478,49 @@ class Turbo:
         threading.Thread(target=self.analyse_lauf, args=(i, vm, name, daten, sek, nr, opt), daemon=True).start()
         return {'ok': nr}
 
-    def sauber_passt(self, i, vm, vorlaeufig=False):
-        """Gibt es den sauberen Stand der Analyse-VM i, und passt er zu ihrer Hardware, wie sie jetzt laeuft (stand_kennung)? Ein
-        vorlaeufiger (aufgenommen, bevor Windows fertig ausgestattet war, weil eine Analyse nicht warten wollte) zaehlt nur mit vorlaeufig:
-        die Wache nimmt danach einen richtigen auf"""
+    # ── Die Analyse-VM als Vorlage (ab Hilfsprogramm 19): ihr fertig eingerichtetes Windows liegt in ID.qcow2, sein Arbeitsspeicher im
+    # sauberen Stand in .ID.zustand. Jeder Lauf startet daraus (-incoming), mit einer eigenen Wegwerf-Platte .ID.lauf/wegwerf.qcow2 ueber
+    # der Vorlage, und ist nach dem Ausschalten weg: die Vorlage schreibt keiner mehr an. Nur ein Vorlage-Lauf (Einrichten, andere
+    # Hardware, neuer Agent) bootet Windows von ihr und nimmt danach den sauberen Stand neu auf. Vorher (bis 18) lag der saubere Stand als
+    # Schnappschuss in der Platte (savevm/loadvm), und nach jeder Analyse ging dieselbe VM darauf zurueck ──
+    def vorlage(self, i):
+        """Der saubere Stand der Analyse-VM i: {art: datei, sig (stand_kennung), agent (Fassung), vorlaeufig, zeit} oder None"""
         try:
-            gemerkt = open(self.wirt.p(f'.{i}.sauber')).read().split()
-        except OSError:
-            return False
-        return bool(gemerkt) and gemerkt[0] == vm.get('sig') and (len(gemerkt) == 1 or vorlaeufig) and any(b['name'] == 'sauber' and b['ram'] for b in self.bilder(i))
+            with open(self.wirt.p(f'.{i}.sauber')) as f:
+                v = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return v if isinstance(v, dict) and v.get('art') == 'datei' and os.path.exists(self.wirt.p(f'.{i}.zustand')) else None
 
-    def sauber_aufnehmen(self, i, vm, d, vorlaeufig=False):
-        """Den sauberen Stand aufnehmen (savevm): vorher die DVDs heraus (darin waren Windows und die Antwort-CD mit den Werkzeugen),
-        und der Agent macht seine Verbindung zu (sonst hinge sie im Schnappschuss, nach dem Zuruecksetzen ginge sie ins Leere)"""
-        hmp = lambda befehl, zeit=900: self.qmp(vm, ('human-monitor-command', {'command-line': befehl}), zeit=zeit)
+    def vorlage_passt(self, i, sig, vorlaeufig=True):
+        """Kann ein Lauf aus dem sauberen Stand starten? Er muss zur Hardware passen, wie QEMU jetzt startet (sig), und den Agent haben,
+        den dieses Hilfsprogramm kennt. Ein vorlaeufiger (aufgenommen, bevor Windows fertig war) nur mit vorlaeufig"""
+        v = self.vorlage(i)
+        return bool(v) and v.get('sig') == sig and v.get('agent') == agent_fassung() and (vorlaeufig or not v.get('vorlaeufig'))
+
+    def vorlage_umstellen(self, i):
+        """Vor dem ersten Vorlage-Lauf einer Analyse-VM von vor Hilfsprogramm 19: ihre Platte geht auf den alten Schnappschuss "sauber"
+        zurueck (dort war Windows sauber), dann ist er weg (der neue kommt als Datei). None, oder was nicht ging"""
+        if not any(b['name'] == 'sauber' for b in self.bilder(i)):
+            return None
+        w = self.wirt
+        for f in (f'.{i}.zustand', f'.{i}.sauber'):     # ein Stand als Datei passte nicht mehr zur zurueckgesetzten Platte
+            try:
+                os.remove(w.p(f))
+            except OSError:
+                pass
+        for a in (['-a', 'sauber'], ['-d', 'sauber']):
+            r = lauf(w.cmd([w.img, 'snapshot', *a, w.q(f'{i}.qcow2')]), timeout=900)
+            if r.returncode:
+                return 'Den alten sauberen Stand konnte qemu-img nicht übernehmen: ' + (r.stderr or r.stdout)[-200:]
+        return None
+
+    def vorlage_aufnehmen(self, i, vm, d, vorlaeufig=False):
+        """Den sauberen Stand aufnehmen: vorher die DVDs heraus (darin waren Windows und die Antwort-CD mit den Werkzeugen), ein offenes
+        Menue zu und die Verbindung des Agents zu (sonst hinge sie im Stand). Dann anhalten, alles Weitere auf eine Wegwerf-Platte
+        (blockdev-snapshot-sync: die Vorlage bleibt genau so), den Arbeitsspeicher in .ID.zustand (migrate) und weiter: sie laeuft wie
+        ein Lauf, der eben aus dem sauberen Stand gestartet ist"""
+        w = self.wirt
         vm['einrichtung'] = {'phase': 'aufnahme'}
         for k in ('cd', 'post'):
             self.qmp(vm, ('eject', {'id': k, 'force': True}))
@@ -4407,43 +4532,79 @@ class Turbo:
         except OSError:
             pass
         time.sleep(1.5)
+        os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
+        for f in ('wegwerf.qcow2', 'zustand.neu'):
+            try:
+                os.remove(w.p(f'.{i}.lauf', f))
+            except OSError:
+                pass
         vm['arbeit'] = True
         try:
-            if any(b['name'] == 'sauber' for b in self.bilder(i)):
-                hmp('delvm sauber')
-            r = hmp('savevm sauber')
+            self.qmp(vm, 'stop')
+            if self.qmp(vm, ('blockdev-snapshot-sync', {'device': 'platte', 'snapshot-file': w.q(f'.{i}.lauf', 'wegwerf.qcow2'), 'format': 'qcow2'}), zeit=120) is None:
+                raise OSError('QEMU legte die Wegwerf-Platte nicht an.')
+            vm['wegwerf'] = True
+            self.qmp(vm, ('migrate-set-parameters', {'max-bandwidth': 1 << 40}))    # sonst 128 MB/s
+            if self.qmp(vm, ('migrate', {'uri': 'file:' + w.q(f'.{i}.lauf', 'zustand.neu')}), zeit=60) is None:
+                raise OSError('QEMU schrieb den Arbeitsspeicher nicht weg.')
+            ende = time.time() + 1200
+            while (st := self.qmp(vm, 'query-migrate', zeit=10) or {}).get('status') != 'completed':
+                if st.get('status') in ('failed', 'cancelled') or time.time() > ende:
+                    raise OSError('Den sauberen Stand konnte QEMU nicht aufnehmen: ' + str(st.get('error-desc') or st.get('status') or 'zu lange'))
+                time.sleep(0.5)
+            r = lauf(w.cmd(['mv', '-f', w.q(f'.{i}.lauf', 'zustand.neu'), w.q(f'.{i}.zustand')]), timeout=120)
+            if r.returncode:
+                raise OSError('Den sauberen Stand konnte das Hilfsprogramm nicht ablegen: ' + (r.stderr or '')[-200:])
+            with open(w.p(f'.{i}.sauber'), 'w') as f:
+                json.dump({'art': 'datei', 'sig': vm.get('sig', ''), 'agent': agent_fassung(), 'vorlaeufig': bool(vorlaeufig), 'zeit': int(time.time())}, f)
         finally:
-            vm['arbeit'] = False
-        if r != '':
-            raise OSError('Den sauberen Stand konnte QEMU nicht aufnehmen: ' + str(r))
-        with open(self.wirt.p(f'.{i}.sauber'), 'w') as f:
-            f.write(vm.get('sig', '') + (' vorlaeufig' if vorlaeufig else ''))
-
-    def sauber_laden(self, i, vm, d):
-        """Zurueck auf den sauberen Stand (loadvm): was ein Programm angerichtet hat, ist weg"""
-        try:
-            d.senden(b'TRENNEN\n')
-        except OSError:
-            pass
-        time.sleep(1.5)
-        vm['arbeit'] = True
-        try:
-            r = self.qmp(vm, ('human-monitor-command', {'command-line': 'loadvm sauber'}), zeit=600)
-            if r not in ('', None):
-                raise OSError('Der saubere Stand ließ sich nicht laden: ' + str(r))
             self.qmp(vm, 'cont')
-        finally:
             vm['arbeit'] = False
 
-    def agent_neu(self, i, d):
+    def weiter_nach_laden(self, i, vm):
+        """Ein Lauf aus dem sauberen Stand: der wurde angehalten aufgenommen (Platte und Arbeitsspeicher passen nur so zusammen), und
+        so kommt er auch an. Sobald er geladen ist, weiter. vm['geladen']: wie lange das Laden dauerte (s)"""
+        t0 = time.time()
+        for _ in range(1200):
+            if self.vms.get(i) is not vm:
+                return
+            st = (self.qmp(vm, 'query-status') or {}).get('status')
+            if st and st != 'inmigrate':
+                if st in ('paused', 'postmigrate', 'prelaunch'):
+                    self.qmp(vm, 'cont')
+                vm['geladen'] = round(time.time() - t0, 1)
+                return
+            time.sleep(0.2)
+
+    def wegwerfen(self, i, vm):
+        """Ein Lauf ist vorbei: die VM aus (hart, es gibt nichts zu sichern) und ihre Wegwerf-Platte weg. Die Vorlage bleibt sauber"""
+        vm['geht'] = True
+        self.qmp(vm, 'quit')
+        for _ in range(60):
+            if not self.lebt(vm):
+                break
+            time.sleep(0.5)
+        self.wegwerf_weg(i)
+
+    def wegwerf_weg(self, i):
+        if self.vms.get(i) and self.lebt(self.vms[i]):    # laeuft schon der naechste Lauf: dessen Platte bleibt
+            return
+        for f in ('wegwerf.qcow2', 'zustand.neu'):
+            try:
+                os.remove(self.wirt.p(f'.{i}.lauf', f))
+            except OSError:
+                pass
+
+    def agent_neu(self, i, d, vm=None):
         """Die neue Fassung des Agents (ANALYSE_AGENT) in Windows: er ersetzt sich und startet neu, und stattet Windows dann aus,
-        was noch fehlt (Ausstatten). Der alte saubere Stand passt danach nicht mehr"""
+        was noch fehlt (Ausstatten). Im Vorlage-Lauf passt der alte saubere Stand danach nicht mehr"""
         b64a = base64.b64encode(ANALYSE_AGENT.replace('\r\n', '\n').encode('utf-8-sig'))
         d.senden(b'AGENT\n' + b''.join(b64a[k:k + 4096] + b'\n' for k in range(0, len(b64a), 4096)) + b'ENDE\n')
-        try:
-            os.remove(self.wirt.p(f'.{i}.sauber'))
-        except OSError:
-            pass
+        if not (vm or {}).get('wegwerf'):
+            try:
+                os.remove(self.wirt.p(f'.{i}.sauber'))
+            except OSError:
+                pass
         time.sleep(3)
 
     def tarn_merken(self, i):
@@ -4454,18 +4615,20 @@ class Turbo:
                 f.write(str(TARN_FASSUNG))
 
     def analyse_wache(self, i, vm):
-        """Solange die Analyse-VM i laeuft: wie weit sie ist (vm['einrichtung'], fuer die Seite), und sobald Windows lange genug laeuft
-        (TARN_LAUFZEIT) und ausgestattet ist, nimmt sie von selbst den sauberen Stand auf. Dann ist sie bereit, und die erste Analyse
-        muss nicht warten. Ein aelterer Agent bekommt gleich die neue Fassung (die stattet Windows aus: Programme, Einstellungen)."""
+        """Solange die Analyse-VM i laeuft: wie weit sie ist (vm['einrichtung'], fuer die Seite). Ein Lauf aus dem sauberen Stand
+        (wegwerf) ist gleich bereit. Ein Vorlage-Lauf bringt den Agent auf den neuen Stand (der stattet Windows aus: Programme,
+        Einstellungen), wartet, bis Windows lange genug laeuft (TARN_LAUFZEIT), nimmt den sauberen Stand auf und geht dann aus: von da an
+        startet sie erst wieder, wenn eine Datei kommt (die erste Analyse muss nicht warten)"""
         d = vm.setdefault('draht', AgentDraht(self, vm))
-        neu = int(re.search(r'^\$Fassung = (\d+)', ANALYSE_AGENT, re.M)[1])
+        neu = agent_fassung()
         vm['einrichtung'] = {'phase': 'installiert' if vm.get('frisch') else 'startet'}
         while self.vms.get(i) is vm:
             time.sleep(8)
             if self.vms.get(i) is not vm or vm.get('proc') and vm['proc'].poll() is not None:
                 break
-            if self.analysen.get(i, {}).get('stand') == 'laeuft' or vm.get('arbeit') or not d.schloss.acquire(blocking=False):
+            if self.analysen.get(i, {}).get('stand') == 'laeuft' or vm.get('arbeit') or vm.get('geht') or not d.schloss.acquire(blocking=False):
                 continue
+            fertig = False
             try:
                 p = d.ping(3)
                 if not p:
@@ -4474,31 +4637,37 @@ class Turbo:
                     continue
                 fassung, lz, zustand = p
                 self.tarn_merken(i)
+                if vm.get('wegwerf'):              # ein Lauf aus dem sauberen Stand: Windows ist fertig
+                    vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
+                    continue
                 if fassung < neu:
                     vm['agentversuche'] = vm.get('agentversuche', 0) + 1
-                    if vm['agentversuche'] > 3:     # nimmt die neue Fassung nicht an: nicht ewig weiter schicken, mit dem alten weiter
-                        vm['einrichtung'] = {'phase': 'bereit' if self.sauber_passt(i, vm) else 'fehler', 'laufzeit': lz,
-                                             'text': 'Der Agent in Windows nimmt seine neue Fassung nicht an. Richte die VM neu ein (⋮ → Bearbeiten, oder löschen und neu anlegen).'}
+                    if vm['agentversuche'] > 3:     # nimmt die neue Fassung nicht an: nicht ewig weiter schicken
+                        vm['einrichtung'] = {'phase': 'fehler', 'laufzeit': lz,
+                                             'text': 'Der Agent in Windows nimmt seine neue Fassung nicht an. Richte die VM neu ein (⋮ → Windows neu einrichten).'}
                         continue
                     vm['einrichtung'] = {'phase': 'ausstatten', 'was': 'Agent', 'laufzeit': lz}
-                    self.agent_neu(i, d)
+                    self.agent_neu(i, d, vm)
                     continue
                 if zustand.startswith(('richtet', 'pausiert')):
                     vm['einrichtung'] = {**zustand_lesen(zustand), 'laufzeit': lz}
                     continue
-                if self.sauber_passt(i, vm):
-                    vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
-                elif lz >= TARN_LAUFZEIT:
+                if lz >= TARN_LAUFZEIT:
                     if self.pro_warten(i, vm, d, lz):      # Pro: erst aktiviert, dann der saubere Stand (der bleibt so)
                         continue
-                    self.sauber_aufnehmen(i, vm, d)
-                    vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
+                    self.vorlage_aufnehmen(i, vm, d)
+                    vm['einrichtung'] = {'phase': 'fertig', 'laufzeit': lz}
+                    fertig = True
                 else:
                     vm['einrichtung'] = {'phase': 'wartet', 'laufzeit': lz, 'noch': TARN_LAUFZEIT - lz}
             except OSError as e:
                 vm['einrichtung'] = {'phase': 'fehler', 'text': str(e)[:200]}
             finally:
                 d.schloss.release()
+            if fertig and self.analysen.get(i, {}).get('stand') != 'laeuft':
+                time.sleep(4)                       # die Seite sieht noch "fertig", dann geht sie aus
+                self.wegwerfen(i, vm)
+                return
 
     def maus(self, i, vm, weiter):
         """Waehrend das Programm laeuft (weiter()), bewegt sich die Maus wie von Hand: manche Schadprogramme warten darauf, dass
@@ -4548,14 +4717,15 @@ class Turbo:
             try:
                 fassung, lz, zustand = agent('Wartet auf den Agent in Windows …')
                 if fassung < neu:              # ein aelterer Agent: die neue Fassung hinein, der saubere Stand kommt danach neu
-                    self.agent_neu(i, d)
+                    self.agent_neu(i, d, vm)
                     fassung, lz, zustand = agent('Bringt den Agent in Windows auf den neuen Stand …', 120)
                     if fassung != neu:
                         raise OSError('Der neue Agent meldet sich nicht.')
-                # Windows bekommt noch Programme und Einstellungen (nur einmal): warten, mit Fortschritt. Will man nicht warten (eilig,
-                # Knopf auf der Seite), pausiert das Ausstatten nach dem Programm, das gerade installiert wird (mitten drin abbrechen
-                # ginge schief, und zwei Installationen zugleich laesst Windows Installer nicht zu), und die Probe kommt gleich dran
-                while zustand.startswith(('richtet', 'pausiert')):
+                # Ein Vorlage-Lauf: Windows bekommt noch Programme und Einstellungen (nur einmal): warten, mit Fortschritt. Will man nicht
+                # warten (eilig, Knopf auf der Seite), pausiert das Ausstatten nach dem Programm, das gerade installiert wird (mitten drin
+                # abbrechen ginge schief, und zwei Installationen zugleich laesst Windows Installer nicht zu), und die Probe kommt gleich
+                # dran. Ein Lauf aus dem sauberen Stand wartet auf nichts
+                while zustand.startswith(('richtet', 'pausiert')) and not vm.get('wegwerf'):
                     z = a['fortschritt'] = zustand_lesen(zustand)
                     a['wartet'] = 'ausstatten'
                     if a.get('eilig') and z.get('pause'):
@@ -4564,18 +4734,20 @@ class Turbo:
                     if a.get('eilig') and not a.get('pause_gesagt'):
                         d.senden(b'PAUSE\n')
                         a['pause_gesagt'] = True
-                    nr, noch = f'{z["nr"]} von {z["von"]}, ' if z.get('nr') else '', f', noch etwa {-(-z["rest"] // 60)} min' if z.get('rest') else ''
+                    stueck, noch = f'{z["nr"]} von {z["von"]}, ' if z.get('nr') else '', f', noch etwa {-(-z["rest"] // 60)} min' if z.get('rest') else ''
                     schritt(f'Wartet, bis {z["was"]} fertig installiert ist, dann pausiert das Ausstatten …' if a.get('eilig') else
-                            f'Windows wird noch ausgestattet ({nr}gerade {z["was"]}{noch}) …')
+                            f'Windows wird noch ausgestattet ({stueck}gerade {z["was"]}{noch}) …')
                     time.sleep(4)
                     halt()
                     fassung, lz, zustand = agent(a['schritt'], 600)
                 a.pop('fortschritt', None)
-                if a.get('eilig') and (pausiert or not self.sauber_passt(i, vm)):
+                if vm.get('wegwerf'):          # frisch aus dem sauberen Stand: nichts zurueckzusetzen
+                    pass
+                elif a.get('eilig') and pausiert:
                     schritt('Merkt sich einen vorläufigen sauberen Stand (den richtigen nimmt sie auf, wenn Windows fertig ist) …')
                     a['wartet'] = None
-                    self.sauber_aufnehmen(i, vm, d, vorlaeufig=True)
-                elif not self.sauber_passt(i, vm):
+                    self.vorlage_aufnehmen(i, vm, d, vorlaeufig=True)
+                else:
                     while lz < TARN_LAUFZEIT and not a.get('eilig'):
                         a['wartet'] = 'laufzeit'
                         schritt(f'Windows soll vor dem ersten Lauf {TARN_LAUFZEIT // 60} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): '
@@ -4589,10 +4761,7 @@ class Turbo:
                         schritt('Aktiviert Windows mit deinem Schlüssel …')
                         self.aktivieren(i, d)
                     schritt('Merkt sich den sauberen Stand (nur beim ersten Mal) …')
-                    self.sauber_aufnehmen(i, vm, d, vorlaeufig=lz < TARN_LAUFZEIT)
-                else:
-                    schritt('Setzt Windows auf den sauberen Stand zurück …')
-                    self.sauber_laden(i, vm, d)
+                    self.vorlage_aufnehmen(i, vm, d, vorlaeufig=lz < TARN_LAUFZEIT)
                 a['wartet'] = None
                 if not pausiert:
                     vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
@@ -4621,14 +4790,23 @@ class Turbo:
                         raise OSError('Windows hat das Programm nicht angenommen.')
                 # Jetzt laeuft es. Der Agent meldet live (LIVE), bis die Zeit um ist (AUSWERTEN). Alle 4 s ein Bildschirmfoto, das Netz
                 # aus dem Mitschnitt alle 2 s, die Maus bewegt sich wie von Hand
-                a.update(live=[], rest=sek, laeuft=True, gestartet=time.time())
+                a.update(live=[], rest=sek or -1, laeuft=True, gestartet=time.time())
                 lesen = Mitschnitt(mit)
                 if a.get('maus', True):
                     threading.Thread(target=self.maus, args=(i, vm, lambda: a.get('laeuft')), daemon=True).start()
                 bild = netz = time.time()
-                grenze = time.time() + sek + 180
+                grenze = time.time() + (sek or 0) + 180
                 try:
-                    while (z := d.zeile(0.5)) != b'AUSWERTEN':
+                    while True:
+                        try:
+                            z = d.zeile(0.5)
+                        except OSError:           # die VM ist aus (auf der Seite ausgeschaltet): der Bericht aus der Live-Ansicht
+                            if self.lebt(vm):
+                                raise
+                            a['abbruch'] = a.get('abbruch') or time.time()
+                            break
+                        if z == b'AUSWERTEN':
+                            break
                         if z and z.startswith(b'LIVE '):
                             try:
                                 e = json.loads(z[5:])
@@ -4639,21 +4817,23 @@ class Turbo:
                                 grenze = time.time() + a['rest'] + 180
                                 if 'cpu' in e:        # wie ausgelastet Windows selbst ist (Agent ab Fassung 11)
                                     a['gast'] = {'cpu': e.get('cpu'), 'ram': e.get('ram')}
-                            elif isinstance(e, dict) and len(a['live']) < 30000:
+                            elif isinstance(e, dict) and len(a['live']) < 60000:
                                 if e.get('t') == 'start':   # ob Windows es gestartet hat, und wenn nicht, warum (fuer den Notbericht)
                                     a['start'] = e
                                 a['live'].append(e)
                         elif z and z.startswith(b'FEHLER '):
                             raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
                         jetzt = time.time()
-                        schritt(f'Programm läuft: noch {a["rest"]} s …')
-                        if jetzt >= bild and a['bilder'] < 250:
+                        schritt(f'Programm läuft: noch {a["rest"]} s …' if a['rest'] >= 0 else 'Programm läuft, bis du beendest …')
+                        if jetzt >= bild and a['bilder'] < 400:
                             p = self.foto(i)
                             if p:
                                 with open(os.path.join(ordner, f'bild-{a["bilder"]:03d}.png'), 'wb') as g:
                                     g.write(p)
                                 a['bilder'] += 1
-                            bild = jetzt + 4
+                            # die ersten 2 Minuten alle 4 s, bis zur halben Stunde alle 15 s, danach jede Minute
+                            seit = jetzt - a['gestartet']
+                            bild = jetzt + (4 if seit < 120 else 15 if seit < 1800 else 60)
                         if jetzt >= netz:
                             a['netz'] = lesen.lesen().ergebnis()
                             netz = jetzt + 2
@@ -4666,24 +4846,31 @@ class Turbo:
                     a['laeuft'] = False
                     a['auswertung'] = time.time()
                 schritt('Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …')
-                # Stopp (oder haengt es zu lange): nicht weiter warten, der Bericht kommt aus dem, was die Live-Ansicht schon hat
-                text, ende, bericht = [], time.time() + 900 + sek, None
-                while (z := d.zeile(1)) != b'BERICHT':
-                    if z is not None and z.startswith(b'FEHLER '):
-                        raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
-                    if a.get('abbruch') or time.time() > ende:
-                        bericht = notbericht(a, opt, 'Gestoppt, bevor Windows den Bericht fertig hatte.' if a.get('abbruch') else
-                                             'Windows wurde mit dem Bericht nicht fertig.')
-                        break
-                if bericht is None:
-                    schritt('Holt den Bericht …')
-                    ende = time.time() + 300
-                    while (z := d.zeile(1)) != b'ENDE':
+                # Stopp (oder haengt es zu lange, oder ist die VM aus): nicht weiter warten, der Bericht kommt aus dem, was die
+                # Live-Ansicht schon hat
+                text, ende, bericht = [], time.time() + 900 + min(3600, time.time() - a['gestartet']), None
+                aus = lambda: not self.lebt(vm)
+                try:
+                    while (z := d.zeile(1)) != b'BERICHT':
+                        if z is not None and z.startswith(b'FEHLER '):
+                            raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
                         if a.get('abbruch') or time.time() > ende:
-                            bericht = notbericht(a, opt, 'Gestoppt, bevor der Bericht ganz da war.' if a.get('abbruch') else 'Der Bericht kam nicht ganz an.')
+                            bericht = notbericht(a, opt, 'Gestoppt, bevor Windows den Bericht fertig hatte.' if a.get('abbruch') else
+                                                 'Windows wurde mit dem Bericht nicht fertig.')
                             break
-                        if z is not None:
-                            text.append(z.strip())
+                    if bericht is None:
+                        schritt('Holt den Bericht …')
+                        ende = time.time() + 300
+                        while (z := d.zeile(1)) != b'ENDE':
+                            if a.get('abbruch') or time.time() > ende:
+                                bericht = notbericht(a, opt, 'Gestoppt, bevor der Bericht ganz da war.' if a.get('abbruch') else 'Der Bericht kam nicht ganz an.')
+                                break
+                            if z is not None:
+                                text.append(z.strip())
+                except OSError:
+                    if not aus():
+                        raise
+                    bericht = notbericht(a, opt, 'Die VM wurde ausgeschaltet, bevor der Bericht fertig war.')
                 try:
                     os.remove(mit + '.an')
                 except OSError:
@@ -4714,18 +4901,12 @@ class Turbo:
                     os.remove(mit + '.an')
                 except OSError:
                     pass
-            # Danach wieder sauber: was das Programm angerichtet hat, ist weg
-            try:
-                if self.lebt(vm) and self.sauber_passt(i, vm, vorlaeufig=True):
-                    self.sauber_laden(i, vm, d)
-                    for _ in range(20):          # bis der Agent wieder da ist (er trennt sich vor dem Schnappschuss)
-                        if d.ping(3):
-                            break
-                    if pausiert:                 # im vorlaeufigen Stand wartet das Ausstatten: weiter damit
-                        d.senden(b'WEITER\n')
-                    self.bild_senden(vm, d)
-            except OSError:
-                pass
+        # Danach ist die VM weg: aus, und ihre Wegwerf-Platte geloescht. Was das Programm angerichtet hat, gibt es nicht mehr, der
+        # Bericht, die Bilder und der Mitschnitt bleiben (analysen/ID/NR). Ohne sauberen Stand (er liess sich nicht aufnehmen) bleibt sie an
+        if vm.get('wegwerf') and self.vms.get(i) is vm:
+            a['geloescht'] = True
+            time.sleep(3)                      # die Seite sieht noch "fertig" (und zeigt den Bericht), dann ist ihr Fenster weg
+            self.wegwerfen(i, vm)
 
     def lebt(self, vm):
         if vm.get('lv'):                      # libvirt weiss, ob sie laeuft
@@ -4784,13 +4965,14 @@ class Turbo:
             tot = [i for i, vm in self.vms.items() if not self.lebt(vm)]
             for i in tot:
                 del self.vms[i]
-        for i in tot:                         # ihr Tor-Router hat nichts mehr zu tun
+        for i in tot:                         # ihr Tor-Router hat nichts mehr zu tun, die Platte eines Analyse-Laufs ist weg
             self.tor_stopp(i)
+            self.wegwerf_weg(i)
         isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')),
-                               **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i)} if vm.get('analyse') else {}),
+                               **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i), 'wegwerf': bool(vm.get('wegwerf')), 'geladen': vm.get('geladen')} if vm.get('analyse') else {}),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
@@ -4813,7 +4995,17 @@ class Turbo:
                 'draht': [d.split('-')[1] for d in (os.listdir(w.p('basis')) if w.qemu and os.path.isdir(w.p('basis')) else [])
                           if '-' in d and os.path.exists(w.p('basis', d, 'draht'))],   # Grundplatten, deren dwm die Webseite steuern kann
                 'basen': {n: self.fassung(n) for n in BASEN if self.fassung(n)} if w.qemu else {},
-                'torweg': bool(w.qemu and self.fassung('torweg'))}      # der Tor-Router liegt hier (sonst laden: torweg)
+                'torweg': bool(w.qemu and self.fassung('torweg')),      # der Tor-Router liegt hier (sonst laden: torweg)
+                'vorlagen': self.vorlagen()}                          # Analyse-VMs: gibt es ihren sauberen Stand (dann startet ein Lauf daraus)
+
+    def vorlagen(self):
+        """{id: {bereit (es gibt einen sauberen Stand zum jetzigen Agent), vorlaeufig, zeit}} fuer jede Analyse-VM"""
+        w, out = self.wirt, {}
+        for f in os.listdir(w.ordner) if w.qemu and os.path.isdir(w.ordner) else []:
+            if f.startswith('.') and f.endswith('.tarn'):
+                v = self.vorlage(f[1:-5])
+                out[f[1:-5]] = {'bereit': bool(v) and v.get('agent') == agent_fassung(), 'vorlaeufig': bool(v and v.get('vorlaeufig')), 'zeit': (v or {}).get('zeit', 0)}
+        return out
 
     def start_art(self):
         """Startet die Seite es selbst (Link glappa-hilfe://), startet es mit der Anmeldung, kann sie es beenden (nur vmnetz.py, nicht
@@ -5191,7 +5383,9 @@ class Turbo:
             if nic != 'aus':                    # abgeschottet: an diesen PC und andere VMs kommt sie nicht (FILTER), anonym nur ins Internet,
                 geraete += self.sperre(i, n, hw.get('lan') is not False and not weg, (['10.0.2.4:445'] if smb else []) + ([f'{AGENT_IP}:{AGENT_PORT}'] if agent else []),
                                        ZITTERN if weg else 0)   # und dort mit verwackeltem Takt
-            tor = bool(d.get('tor')) and nic != 'aus' and not weg   # alles ueber ihren Tor-Router (torweg_an), von Anfang an
+            # alles ueber ihren Tor-Router (torweg_an), von Anfang an. Die Analyse-VM schaltet erst im Betrieb um (tor_spaeter): sonst
+            # passte ihr sauberer Stand (stand_kennung) nur zu einer der beiden Arten
+            tor = bool(d.get('tor')) and nic != 'aus' and not weg and not analyse
             if tor:
                 f = self.tor_router(i, n)
                 if f:
@@ -5303,7 +5497,14 @@ class Turbo:
                 argv += ['-drive', f'if=none,id=antwort,media=cdrom,readonly=on,file={cd}', '-device', 'ide-cd,drive=antwort,bus=ide.3']
             elif win and not (analyse and frisch) and os.path.exists(w.p(f'.{i}.antwort.iso')):    # Windows ist installiert: die Antwort-CD (darin das Konto) braucht keiner mehr
                 os.remove(w.p(f'.{i}.antwort.iso'))
-            if lade:                        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
+            # Die Analyse-VM: passt der saubere Stand (vorlage_passt), startet ein Lauf daraus mit eigener Wegwerf-Platte, sonst ein
+            # Vorlage-Lauf (bootet Windows von der Vorlage und nimmt den sauberen Stand neu auf). Einen vorlaeufigen nimmt nur eine Analyse
+            wegwerf = analyse and not frisch and self.vorlage_passt(i, stand_kennung(' '.join(argv)), vorlaeufig=bool(d.get('fuer_analyse')))
+            if analyse and not frisch and not wegwerf:
+                f = self.vorlage_umstellen(i)
+                if f:
+                    return {'fehler': f}
+            if lade and not analyse:        # ein Schnappschuss mit Arbeitsspeicher: sie macht genau dort weiter
                 argv += ['-loadvm', lade]
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
             schluessel = kaefig and self.relais(i, n, [(5900 + n, 'vnc'), (4400 + n, 'qmp'), *[(port, k) for port, k in ((4300 + n, 'draht'), (4200 + n, 'post'))
@@ -5311,11 +5512,21 @@ class Turbo:
                                                        *([(5400 + n, 'analyse')] if agent and kaefig else [])])
             if kaefig and not schluessel:
                 return {'fehler': 'Der Pförtner vor der VM startet nicht (python3 in WSL?).'}
+            if analyse and not frisch:
+                os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
+                self.wegwerf_weg(i)            # Reste eines Laufs, falls der PC dabei ausging
+            if wegwerf:                      # die Platte des Laufs: leer, die Vorlage darunter (nur lesbar), weg nach dem Ausschalten
+                ueber, vorlage = w.q(f'.{i}.lauf', 'wegwerf.qcow2'), w.q(f'{i}.qcow2')
+                r = lauf(w.cmd([w.img, 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', vorlage, ueber]), timeout=60)
+                if r.returncode:
+                    return {'fehler': 'Die Wegwerf-Platte ließ sich nicht anlegen: ' + (r.stderr or r.stdout)[-200:]}
+                argv = [a.replace(f'file={vorlage},', f'file={ueber},', 1) if a.startswith(f'file={vorlage},') else a for a in argv]
+                argv += ['-incoming', 'file:' + w.q(f'.{i}.zustand')]
             p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
-                           'analyse': bool(agent), 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')),
+                           'analyse': bool(agent), 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)
@@ -5323,6 +5534,10 @@ class Turbo:
             if agent:                      # die Analyse-VM: wie weit sie ist, und von selbst bereit (sauberer Stand)
                 if frisch:
                     self.tarn_merken(i)
+                if wegwerf:
+                    threading.Thread(target=self.weiter_nach_laden, args=(i, self.vms[i]), daemon=True).start()
+                if d.get('tor'):
+                    threading.Thread(target=self.tor_spaeter, args=(i, self.vms[i]), daemon=True).start()
                 threading.Thread(target=self.analyse_wache, args=(i, self.vms[i]), daemon=True).start()
             if plan:                       # CPU-Pinning: jeder Kern der VM fest auf einem des PCs, sobald QEMU seine Threads hat
                 threading.Thread(target=self.pinnen, args=(self.vms[i], i, plan), daemon=True).start()
@@ -6111,6 +6326,9 @@ class Turbo:
             return {'ok': 'aus'} if ok or 'not running' in t else {'fehler': t[:300]}      # beim Herunterfahren brauchen lange
         for t in vm.pop('tueren', {}).values():
             t.zu()
+        if vm.get('wegwerf'):                # ein Lauf der Analyse-VM: aus, und seine Platte weg
+            threading.Thread(target=self.wegwerfen, args=(str(d.get('id', '')), vm), daemon=True).start()
+            return {'ok': 'aus'}
         if d.get('hart') or 'schirme' in vm and not vm['sanft']:  # fluechtig: es gibt nichts zu sichern
             self.qmp(vm, 'quit')
         else:
@@ -6150,7 +6368,7 @@ class Turbo:
         shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
         shutil.rmtree(self.wirt.p(f'.{i}.lauf'), ignore_errors=True)     # ihre Sockets (Kaefig)
         for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.relais', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
-                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.tarn',
+                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn',
                   f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
@@ -6930,6 +7148,16 @@ def handle(h, origin, websocket):
             out = {'fehler': 'Falsche Anfrage.'}
     elif was == 'rufliste':
         out = RUF.liste()
+    elif was == 'analysen':                            # die Berichte frueherer Laeufe der Analyse-VM
+        out = TURBO.analysen_liste(frage.get('id', ''))
+    elif was == 'analysedatei':                        # ein Bericht (JSON) oder Mitschnitt (pcap) daraus
+        name = frage.get('datei', '')
+        b = TURBO.analyse_datei(frage.get('id', ''), frage.get('nr', ''), name)
+        if b is None:
+            return kopf(404, 0)
+        kopf(200, len(b), 'application/json' if name.endswith('.json') else 'application/vnd.tcpdump.pcap')
+        h.wfile.write(b)
+        return
     elif was == 'analysebild':
         b = TURBO.analyse_bild(frage.get('id', ''), frage.get('nr', ''), frage.get('n', ''))
         if b is None:

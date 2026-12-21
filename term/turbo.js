@@ -149,7 +149,11 @@ export const kopiert = (id, n) => fetch(base + "ablage?" + new URLSearchParams({
 export const analyseneu = id => schick("analyseneu", { id });
 /* Das Fenster der Analyse-VM ist w x h gross: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst (ab 1280 x 720) */
 export const bildgroesse = (id, w, h) => schick("bildgroesse", { id, w, h });
-export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchParams({ id, ab }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "nichts" }));
+/* keinkontakt: das Hilfsprogramm antwortet gerade nicht (nicht dasselbe wie nichts: dort weiss es nichts von einer Analyse) */
+export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchParams({ id, ab }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "keinkontakt" }));
+/* Was von frueheren Laeufen geblieben ist (die VM selbst ist jeweils weg): die Liste, ein Bericht, der Mitschnitt (pcap) */
+export const analysen = id => fetch(base + "analysen?" + new URLSearchParams({ id }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ fehler: T("Das Hilfsprogramm antwortet nicht.") }));
+export const analysedatei = (id, nr, datei) => fetch(base + "analysedatei?" + new URLSearchParams({ id, nr, datei }), { cache: "no-store" }).then(r => r.ok ? r.blob() : null).catch(() => null);
 /* Waehrend es laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie "Stop" und "Add time" bei any.run */
 export const steuer = (id, was, sekunden) => schick("analysesteuer", { id, was, sekunden });
 /* Ruf von Namen und Adressen, wie die Spalte "Rep" bei any.run (vmturbo.py Ruf): {ruf: {name: {r, warum, cc, asn, org, rang}}, stand}.
