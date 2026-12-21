@@ -229,9 +229,13 @@ if (yearEl) yearEl.textContent = new Date().getFullYear();
 // Ohne eigene Wahl sind sie da, ausser eine Seite sagt <html data-laufschrift="aus"> (das Terminal): dort sind sie
 // erst aus, und man schaltet sie im Fenster "Aussehen" ein (window.glappaLaufschrift). Dort bleibt von einer
 // ausgeblendeten nichts stehen; auf den anderen Seiten ein duenner Streifen, ein Rechtsklick darauf holt sie zurueck.
+// Das Terminal merkt sich seine Wahl getrennt: was man dort aus- oder einschaltet, gilt nur dort, die anderen Seiten
+// teilen sich ihre eigene. (Bis Ende 2026 hiess die gemeinsame "glappaLaufschrift", die behaelt jetzt das Terminal,
+// damit dort alles bleibt, wie es war; die anderen Seiten fangen mit "glappaLaufschriftSeiten" frisch an.)
 // Der Platz, den sie im Body freihielt, wird um ihre Hoehe kleiner, --mq-frei sagt, um wie viel.
 (function () {
-  const KEY = 'glappaLaufschrift', html = document.documentElement, still = html.dataset.laufschrift === 'aus';
+  const html = document.documentElement, still = html.dataset.laufschrift === 'aus';
+  const KEY = still ? 'glappaLaufschrift' : 'glappaLaufschriftSeiten';
   const STREIFEN = still ? 0 : 6;
   const leisten = { oben: document.querySelector('.marquee--top'), unten: document.querySelector('.marquee--bottom') };
   if (!leisten.oben && !leisten.unten) return;

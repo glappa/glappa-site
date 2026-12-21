@@ -727,8 +727,8 @@ Deutsch spricht, sonst Englisch. Gemerkt in `glappaSprache`, umgestellt wird sof
   Namen gehen dort weiter.
 
 Die pinken Laufschriften oben und unten sind im Terminal erst aus. Einschalten: "Aussehen", Anzeige, "Laufschrift oben"
-und "Laufschrift unten". Die Wahl gilt auf allen Seiten (`glappaLaufschrift`, `script.js`), dort geht es auch per
-Rechtsklick auf eine Laufschrift. Ohne eigene Wahl zeigen die anderen Seiten sie weiter.
+und "Laufschrift unten". Die Wahl gilt nur im Terminal (`glappaLaufschrift`, `script.js`): die anderen Seiten zeigen
+sie weiter und merken sich ihre eigene Wahl (`glappaLaufschriftSeiten`, per Rechtsklick auf eine Laufschrift).
 
 ## Server-VM
 
