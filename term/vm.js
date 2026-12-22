@@ -593,7 +593,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 19;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 20;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 19;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -1340,11 +1340,11 @@ async function dateiwarnung(d) {
 	return T("Achtung: Das ist kein Windows-Programm, es beginnt nicht mit „MZ“. Windows wird es nicht starten.")
 		+ (e > 7.9 ? " " + T("Der Inhalt sieht aus wie Zufall: vermutlich verschlüsselt oder beschädigt.") : "");
 }
-/* Klick auf die Karte der Analyse-VM: laeuft sie, ihr Fenster. Ist ihre Vorlage fertig, gleich das Blatt fuer eine Analyse (die VM
- * startet erst mit der Datei). Sonst richtet sie sich ein (ein Vorlage-Lauf: einmal rund 25 min, danach geht sie von selbst aus) */
+/* Klick auf die Karte der Analyse-VM: laeuft sie, ihr Fenster. Ist ihre Vorlage fertig (oder fehlt ihr nur ein neuer Agent: den
+ * bekommt sie am Anfang der Analyse, eine Minute), gleich das Blatt fuer eine Analyse (die VM startet erst mit der Datei). Sonst richtet sie sich ein (ein Vorlage-Lauf: einmal rund 25 min, danach geht sie von selbst aus) */
 function analysekarte(c) {
 	const v = turbo.jetzt?.vorlagen?.[c.id];
-	return on.has(c.id) || !v?.bereit || v.vorlaeufig ? open(c) : analysieren(c);
+	return on.has(c.id) || !(v?.bereit || v?.auffrischen) || v.vorlaeufig ? open(c) : analysieren(c);
 }
 /* Neue Analyse, wie "Deep analysis" bei any.run: links das Programm und wie es startet (Ort, passende Endung, Befehlszeile,
  * Dauer, Netz, Tor), rechts das System (getarnt), mit welchen Rechten, Mausbewegung. Ein Knopf: ist die VM aus, startet sie
@@ -1385,7 +1385,7 @@ function analysieren(x, vorher) {
 	const rechte = wahl([["admin", T("Administrator (die Benutzerkontensteuerung sagt von selbst Ja)")], ["benutzer", T("gewöhnlicher Benutzer, ohne Adminrechte")]], "admin");
 	const [maus, mausL] = haken(true, T("die Maus bewegt sich wie von Hand (manche Schadprogramme warten darauf)"));
 	const v = turbo.jetzt?.vorlagen?.[c.id], e = turbo.jetzt?.laufen?.[c.id]?.einrichtung;
-	const noch = m ? einrichtungstext(e, turbo.jetzt?.platten?.[c.id] || 0, (Date.now() - m.seit) / 1000) : v?.bereit ? "" : T("Windows richtet sich zuerst ein (einmal, rund 25 min)");
+	const noch = m ? einrichtungstext(e, turbo.jetzt?.platten?.[c.id] || 0, (Date.now() - m.seit) / 1000) : v?.bereit ? "" : v?.auffrischen ? T("Windows bekommt zuerst eine neue Fassung des Agents (einmal, etwa eine Minute)") : T("Windows richtet sich zuerst ein (einmal, rund 25 min)");
 	const msg = make("p", "msg", noch ? T("Noch nicht bereit: ") + noch + T(". Du kannst schon starten: die Analyse wartet dann, oder du drückst in der Live-Ansicht „Nicht warten“.") : "");
 	msg.setAttribute("role", "status");
 	const kasten = (titel, ...zeilen) => make("div", "kasten", make("h4", "", titel), ...zeilen);
@@ -1449,6 +1449,21 @@ async function analyseschicken(m, a) {
 /* ── Die Live-Ansicht, wie bei any.run: im Fenster der VM links der Bildschirm (man kann mitklicken), darunter das Netz (HTTP,
  * Verbindungen, DNS, Dateien), rechts das Urteil, das sich mit jedem Fund aendert, die Zeit mit "+60 s" und "Stopp", CPU und RAM
  * und der Baum der Prozesse mit Zaehlern (Dateien, Registry, Netz). Unten der neueste Fund. Am Ende der ganze Bericht. ── */
+/* Die Schritte bis zum Lauf und danach schickt das Hilfsprogramm auf Deutsch (vmturbo.py schritt): hier stehen sie, damit sie auch auf
+ * Englisch gehen. {0}: was darin wechselt. Was hier fehlt, bleibt, wie es kam */
+const SCHRITTE = ["Bereite vor …", "Wartet auf den Agent in Windows …", "Bringt den Agent in Windows auf den neuen Stand …", "Aktiviert Windows mit deinem Schlüssel …",
+	"Merkt sich den sauberen Stand (nur beim ersten Mal) …", "Merkt sich einen vorläufigen sauberen Stand (den richtigen nimmt sie auf, wenn Windows fertig ist) …",
+	"Windows wird noch ausgestattet ({0}) …", "Wartet, bis {0} fertig installiert ist, dann pausiert das Ausstatten …",
+	"Windows soll vor dem ersten Lauf {0} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): noch {1} min …",
+	"Öffnet die Adresse im Browser in Windows …", "Gibt Windows das Programm …", "Gibt Windows das Programm … {0} %",
+	"Programm läuft: noch {0} s …", "Programm läuft, bis du beendest …", "Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …",
+	"Holt den Bericht …", "Wertet den Netzwerkverkehr aus …", "Prüft den Ruf der Namen und Adressen (Whitelist, Sperrlisten, Land) …",
+	"Abgebrochen.", "Windows nimmt die Datei nicht an.", "Windows hat das Programm nicht angenommen.", "Windows konnte das Programm nicht ablegen: {0}"]
+	.map(s => [s, new RegExp("^" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{\d\\\}/g, "(.+)") + "$")]);
+function schritttext(s) {
+	for (const [t, r] of SCHRITTE) { const m = r.exec(s || ""); if (m) return T(t, ...m.slice(1)); }
+	return s || "";
+}
 const LIVESTUFE = { 3: T("Bösartig"), 2: T("Verdächtig"), 1: T("Noch nichts Bösartiges") };
 async function liveansicht(m, name, vorher) {
 	const c = m.c;
@@ -1537,7 +1552,7 @@ async function liveansicht(m, name, vorher) {
 			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256, link: r.link }, ruf: st.rf };
 		const l = verhalten(b), [stufe, wort] = l.length ? urteil(l) : [0, ""];
 		urteilz.className = "liveurteil u" + stufe;
-		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : r.schritt || "";
+		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : schritttext(r.schritt);
 		kopf.lastChild.textContent = (r.link ? T`Link · ${r.einstellungen?.browser || ""}` : `MD5 ${r.md5 || ""}`) + ` · Windows 11 · ${new Date(r.seit * 1000).toLocaleTimeString()}`;
 		/* die Zeit: im Lauf, was noch bleibt; danach, wie lange der Bericht schon entsteht */
 		const ende = r.stand === "fertig" || r.stand === "fehler" || r.stand === "nichts";
@@ -1575,7 +1590,7 @@ async function liveansicht(m, name, vorher) {
 		for (const f of l) if (!st.gesagt.has(f.was + f.beleg)) { st.gesagt.add(f.was + f.beleg); st.neu = f; }
 		if (st.neu) statuszeile.replaceChildren(make("b", "s" + st.neu.stufe, { 3: T("Gefahr"), 2: T("Warnung"), 1: "Info" }[st.neu.stufe]), " " + st.neu.was + (st.neu.beleg ? " · " + kurz(st.neu.beleg).slice(0, 120) : ""));
 		else if (st.los && !st.los.ok) statuszeile.replaceChildren(make("b", "s3", T("Fehler")), " " + T`Windows hat „${name}“ nicht gestartet: ${st.los.fehler || "?"}`);
-		else statuszeile.textContent = r.schritt || "";
+		else statuszeile.textContent = schritttext(r.schritt);
 		zeigfunde.textContent = T`Verhalten ${l.length}`;
 		funde.replaceChildren(...l.map(f => make("li", "s" + f.stufe, make("b", "", { 3: "!!!", 2: "!!", 1: "i" }[f.stufe] + " "), f.was, f.mitre ? make("small", "mitre", " " + f.mitre) : "", f.beleg ? make("small", "beleg", kurz(f.beleg)) : "")));
 		/* der Baum, in zwei Gruppen: vom Programm (es selbst und was es startet), und neue Prozesse von Windows (Dienste, WMI, COM).
@@ -1679,7 +1694,7 @@ async function liveansicht(m, name, vorher) {
 				/* erst, wenn ihr Fenster zu ist: das Ausschalten setzt die Uebersicht zurueck und nahm das Blatt sonst gleich wieder weg */
 				(async () => { for (let k = 0; k < 60 && on.get(c.id) === m; k++) await new Promise(z => setTimeout(z, 500)); bericht(c, r.bericht); })();
 			} else {
-				statuszeile.textContent = T("Die Analyse ging nicht: ") + (r.schritt || "");
+				statuszeile.textContent = T("Die Analyse ging nicht: ") + schritttext(r.schritt);
 				knoepfe.replaceChildren(button(T("Nochmal"), () => analysieren(c, vorher)), button(T("Schließen"), () => m.live?.weg(), "leise"));
 			}
 			return;
@@ -2031,7 +2046,7 @@ async function bericht(x, b) {
 	if (!b) {
 		const r = await turbo.analyse(c.id);
 		b = r.bericht;
-		if (!b) return note(r.stand === "laeuft" ? T("Die Analyse läuft noch: ") + r.schritt : r.stand === "fehler" ? T("Die letzte Analyse ging nicht: ") + r.schritt : T("Noch kein Bericht: erst ein Programm analysieren."));
+		if (!b) return note(r.stand === "laeuft" ? T("Die Analyse läuft noch: ") + schritttext(r.schritt) : r.stand === "fehler" ? T("Die letzte Analyse ging nicht: ") + schritttext(r.schritt) : T("Noch kein Bericht: erst ein Programm analysieren."));
 	}
 	const tabelle = (kopf, zeilen, leer = T("nichts")) => {
 		if (!zeilen.length) return make("p", "", leer);

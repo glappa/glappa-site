@@ -77,7 +77,10 @@ WIN = sys.platform == 'win32'
 #    in C# (Live-Ansicht kommt mit, Bericht in Sekunden), meldet gleich, ob das Programm startete, und wie ausgelastet Windows ist
 # 19 Analyse-VM als Vorlage: jeder Lauf startet aus dem sauberen Stand (Datei, -incoming) mit eigener Wegwerf-Platte und ist nach
 #    dem Ausschalten weg, Laeufe ohne Zeitgrenze, 16 GB, Tor erst im Betrieb, fruehere Berichte und Mitschnitte (analysen, analysedatei)
-WERKZEUGE = 19
+# 20 Grosse Dateien kommen in der Analyse-VM an (Agent 13 schreibt sie gleich auf die Platte), mit Prozent und Stopp; ein neuer Agent
+#    kommt in ihre fertige Vorlage, ohne dass Windows neu startet (vorlage_auffrischen), und die Vorlage gilt auch nach einem Neustart
+#    des PCs noch (takt_angleichen)
+WERKZEUGE = 20
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -424,7 +427,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 12
+$Fassung = 13
 $Ausstattung = 3                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -729,6 +732,23 @@ public class WartungLeitung {
     // Liegt schon etwas an (eine ganze Zeile im Puffer, oder Bytes auf der Leitung)?
     public bool Wartet { get { return Array.IndexOf(puf, (byte)10, a, e - a) >= 0 || tcp.Available > 0; } }
     public void Schreib(string t) { byte[] b = Encoding.UTF8.GetBytes(t + "\n"); s.Write(b, 0, b.Length); s.Flush(); }
+    // Eine Datei (Base64-Zeilen bis ENDE, jede fuer sich lesbar) gleich auf die Platte. Vorher sammelte PowerShell alles und reichte
+    // die Bytes einzeln weiter: rund 54 MB Speicher je MB, ein Installer mit 200 MB kam nie an. null: liegt da, sonst, was schiefging
+    // (gelesen wird trotzdem bis ENDE, sonst kaeme der Rest als Befehle an). IOException: getrennt
+    public string Datei(string pfad) {
+        string fehler = null; System.IO.FileStream f = null;
+        try { f = new System.IO.FileStream(pfad, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.Read, 1 << 20); }
+        catch (Exception x) { fehler = x.Message; }
+        try {
+            for (string z = Zeile(-1); z != "ENDE"; z = Zeile(-1)) {
+                if (fehler != null) continue;
+                try { byte[] b = Convert.FromBase64String(z); f.Write(b, 0, b.Length); } catch (Exception x) { fehler = x.Message; }
+            }
+        } finally {
+            if (f != null) try { f.Dispose(); } catch (Exception x) { if (fehler == null) fehler = x.Message; }
+        }
+        return fehler;
+    }
     public void Zu() { try { tcp.Close(); } catch { } }
 }
 // Die Datei von Process Monitor (CSV, bei einem Browser Hunderttausende Zeilen) auswerten: nur die Zeilen der Prozesse des Programms
@@ -850,10 +870,11 @@ function Trennen {
 }
 function Zeile([string]$t) { $script:L.Schreib($t) }
 function Lies { $script:L.Zeile(-1) }
+# Kleines (Text, der Agent selbst). Das Komma: sonst gibt PowerShell jedes Byte einzeln zurueck. Dateien: WartungLeitung.Datei
 function Base64Lesen {
     $sb = New-Object Text.StringBuilder
     while (($l = Lies) -ne 'ENDE') { [void]$sb.Append($l) }
-    [Convert]::FromBase64String($sb.ToString())
+    , [Convert]::FromBase64String($sb.ToString())
 }
 
 # Wonach ein Programm sucht, an den Pfaden seiner Aufrufe (Process Monitor): Spuren einer VM oder Sandbox, Analysewerkzeuge,
@@ -1377,8 +1398,8 @@ while ($true) {
                 if (-not $name) { $name = 'datei' }
                 $ziel = Join-Path $Proben $name; $n = 1
                 while (Test-Path -LiteralPath $ziel) { $ziel = Join-Path $Proben ('{0} ({1}){2}' -f [IO.Path]::GetFileNameWithoutExtension($name), $n++, [IO.Path]::GetExtension($name)) }
-                $b = Base64Lesen
-                try { [IO.File]::WriteAllBytes($ziel, $b); Zeile ('DA ' + (Split-Path $ziel -Leaf)) } catch { Zeile ('FEHLER ' + ($_.Exception.Message -replace '\s+', ' ')) }
+                $x = $script:L.Datei($ziel)
+                if ($x) { Zeile ('FEHLER ' + ($x -replace '\s+', ' ')) } else { Zeile ('DA ' + (Split-Path $ziel -Leaf)) }
                 continue
             }
             if ($z -like 'PROBE *' -or $z -like 'LINK *') {
@@ -1393,7 +1414,8 @@ while ($true) {
                     $name = [IO.Path]::GetFileName($t[1])
                     $ort = switch ([string]$opt.ort) { 'temp' { $env:TEMP } 'desktop' { [Environment]::GetFolderPath('Desktop') } 'appdata' { $env:APPDATA } default { $Proben } }
                     $pfad = Join-Path $ort $name
-                    [IO.File]::WriteAllBytes($pfad, (Base64Lesen))
+                    $x = $script:L.Datei($pfad)
+                    if ($x) { Zeile ('FEHLER ' + ($x -replace '\s+', ' ')); continue }
                     Unblock-File $pfad -ErrorAction SilentlyContinue
                 }
                 Zeile 'ERHALTEN'
@@ -3565,6 +3587,10 @@ class AgentDraht:
     def zu(self):
         if self.s:
             try:
+                self.s.shutdown(socket.SHUT_RDWR)     # der Leser und ein Sender (datei) in ihren Faeden hoeren damit auf
+            except OSError:
+                pass
+            try:
                 self.s.close()
             except OSError:
                 pass
@@ -3574,6 +3600,43 @@ class AgentDraht:
         self.auf()
         try:
             self.s.sendall(b)
+        except OSError:
+            self.zu()
+            raise
+
+    def datei(self, kopf, daten, halt=None, sag=None, still=120):
+        """Eine Datei an den Agent: kopf (seine Befehlszeile), daten in Base64-Zeilen, dann ENDE. Stueckweise in einem eigenen Faden: so
+        sagt es, wie weit es ist (sag, in Prozent), halt() kann es abbrechen (wirft), und nimmt Windows still Sekunden lang nichts
+        mehr an, ist Schluss. Danach (wirft es) ist die Verbindung zu: der Agent steckt mitten in der Datei"""
+        self.auf()
+        s, stueck, da, fehler = self.s, 3072 * 256, [0], []     # 3072 Bytes sind genau eine Zeile mit 4096 Zeichen
+
+        def sender():
+            try:
+                s.sendall(kopf)
+                for k in range(0, len(daten), stueck):
+                    b = base64.b64encode(daten[k:k + stueck])
+                    s.sendall(b''.join(b[j:j + 4096] + b'\n' for j in range(0, len(b), 4096)))
+                    da[0] = k + stueck
+                s.sendall(b'ENDE\n')
+            except OSError as e:
+                fehler.append(e)
+        f = threading.Thread(target=sender, daemon=True)
+        f.start()
+        stand, seit = 0, time.time()
+        try:
+            while f.is_alive():
+                f.join(0.2)
+                if halt:
+                    halt()
+                if da[0] != stand:
+                    stand, seit = da[0], time.time()
+                    if sag:
+                        sag(min(100, stand * 100 // len(daten)))
+                elif time.time() - seit > still:
+                    raise OSError('Windows nimmt die Datei nicht an.')
+            if fehler:
+                raise fehler[0]
         except OSError:
             self.zu()
             raise
@@ -4442,12 +4505,14 @@ class Turbo:
         vm = self.vms.get(i)
         if n > 256 << 20:
             return {'fehler': 'Höchstens 256 MB.'}
-        daten = b''
-        while len(daten) < n:
-            b = h.rfile.read(min(n - len(daten), 1 << 20))
+        teile, rest = [], n
+        while rest > 0:
+            b = h.rfile.read(min(rest, 1 << 20))
             if not b:
                 return {'fehler': 'Die Datei kam nicht ganz an.'}
-            daten += b
+            teile.append(b)
+            rest -= len(b)
+        daten = b''.join(teile)
         if not vm or not vm.get('analyse'):
             return {'fehler': 'Die Analyse-VM ist aus.'}
         if self.analysen.get(i, {}).get('stand') == 'laeuft':
@@ -4497,6 +4562,28 @@ class Turbo:
         den dieses Hilfsprogramm kennt. Ein vorlaeufiger (aufgenommen, bevor Windows fertig war) nur mit vorlaeufig"""
         v = self.vorlage(i)
         return bool(v) and v.get('sig') == sig and v.get('agent') == agent_fassung() and (vorlaeufig or not v.get('vorlaeufig'))
+
+    def takt_angleichen(self, i, argv, tsc):
+        """argv mit dem Takt der TSC (tsc_hz), den der saubere Stand hat. Der PC misst ihn bei jedem Start neu, und es kommt fast nie
+        genau dasselbe heraus (3417,599 MHz, dann 3417,600): damit passte der Stand nach jedem Neustart des PCs nicht mehr, und Windows
+        lief sich wieder eine Viertelstunde warm. Passt alles andere, gilt der Takt von damals (KVM gleicht bis 250 ppm aus, das hier sind
+        hoechstens 15). tsc: der Takt in argv, in Hz"""
+        soll = (self.vorlage(i) or {}).get('sig')
+        for k in sorted(range(-50, 51), key=abs) if soll and tsc else ():       # KVM rechnet in kHz
+            neu = [a.replace(f'tsc-frequency={tsc}', f'tsc-frequency={tsc + k * 1000}') for a in argv]
+            if stand_kennung(' '.join(neu)) == soll:
+                return neu
+        return argv
+
+    def vorlage_auffrischen(self, i, sig):
+        """Passt am sauberen Stand nur der Agent nicht mehr (das Hilfsprogramm bringt einen neueren mit)? Dann muss Windows nicht neu
+        starten und wieder TARN_LAUFZEIT lang laufen: ein Vorlage-Lauf macht im alten Stand weiter, bekommt den neuen Agent und nimmt den
+        Stand gleich neu auf. Er schreibt dabei auf die Vorlage: ab jetzt passt der alte Stand nicht mehr zur Platte (.ID.sauber weg)"""
+        v = self.vorlage(i)
+        if not v or v.get('sig') != sig or v.get('vorlaeufig') or not v.get('agent') or v['agent'] >= agent_fassung():
+            return False
+        os.remove(self.wirt.p(f'.{i}.sauber'))
+        return True
 
     def vorlage_umstellen(self, i):
         """Vor dem ersten Vorlage-Lauf einer Analyse-VM von vor Hilfsprogramm 19: ihre Platte geht auf den alten Schnappschuss "sauber"
@@ -4781,11 +4868,12 @@ class Turbo:
                     d.senden(f'LINK {sek} {o64}\n'.encode())
                 else:
                     schritt('Gibt Windows das Programm …')
-                    b64 = base64.b64encode(daten)
-                    d.senden(f'PROBE {name} {sek} {o64}\n'.encode() + b''.join(b64[k:k + 4096] + b'\n' for k in range(0, len(b64), 4096)) + b'ENDE\n')
-                ende = time.time() + 300 + len(daten) / 2e6
+                    d.datei(f'PROBE {name} {sek} {o64}\n'.encode(), daten, halt, lambda p: schritt(f'Gibt Windows das Programm … {p} %'))
+                ende = time.time() + 120 + len(daten) / 2e6
                 while (z := d.zeile(1)) != b'ERHALTEN':
                     halt()
+                    if z and z.startswith(b'FEHLER '):       # etwa: die Platte ist voll
+                        raise OSError('Windows konnte das Programm nicht ablegen: ' + z[7:].decode('utf-8', 'replace'))
                     if time.time() > ende:
                         raise OSError('Windows hat das Programm nicht angenommen.')
                 # Jetzt laeuft es. Der Agent meldet live (LIVE), bis die Zeit um ist (AUSWERTEN). Alle 4 s ein Bildschirmfoto, das Netz
@@ -4999,12 +5087,14 @@ class Turbo:
                 'vorlagen': self.vorlagen()}                          # Analyse-VMs: gibt es ihren sauberen Stand (dann startet ein Lauf daraus)
 
     def vorlagen(self):
-        """{id: {bereit (es gibt einen sauberen Stand zum jetzigen Agent), vorlaeufig, zeit}} fuer jede Analyse-VM"""
+        """{id: {bereit (es gibt einen sauberen Stand zum jetzigen Agent), auffrischen (nur der Agent ist aelter: vorlage_auffrischen),
+        vorlaeufig, zeit}} fuer jede Analyse-VM"""
         w, out = self.wirt, {}
         for f in os.listdir(w.ordner) if w.qemu and os.path.isdir(w.ordner) else []:
             if f.startswith('.') and f.endswith('.tarn'):
                 v = self.vorlage(f[1:-5])
-                out[f[1:-5]] = {'bereit': bool(v) and v.get('agent') == agent_fassung(), 'vorlaeufig': bool(v and v.get('vorlaeufig')), 'zeit': (v or {}).get('zeit', 0)}
+                out[f[1:-5]] = {'bereit': bool(v) and v.get('agent') == agent_fassung(), 'vorlaeufig': bool(v and v.get('vorlaeufig')), 'zeit': (v or {}).get('zeit', 0),
+                                'auffrischen': bool(v and not v.get('vorlaeufig') and v.get('agent') and v['agent'] < agent_fassung())}
         return out
 
     def start_art(self):
@@ -5499,8 +5589,11 @@ class Turbo:
                 os.remove(w.p(f'.{i}.antwort.iso'))
             # Die Analyse-VM: passt der saubere Stand (vorlage_passt), startet ein Lauf daraus mit eigener Wegwerf-Platte, sonst ein
             # Vorlage-Lauf (bootet Windows von der Vorlage und nimmt den sauberen Stand neu auf). Einen vorlaeufigen nimmt nur eine Analyse
+            if analyse and not frisch and w.accel == 'kvm':
+                argv = self.takt_angleichen(i, argv, tsc)
             wegwerf = analyse and not frisch and self.vorlage_passt(i, stand_kennung(' '.join(argv)), vorlaeufig=bool(d.get('fuer_analyse')))
-            if analyse and not frisch and not wegwerf:
+            weiter = analyse and not frisch and not wegwerf and self.vorlage_auffrischen(i, stand_kennung(' '.join(argv)))
+            if analyse and not frisch and not wegwerf and not weiter:
                 f = self.vorlage_umstellen(i)
                 if f:
                     return {'fehler': f}
@@ -5521,6 +5614,7 @@ class Turbo:
                 if r.returncode:
                     return {'fehler': 'Die Wegwerf-Platte ließ sich nicht anlegen: ' + (r.stderr or r.stdout)[-200:]}
                 argv = [a.replace(f'file={vorlage},', f'file={ueber},', 1) if a.startswith(f'file={vorlage},') else a for a in argv]
+            if wegwerf or weiter:
                 argv += ['-incoming', 'file:' + w.q(f'.{i}.zustand')]
             p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
@@ -5534,7 +5628,7 @@ class Turbo:
             if agent:                      # die Analyse-VM: wie weit sie ist, und von selbst bereit (sauberer Stand)
                 if frisch:
                     self.tarn_merken(i)
-                if wegwerf:
+                if wegwerf or weiter:
                     threading.Thread(target=self.weiter_nach_laden, args=(i, self.vms[i]), daemon=True).start()
                 if d.get('tor'):
                     threading.Thread(target=self.tor_spaeter, args=(i, self.vms[i]), daemon=True).start()
@@ -6431,8 +6525,7 @@ class Turbo:
                 if dr.ping(3):
                     daten = bytearray()
                     rumpf(daten.extend)
-                    b64 = base64.b64encode(bytes(daten))
-                    dr.senden(f'DATEI {name}\n'.encode() + b''.join(b64[k:k + 4096] + b'\n' for k in range(0, len(b64), 4096)) + b'ENDE\n')
+                    dr.datei(f'DATEI {name}\n'.encode(), daten)
                     ende = time.time() + 60 + n / 2e6
                     while (rest := ende - time.time()) > 0:
                         z = dr.zeile(rest)
