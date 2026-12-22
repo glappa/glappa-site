@@ -80,7 +80,10 @@ WIN = sys.platform == 'win32'
 # 20 Grosse Dateien kommen in der Analyse-VM an (Agent 13 schreibt sie gleich auf die Platte), mit Prozent und Stopp; ein neuer Agent
 #    kommt in ihre fertige Vorlage, ohne dass Windows neu startet (vorlage_auffrischen), und die Vorlage gilt auch nach einem Neustart
 #    des PCs noch (takt_angleichen)
-WERKZEUGE = 20
+# 21 Fenster "Neue Analyse" wie bei any.run: ein Weg ins Netz je Lauf (WEGE, weg_setzen: Tor mit Land, eigener Proxy, eigenes VPN,
+#    vorgetaeuschtes Netz, HTTPS mitlesen; dafuer der neue Router _docker/glappa-torweg), Agent 17 (Region, Benutzerkontensteuerung,
+#    klickt sich durch Assistenten, was installiert ist), Berichte mit Ablaufdatum, Quelle verbergen
+WERKZEUGE = 21
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -92,8 +95,9 @@ ZITTERN = 50                            # ms, so lange haelt der Filter jedes Pa
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
 FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4778a1650ef02bada40bbdb42', 418),
           'privat64': ('caddf3b2967b', '256b9ae7a249f4925cf562b6a6996fe4e915f9182003f14c19a92df2cff7d3c1', 444),
-          # der Tor-Router der VMs (_docker/glappa-torweg, torweg_an): 26 MB, kommt erst, wenn eine VM ueber Tor soll
-          'torweg': ('028fa1b701d7', '31940075aa87480a3370321469d47c8c384a4a3ee312cbf23fa49f72d8c7c22c', 25),
+          # der Router der VMs (_docker/glappa-torweg, torweg_an): 28 MB, kommt erst, wenn eine VM ueber Tor soll oder eine Analyse einen
+          # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
+          'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
@@ -406,12 +410,15 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # der VM (guestfwd), es kommt beim Hilfsprogramm an. Zeilenweise:
 #   herein: PING | ZEIT <unix> | TRENNEN (zumachen, nach 4 s wieder verbinden: gleich nimmt QEMU den sauberen Stand auf)
 #           PROBE <name> <sekunden> [<Einstellungen: JSON in Base64>], dann die Datei in Base64-Zeilen, dann ENDE
-#             Einstellungen: ort (downloads, temp, desktop, appdata), befehl (Argumente), rechte (admin, benutzer)
+#             Einstellungen: ort (downloads, temp, desktop, appdata, benutzer, dokumente, windows, c), befehl (Argumente), rechte (admin,
+#             benutzer), uac (ja: sagt von selbst Ja, nein: fragt), region (de-DE, en-US ...), klick (ja: klickt sich durch
+#             Assistenten), ca (Zertifikat des Routers, der HTTPS mitliest)
 #           LINK <sekunden> <Einstellungen>: statt einer Datei eine Adresse im Browser der VM (link, browser: chrome, edge, firefox)
 #           waehrend es laeuft: STOPP (gleich auswerten) | MEHR <sekunden> (laenger laufen lassen)
 #           AGENT, dann eine neue Fassung dieses Skripts in Base64-Zeilen, dann ENDE: er ersetzt sich und startet neu
 #           ABLAGE, dann Text in Base64-Zeilen, dann ENDE: in die Zwischenablage von Windows (vom PC eingefuegt)
 #           DATEI <name>, dann die Datei in Base64-Zeilen, dann ENDE: nach Downloads (vom PC hineingezogen)
+#           SOFT: was installiert ist (Programme, Updates, Werkzeuge). Antwort: SOFT <JSON in Base64>
 #   hinaus: BEREIT <fassung> <laufzeit s> <zustand> | PONG <fassung> <laufzeit s> <zustand> | ERHALTEN | DA <name> | FEHLER <text>
 #             zustand: bereit, oder richtet:<was> (Ausstatten laeuft noch: Programme, Einstellungen; dann kein sauberer Stand)
 #           LIVE <JSON>: was gerade passiert (wie any.run: neue Prozesse, ihre Dateien, Registry, Netz, DNS, Eingriffe; Zaehler
@@ -427,7 +434,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 13
+$Fassung = 18
 $Ausstattung = 3                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -436,6 +443,17 @@ New-Item -ItemType Directory -Force -Path $Proben | Out-Null
 Add-Type -ReferencedAssemblies System.Core -TypeDefinition @"
 using System; using System.Text; using System.Runtime.InteropServices; using System.Collections; using System.Collections.Generic;
 public static class WartungHilfe {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string id, uint art);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfo(uint was, uint a, ref IntPtr b, uint c);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    // Die Tastatur fuer alles, was ab jetzt startet, und fuer die offenen Fenster (Region)
+    public static bool Tastatur(string id) {
+        IntPtr h = LoadKeyboardLayout(id, 1);
+        if (h == IntPtr.Zero) return false;
+        bool ok = SystemParametersInfo(0x5A, 0, ref h, 2);
+        PostMessage((IntPtr)0xffff, 0x50, IntPtr.Zero, h);
+        return ok;
+    }
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr CreateDesktop(string name, IntPtr dev, IntPtr devmode, uint flags, uint access, IntPtr sa);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -548,7 +566,7 @@ public static class WartungSy {
         var r = e as System.Diagnostics.Eventing.Reader.EventLogRecord;
         if (r != null) {
             var v = r.GetPropertyValues(Sel);
-            for (int k = 0; k < Namen.Length && k < v.Count; k++) { string t = Text(Namen[k], v[k]); if (t != null) h[Namen[k]] = t; }
+            for (int k = 0; k < Namen.Length && k < v.Count; k++) { string t = Text(Namen[k], v[k]); if (t != null && t != "-") h[Namen[k]] = t; }     // "-": so schreibt Sysmon "nichts"
         }
         return h;
     }
@@ -593,6 +611,7 @@ public class WartungLive {
     // Protokoll (1 GB), am Ende waere der Anfang weg
     readonly ArrayList behalten = new ArrayList(); readonly System.Collections.Specialized.OrderedDictionary arten = new System.Collections.Specialized.OrderedDictionary();
     readonly Dictionary<string, bool> alleneu = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); int alle;
+    readonly Dictionary<string, string> vonpid = new Dictionary<string, string>();     // Prozessnummer -> Kennung (ProcessGuid) aus seinem Start
     public Hashtable Daten() { var h = new Hashtable(); h["ereignisse"] = behalten; h["arten"] = arten; h["zahl"] = alle; return h; }
     readonly System.Threading.Thread faden;
     public int Gelesen, Fehler;
@@ -652,6 +671,11 @@ public class WartungLive {
         var f = WartungSy.Felder(e); int id = e.Id;
         string g = WartungSy.S(f, "ProcessGuid"), zeit = (string)f["zeit"];
         Func<string, string> F = feld => WartungSy.S(f, feld);
+        // Netz und DNS tragen eine andere Kennung als der Start desselben Prozesses, sobald die Uhr gestellt wurde (nach jedem Aufwachen
+        // aus dem sauberen Stand): dann zaehlte das Netz des Programms zu Windows. Darum hier ueber die Prozessnummer zuordnen
+        string pnr = F("ProcessId"), rg;
+        if (id == 1 && g != null && pnr != null) vonpid[pnr] = g;
+        else if ((id == 3 || id == 22) && pnr != null && (g == null || !alleneu.ContainsKey(g)) && vonpid.TryGetValue(pnr, out rg)) f["ProcessGuid"] = g = rg;
         alle++; string ak = id.ToString(); arten[ak] = (arten.Contains(ak) ? (int)arten[ak] : 0) + 1;
         if (id == 1 && g != null) alleneu[g] = true;
         string sg0 = F("SourceProcessGuid");
@@ -922,9 +946,181 @@ function Browser([string]$wahl) {
     if (Test-Path $pfad) { $pfad } else { $edge }
 }
 
+# Region, Uhr und Tastatur wie in einem anderen Land: Schadprogramme sehen dort nach und lassen manche Laender in Ruhe. Gilt fuer alles,
+# was ab jetzt startet. Die Sprache der Fenster von Windows bleibt (dafuer braeuchte es ein Sprachpaket und eine neue Anmeldung).
+# GeoId, Zeitzone, Tastatur
+$Regionen = @{
+    'de-DE' = 94, 'W. Europe Standard Time', '00000407'; 'de-AT' = 14, 'W. Europe Standard Time', '00000407'; 'de-CH' = 223, 'W. Europe Standard Time', '00000807'
+    'en-US' = 244, 'Eastern Standard Time', '00000409'; 'en-GB' = 242, 'GMT Standard Time', '00000809'; 'fr-FR' = 84, 'Romance Standard Time', '0000040c'
+    'es-ES' = 217, 'Romance Standard Time', '0000040a'; 'it-IT' = 118, 'W. Europe Standard Time', '00000410'; 'nl-NL' = 176, 'W. Europe Standard Time', '00020409'
+    'pl-PL' = 191, 'Central European Standard Time', '00000415'; 'pt-BR' = 32, 'E. South America Standard Time', '00000416'; 'tr-TR' = 235, 'Turkey Standard Time', '0000041f'
+    'uk-UA' = 241, 'FLE Standard Time', '00020422'; 'ru-RU' = 203, 'Russian Standard Time', '00000419'; 'ja-JP' = 122, 'Tokyo Standard Time', '00000411'
+    'ko-KR' = 134, 'Korea Standard Time', '00000412'; 'zh-CN' = 45, 'China Standard Time', '00000804'; 'ar-SA' = 205, 'Arab Standard Time', '00000401'
+    'hi-IN' = 113, 'India Standard Time', '00010439'
+}
+function Region([string]$k) {
+    $x = $Regionen[$k]
+    if (-not $x -or $k -eq (Get-Culture).Name) { return }
+    try { Set-Culture $k; Set-WinHomeLocation -GeoId $x[0]; Set-TimeZone -Id $x[1]; [TimeZoneInfo]::ClearCachedData() } catch { }
+    Reg 'HKCU:\Keyboard Layout\Preload' '1' $x[2] 'String'
+    try { [void][WartungHilfe]::Tastatur($x[2]) } catch { }
+}
+# Das Zertifikat des Routers, der fuer diesen einen Lauf HTTPS mitliest: Windows, Chrome, Edge und Firefox glauben ihm dann
+function Zertifikat([string]$b64) {
+    $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, [Convert]::FromBase64String($b64))
+    $s = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+    $s.Open('ReadWrite'); $s.Add($c); $s.Close()
+}
+# Von selbst durch Assistenten klicken (wie "Automated Interactivity" bei any.run, hier nach festen Regeln): in jedem Fenster, das nach
+# dem Start aufging, erst "Ich stimme zu" ankreuzen, dann den Knopf, der weiterfuehrt (Weiter, Installieren, Ja, OK ...). Nie: Abbrechen,
+# Zurueck, Schliessen, nichts in Webseiten. Selbst gezeichnete Knoepfe, die Windows nicht als solche meldet, sieht es nicht.
+# Der C#-Teil wird erst uebersetzt, wenn ihn ein Lauf braucht
+$KlickCode = @"
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions; using System.Threading;
+using System.Windows.Automation;
+public class WartungKlick {
+    delegate bool Je(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Je f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    static readonly Regex Zu = new Regex(@"\b(i (have read and )?(agree|accept)|accept the|agree to|akzeptier|stimme\b.*\bzu|einverstanden|zustimm)", RegexOptions.IgnoreCase);
+    static readonly Regex Nicht = new Regex(@"\b(not|don.t|nicht|decline|ablehnen|keine)\b", RegexOptions.IgnoreCase);
+    static readonly Regex[] Rang = {
+        new Regex(@"^(i agree|i accept|agree|accept( all)?|zustimmen|annehmen|(alle )?akzeptieren|ich stimme zu|ich akzeptiere)\b", RegexOptions.IgnoreCase),
+        new Regex(@"^(install( now)?|(jetzt )?installieren|extract|entpacken|unzip|update|aktualisieren|upgrade)\b", RegexOptions.IgnoreCase),
+        new Regex(@"^(next|weiter|continue|fortfahren|fortsetzen|proceed)\b", RegexOptions.IgnoreCase),
+        new Regex(@"^(enable (content|editing|macros)|(inhalt|bearbeitung|makros) aktivieren)", RegexOptions.IgnoreCase),
+        new Regex(@"^(yes|ja|allow|zulassen|run( anyway)?|(trotzdem )?ausf\u00fchren|open|\u00f6ffnen|start|starten|launch|ok)$", RegexOptions.IgnoreCase),
+        new Regex(@"^(finish|fertig( ?stellen)?|done)$", RegexOptions.IgnoreCase) };
+    static readonly HashSet<string> Fremd = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "explorer", "searchhost", "startmenuexperiencehost", "shellexperiencehost", "textinputhost",
+        "applicationframehost", "systemsettings", "lockapp", "widgets", "chrome", "msedge", "firefox", "msedgewebview2", "pmlog", "powershell", "conhost", "dwm", "taskmgr", "securityhealthsystray" };
+    readonly DateTime seit; readonly Dictionary<int, string> wer = new Dictionary<int, string>(); readonly Dictionary<string, int> schon = new Dictionary<string, int>();
+    readonly Queue<string[]> neu = new Queue<string[]>(); volatile bool aus; readonly CacheRequest cr = new CacheRequest();
+    public string Fehler = "";
+    public WartungKlick(DateTime ab) {
+        seit = ab;
+        foreach (AutomationProperty p in new[] { AutomationElement.NameProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty, AutomationElement.ControlTypeProperty,
+            AutomationElement.AutomationIdProperty, AutomationElement.NativeWindowHandleProperty }) cr.Add(p);
+        var t = new Thread(Lauf); t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start();
+    }
+    public void Aus() { aus = true; }
+    public string[][] Holen() { lock (neu) { var l = neu.ToArray(); neu.Clear(); return l; } }
+    void Lauf() {
+        while (!aus) {
+            try { Runde(); } catch (Exception e) { Fehler = e.Message; }
+            for (int k = 0; k < 12 && !aus; k++) Thread.Sleep(100);
+        }
+    }
+    string Wer(int pid) {
+        string n;
+        if (wer.TryGetValue(pid, out n)) return n;
+        n = "";
+        try { using (var p = Process.GetProcessById(pid)) if (p.StartTime >= seit && !Fremd.Contains(p.ProcessName)) n = p.ProcessName; } catch (Exception) { }
+        return wer[pid] = n;
+    }
+    void Runde() {
+        var l = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h, IntPtr x) { if (IsWindowVisible(h)) l.Add(h); return true; }, IntPtr.Zero);
+        foreach (IntPtr h in l) {
+            if (aus) return;
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            string prozess = Wer((int)pid);
+            if (prozess.Length == 0) continue;
+            var sb = new StringBuilder(300); GetWindowText(h, sb, 300);
+            try { Fenster(h, (int)pid, prozess, sb.ToString()); } catch (Exception e) { Fehler = e.Message; }
+        }
+    }
+    void Fenster(IntPtr h, int pid, string prozess, string titel) {
+        AutomationElementCollection alle;
+        using (cr.Activate()) alle = AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton)));
+        var bild = new StringBuilder(titel); int n = 0;
+        foreach (AutomationElement e in alle) if (n++ < 60) bild.Append('|').Append(e.Cached.Name).Append(e.Cached.IsEnabled ? '+' : '-');
+        AutomationElement best = null; int rang = 99; string bname = "";
+        n = 0;
+        foreach (AutomationElement e in alle) {
+            if (n++ > 200) break;
+            if (!e.Cached.IsEnabled || e.Cached.IsOffscreen) continue;
+            string name = (e.Cached.Name ?? "").Replace("&", "").Trim(' ', '>', '<', '.', '\u2026', '\u00bb', '\u203a');
+            if (name.Length == 0 || name.Length > 200) continue;
+            if (e.Cached.ControlType == ControlType.Button) {
+                string id = e.Cached.AutomationId;
+                if (id == "Close" || id == "Minimize" || id == "Maximize" || name.Length > 40) continue;
+                for (int k = 0; k < Rang.Length && k < rang; k++) if (Rang[k].IsMatch(name)) { best = e; rang = k; bname = name; }
+            } else if (Zu.IsMatch(name) && !Nicht.IsMatch(name)) {
+                object p;
+                if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { if (((SelectionItemPattern)p).Current.IsSelected) continue; }
+                else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) { if (((TogglePattern)p).Current.ToggleState == ToggleState.On) continue; }
+                else continue;
+                if (!Noch(h + "/" + name + "/" + titel)) continue;
+                object q = p;
+                Tun(delegate { var a = q as SelectionItemPattern; if (a != null) a.Select(); else ((TogglePattern)q).Toggle(); });
+                Merk(prozess, pid, titel, name);
+                return;                                     // der Knopf danach geht vielleicht erst jetzt: naechste Runde
+            }
+        }
+        if (best == null || !Noch(h + "/" + bname + "/" + bild)) return;
+        object ip; IntPtr griff = (IntPtr)best.Cached.NativeWindowHandle;
+        if (best.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) Tun(delegate { ((InvokePattern)ip).Invoke(); });
+        else if (griff != IntPtr.Zero) PostMessage(griff, 0xF5, IntPtr.Zero, IntPtr.Zero);
+        else return;
+        Merk(prozess, pid, titel, bname);
+        Thread.Sleep(400);
+    }
+    // derselbe Knopf im selben Zustand des Fensters hoechstens zweimal: ein Assistent, der stehen bleibt, bekommt keine Klickflut
+    bool Noch(string k) { int n; schon.TryGetValue(k, out n); schon[k] = n + 1; return n < 2; }
+    // ein Klick kann haengen, solange das Programm dahinter arbeitet: hoechstens 3 s warten
+    static void Tun(ThreadStart f) { var t = new Thread(delegate() { try { f(); } catch (Exception) { } }); t.IsBackground = true; t.Start(); t.Join(3000); }
+    void Merk(string prozess, int pid, string titel, string knopf) {
+        lock (neu) neu.Enqueue(new[] { DateTime.UtcNow.ToString("o"), prozess + ".exe", pid.ToString(), titel, knopf });
+    }
+}
+"@
+function Klicker([DateTime]$ab) {
+    try {
+        if (-not ('WartungKlick' -as [type])) {
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+            Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase, System.Core -TypeDefinition $KlickCode
+        }
+        [WartungKlick]::new($ab)
+    } catch { Senden ('LIVE ' + (Json @{ t = 'kf'; fehler = ($_.Exception.Message -replace '\s+', ' ') })); $null }
+}
+# Was installiert ist, fuer das Fenster "Neue Analyse" (Programme, Updates, Werkzeuge)
+function Software {
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $net = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Version
+    $werk = @(foreach ($d in 'DiagMon.exe', 'pmlog.exe') { $v = (Get-Item "$Ordner\$d" -ErrorAction SilentlyContinue).VersionInfo; if ($v) { [ordered]@{ name = @{ 'DiagMon.exe' = 'Sysmon'; 'pmlog.exe' = 'Process Monitor' }[$d]; version = ([string]$v.FileVersion).Trim() } } })
+    $werk += [ordered]@{ name = 'PowerShell'; version = [string]$PSVersionTable.PSVersion }, [ordered]@{ name = '.NET Framework'; version = [string]$net }, [ordered]@{ name = 'Agent'; version = [string]$Fassung }
+    [ordered]@{
+        windows = "$((Get-CimInstance Win32_OperatingSystem).Caption) $($cv.DisplayVersion)"; bau = "$($cv.CurrentBuild).$($cv.UBR)"; sprache = (Get-UICulture).Name; region = (Get-Culture).Name
+        programme = @(Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } | Sort-Object DisplayName -Unique |
+            ForEach-Object { [ordered]@{ name = [string]$_.DisplayName; version = [string]$_.DisplayVersion } })
+        updates = @(Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue | Sort-Object HotFixID | ForEach-Object { [ordered]@{ name = [string]$_.HotFixID; version = [string]$_.Description } })
+        werkzeuge = $werk
+    }
+}
+# Etwas starten, wie ein Mensch es doppelklickt: der Explorer oeffnet eine Verknuepfung darauf, und der laeuft gewoehnlich, ohne
+# Adminrechte. Will das Programm mehr, fragt die Benutzerkontensteuerung (oder sagt von selbst Ja, opt.uac). Liefert den Prozess, wenn
+# er zu finden ist
+function MitExplorer([string]$ziel, [string]$arg, [string]$ort) {
+    $t0 = (Get-Date).AddSeconds(-1); $lnk = "$env:TEMP\$([IO.Path]::GetRandomFileName()).lnk"
+    $v = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk); $v.TargetPath = $ziel; $v.Arguments = $arg; $v.WorkingDirectory = $ort; $v.Save()
+    Start-Process explorer.exe -ArgumentList "`"$lnk`"" -ErrorAction Stop
+    $name = [IO.Path]::GetFileNameWithoutExtension($ziel); $p = $null
+    for ($n = 0; $n -lt 16 -and -not $p; $n++) {
+        Start-Sleep -Milliseconds 500
+        $p = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 -and $_.Path -eq $ziel } catch { $false } } | Select-Object -First 1
+    }
+    Remove-Item $lnk -ErrorAction SilentlyContinue
+    $script:UeberExplorer = $true
+    $p
+}
 # Das Programm starten, wie eingestellt: mit Administratorrechten (wie nach "Ja" in der Benutzerkontensteuerung) oder als
-# gewoehnlicher Benutzer. Eine DLL ueber rundll32 (ohne Befehl die erste Funktion), Dokumente mit ihrem Programm ($Oeffner),
-# alles andere wie ein Doppelklick. Eine Adresse (opt.link): im Browser, wie ein Mensch ihn oeffnet (ohne Adminrechte: die
+# gewoehnlicher Benutzer (MitExplorer). Eine DLL ueber rundll32 (ohne Befehl die erste Funktion), .ps1 mit PowerShell, Dokumente mit ihrem Programm
+# ($Oeffner), alles andere wie ein Doppelklick. Eine Adresse (opt.link): im Browser, wie ein Mensch ihn oeffnet (ohne Adminrechte: die
 # Verknuepfung oeffnet der Explorer, der gewoehnlich laeuft)
 function Starten([string]$probe, $opt) {
     $arg = [string]$opt.befehl
@@ -945,22 +1141,26 @@ function Starten([string]$probe, $opt) {
     }
     foreach ($o in $Oeffner.Keys) {
         if ((" $($Oeffner[$o]) ").Contains(" $endung ") -and (Test-Path $o)) {
-            if ($opt.rechte -eq 'benutzer') { return Start-Process runas.exe -ArgumentList '/trustlevel:0x20000', ("`"\`"$o\`" \`"$probe\`"`"") -PassThru -ErrorAction Stop }
+            if ($opt.rechte -eq 'benutzer') { return MitExplorer $o "`"$probe`"" (Split-Path $probe) }
             return Start-Process -FilePath $o -ArgumentList "`"$probe`"" -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop
         }
     }
-    if ($endung -eq '.dll') { return Start-Process rundll32.exe -ArgumentList ("`"$probe`"," + $(if ($arg) { $arg } else { '#1' })) -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop }
-    if ($opt.rechte -eq 'benutzer') {
-        if ($endung -in '.exe', '.com', '.scr') { return Start-Process runas.exe -ArgumentList '/trustlevel:0x20000', ("`"\`"$probe\`" $arg`"") -PassThru -ErrorAction Stop }
-        return Start-Process explorer.exe -ArgumentList "`"$probe`"" -PassThru -ErrorAction Stop
+    # Ein PowerShell-Skript geht bei einem Doppelklick nur im Editor auf: ausgefuehrt wird es, wie Schadprogramme es tun
+    if ($endung -eq '.ps1') {
+        $mit = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"; $a = "-NoProfile -ExecutionPolicy Bypass -File `"$probe`" $arg".Trim()
+        if ($opt.rechte -eq 'benutzer') { return MitExplorer $mit $a (Split-Path $probe) }
+        return Start-Process $mit -ArgumentList $a -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop
     }
+    if ($endung -eq '.dll' -and $opt.rechte -eq 'benutzer') { return MitExplorer "$env:SystemRoot\System32\rundll32.exe" ("`"$probe`"," + $(if ($arg) { $arg } else { '#1' })) (Split-Path $probe) }
+    if ($endung -eq '.dll') { return Start-Process rundll32.exe -ArgumentList ("`"$probe`"," + $(if ($arg) { $arg } else { '#1' })) -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop }
+    if ($opt.rechte -eq 'benutzer') { return MitExplorer $probe $arg (Split-Path $probe) }
     if ($arg) { return Start-Process -FilePath $probe -ArgumentList $arg -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop }
     Start-Process -FilePath $probe -WorkingDirectory (Split-Path $probe) -PassThru -ErrorAction Stop
 }
 
 # Waehrend es laeuft: zweimal je Sekunde, was der Live-Faden (WartungLive) aus Sysmon gelesen hat, als LIVE-Zeilen; dazu die Zeit und
 # wie ausgelastet Windows ist. Befehle (STOPP, MEHR) annehmen
-function Live([string]$probe, [int]$sekunden, $lw) {
+function Live([string]$probe, [int]$sekunden, $lw, $kl) {
     $ohne = $sekunden -le 0                    # ohne Grenze: bis die Seite STOPP sagt (so lange, wie man ausprobieren will)
     $script:Ende = if ($ohne) { [DateTime]::MaxValue } else { (Get-Date).AddSeconds($sekunden) }
     [void][WartungHilfe]::Last()
@@ -975,12 +1175,18 @@ function Live([string]$probe, [int]$sekunden, $lw) {
             } catch { Trennen }
             if (-not $script:L) { try { Anrufen } catch { } }
             foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
+            if ($kl) {
+                foreach ($x in $kl.Holen()) {
+                    $e = [ordered]@{ zeit = $x[0]; prozess = $x[1]; pid = [int]$x[2]; fenster = $x[3]; knopf = $x[4] }
+                    $script:Klicks.Add($e); Senden ('LIVE ' + (Json ([ordered]@{ t = 'k'; z = $x[0]; bild = $x[1]; pid = [int]$x[2]; fenster = $x[3]; knopf = $x[4] })))
+                }
+            }
             if (-not $script:PmZu -and ((Get-Date) - $script:PmSeit).TotalSeconds -gt $PmGrenze) { PmZu }
             $last = [WartungHilfe]::Last()
             Senden ('LIVE ' + (Json @{ t = 's'; rest = $(if ($ohne) { -1 } else { [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds) }); cpu = $last[0]; ram = $last[1]; pm = [bool]$script:PmZu }))
             Start-Sleep -Milliseconds 500
         }
-    } finally { $lw.Aus() }
+    } finally { $lw.Aus(); if ($kl) { $kl.Aus() } }
     foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
     Senden 'AUSWERTEN'
 }
@@ -997,17 +1203,24 @@ function PmZu {
 }
 
 function Analyse([string]$probe, [int]$sekunden, $opt) {
+    # Wie dieser Lauf aussehen soll (die VM ist danach weg, nichts davon muss zurueck): Region, Benutzerkontensteuerung, Zertifikat
+    $script:Klicks = New-Object System.Collections.Generic.List[object]; $script:UeberExplorer = $false
+    if ($opt.region) { Region ([string]$opt.region) }
+    Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'ConsentPromptBehaviorAdmin' $(if ($opt.uac -eq 'nein') { 5 } else { 0 })
+    if ($opt.ca) { try { Zertifikat ([string]$opt.ca) } catch { }; $opt.PSObject.Properties.Remove('ca') }
     $start = (Get-Date).AddSeconds(-1)
     $s0 = $start.TimeOfDay.TotalSeconds
     wevtutil cl Microsoft-Windows-Sysmon/Operational
     Remove-Item "$Ordner\pm.pml", "$Ordner\pm.csv" -ErrorAction SilentlyContinue
-    $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0)
-    $script:PmZu = $false; $script:PmSeit = Get-Date; $script:PmExport = 0
+    # Beim Surfen (opt.aufrufe nein) ohne Process Monitor: ein Browser macht Hunderttausende Aufrufe, der Bericht brauchte danach Minuten
+    $script:PmZu = $opt.aufrufe -eq 'nein'; $script:PmSeit = Get-Date; $script:PmExport = 0
+    $pm = 0; if (-not $script:PmZu) { $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0) }
     $lw = [WartungLive]::new($probe, $Ordner)      # liest ab jetzt mit (der Faden wartet nicht auf Process Monitor)
     Start-Sleep -Seconds 4
     $p = $null; $fehler = ''
+    $kl = if ($opt.klick -eq 'ja') { Klicker (Get-Date) } else { $null }
     try { $p = Starten $probe $opt } catch { $fehler = $_.Exception.Message }
-    $gestartet = [bool]$p -or ($opt.link -and -not $fehler)
+    $gestartet = [bool]$p -or (($opt.link -or $script:UeberExplorer) -and -not $fehler)
     if ($p) { $lw.Pid($p.Id) }
     # Gleich sagen, ob Windows es gestartet hat (sonst sah man nur, dass nichts kam). Kein Windows-Programm (kein "MZ" am Anfang):
     # das sagt die Seite dazu. Startete nichts, gibt es auch nichts abzuwarten: nach 5 s der Bericht
@@ -1016,7 +1229,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     Senden ('LIVE ' + (Json ([ordered]@{ t = 'start'; ok = [bool]$gestartet; pid = $(if ($p) { $p.Id } else { 0 }); name = $(if ($p) { $p.ProcessName } else { '' })
         bild = $probe; fehler = ($fehler -replace '\s+', ' '); mz = $mz })))
     if (-not $gestartet) { $sekunden = 5 }
-    Live $probe $sekunden $lw
+    Live $probe $sekunden $lw $kl
     $gelaufen = [int]((Get-Date) - $start).TotalSeconds - 5
     # Die CSV entsteht im Hintergrund (bei einem Browser Minuten), derweil wird Sysmon ausgewertet; gewartet wird erst vor der CSV
     PmZu
@@ -1127,7 +1340,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
         prozesse = $prozesse; beendet = $ende; dateien = $dateien; registry = $registry; verbindungen = $verbindungen; dns = $dns
         fremdnetz = $fremdnetz; fremddns = $fremddns
         eingriffe = $eingriffe; pipes = $pipes; wmi = $wmi; aufrufe = $aufrufe; aufrufzahlen = $zaehlung; sysmonereignisse = $sy.zahl
-        funde = $funde; aktiv = $aktiv; abgelegt = $abgelegt; defender = $defender; ereignisarten = $arten
+        klicks = $script:Klicks.ToArray(); funde = $funde; aktiv = $aktiv; abgelegt = $abgelegt; defender = $defender; ereignisarten = $arten
         ausstattung = $(if (Test-Path "$Ordner\ausstatten.log") { @(Get-Content "$Ordner\ausstatten.log" | Where-Object { $_ -match '^  ' } | ForEach-Object { $_.Trim() }) } else { @() })
     }
 }
@@ -1377,6 +1590,11 @@ while ($true) {
                 Zeile ('AKTIV ' + ($t -replace '\s+', ' '))
                 continue
             }
+            if ($z -eq 'SOFT') {
+                $t = try { Software | ConvertTo-Json -Depth 4 -Compress } catch { '{}' }
+                Zeile ('SOFT ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t)))
+                continue
+            }
             if ($z -eq 'WEITER') { Remove-Item "$Ordner\ausstatten.pause" -ErrorAction SilentlyContinue; Zeile "PONG $Fassung $(Laufzeit) $(Zustand)"; continue }
             if ($z -eq 'AGENT') {                 # eine neue Fassung von mir: speichern, neu starten, dieser hier geht
                 $neu = Base64Lesen
@@ -1412,7 +1630,8 @@ while ($true) {
                 if ($link) { $pfad = Browser ([string]$opt.browser) }
                 else {
                     $name = [IO.Path]::GetFileName($t[1])
-                    $ort = switch ([string]$opt.ort) { 'temp' { $env:TEMP } 'desktop' { [Environment]::GetFolderPath('Desktop') } 'appdata' { $env:APPDATA } default { $Proben } }
+                    $ort = switch ([string]$opt.ort) { 'temp' { $env:TEMP } 'desktop' { [Environment]::GetFolderPath('Desktop') } 'appdata' { $env:APPDATA } 'benutzer' { $env:USERPROFILE }
+                        'dokumente' { [Environment]::GetFolderPath('MyDocuments') } 'windows' { $env:SystemRoot } 'c' { "$env:SystemDrive\" } default { $Proben } }
                     $pfad = Join-Path $ort $name
                     $x = $script:L.Datei($pfad)
                     if ($x) { Zeile ('FEHLER ' + ($x -replace '\s+', ' ')); continue }
@@ -2048,20 +2267,28 @@ def torweg(datei, gw, agent=False):
     nimmt, was die VM bekommt (ab, ein: filter-redirector auf queue=tx). Solange es die Datei gibt, gehen die Pakete der VM an
     den Router statt an QEMUs NAT (gw[0]), was von dort kommt, an die VM, und was QEMUs NAT ihr schickt, faellt weg. Der
     Router spielt QEMUs Netz mit denselben Adressen: die VM merkt nichts vom Umschalten, nur offene Verbindungen reissen ab.
-    agent: die Analyse-VM, ihr Agent spricht weiter ueber QEMU (AGENT4), dessen Pakete kommen also auch von dort zur VM."""
-    an = None
+    agent: die Analyse-VM, ihr Agent spricht weiter ueber QEMU (AGENT4), dessen Pakete kommen also auch von dort zur VM.
+    Gibt es die Datei, aber (noch) keinen Router, oder ist er weg, geht nichts hinaus (gw[0] False), auch nicht direkt.
+    zu: ohne Internet, mit oder ohne Router; nur der Agent bleibt erreichbar (Turbo.netz)."""
+    an, zu = None, False
     while True:
         try:
             with open(datei) as f:
                 d = json.load(f)
-        except (OSError, ValueError):
+        except ValueError:                          # wird gerade geschrieben: bis dahin bleibt alles, wie es ist
+            time.sleep(0.1)
+            continue
+        except OSError:
             d = None
         if an and (not d or any(s.fileno() < 0 for s in an)):
-            gw[0] = None
+            gw[0] = False
             for s in an:
                 s.close()
             an = None
-        if d and not an:
+        if not an:
+            gw[0] = False if d else None
+        zu = bool(d and d.get('zu'))
+        if d and not an and d.get('gw'):
             teile = [verbinden(str(d[k])) for k in ('gw', 'ab', 'ein')]
             if all(teile):
                 an = teile
@@ -2075,8 +2302,9 @@ def torweg(datei, gw, agent=False):
                             rest = rest + b if rest else b
                             i = ganze(rest)
                             if i:
-                                with schloss:
-                                    e.sendall(rest[:i])
+                                if not zu:
+                                    with schloss:
+                                        e.sendall(rest[:i])
                                 rest = rest[i:]
                     except OSError:
                         pass
@@ -2100,11 +2328,12 @@ def torweg(datei, gw, agent=False):
                     a.close()
                 threading.Thread(target=zur_vm, daemon=True).start()
                 threading.Thread(target=weg_damit, daemon=True).start()
-                gw[0] = g
             else:
                 for s in teile:
                     if s:
                         s.close()
+        if an:
+            gw[0] = False if zu else an[0]
         time.sleep(0.5)
 
 
@@ -2138,7 +2367,8 @@ def laufen(ab, ein, modus, erlaubt='', extra='', zittern='', tor=''):
         return
     raus, platz, menge = collections.deque(), threading.Condition(), [0]
     z, zufall, zuletzt = min(max(int(zittern or 0), 0), 500) / 1000, random.SystemRandom(), [0.0]
-    gw = [None]                                                 # solange alles ueber Tor geht: der Router der VM (torweg)
+    # solange alles ueber Tor geht: der Router der VM (torweg), False: er fehlt gerade, nichts geht hinaus
+    gw = [False if tor and os.path.exists(tor) else None]
     if tor:
         threading.Thread(target=torweg, args=(tor, gw, r.agent), daemon=True).start()
 
@@ -2186,7 +2416,7 @@ def laufen(ab, ein, modus, erlaubt='', extra='', zittern='', tor=''):
             if von < i:
                 gut.append(rest[von:i])
             rest = rest[i:]
-            if gut and gw[0]:
+            if gut and gw[0] is not None:
                 zum = gut
                 if r.agent:                                     # der Agent der Analyse-VM: weiter ueber QEMU
                     alle = [p for s in gut for p in stuecke(s)]
@@ -2194,9 +2424,9 @@ def laufen(ab, ein, modus, erlaubt='', extra='', zittern='', tor=''):
                 else:
                     gut = []
                 try:
-                    if zum:
+                    if zum and gw[0]:
                         gw[0].sendall(zum_router(zum))
-                except OSError:
+                except (OSError, AttributeError):
                     pass
             if gut and menge[0] < 32 << 20:
                 with platz:
@@ -2312,6 +2542,7 @@ def notbericht(a, opt, warum):
                       for e in von('w') if e.get('ziel')],
         'fremddns': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'prozess': e.get('bild'), 'frage': e.get('frage'), 'antwort': e.get('antwort')} for e in von('w') if e.get('frage')],
         'eingriffe': [{'zeit': e.get('z'), 'art': e.get('art'), 'von': e.get('von'), 'ziel': e.get('ziel')} for e in von('x')],
+        'klicks': [{'zeit': e.get('z'), 'prozess': e.get('bild'), 'pid': e.get('pid'), 'fenster': e.get('fenster'), 'knopf': e.get('knopf')} for e in von('k')],
         'pipes': [], 'wmi': [], 'aufrufe': [], 'aufrufzahlen': {}, 'funde': [], 'aktiv': {}, 'abgelegt': [], 'defender': [], 'ereignisarten': {},
     }
 
@@ -2422,6 +2653,119 @@ def richtige_endung(name, b):
     return (stamm or 'probe') + endung
 
 
+# Wege ins Netz fuer einen Lauf der Analyse-VM (weg_setzen). direkt ohne Mitlesen braucht keinen Router
+WEGE = ('direkt', 'tor', 'proxy', 'vpn', 'falsch')
+
+
+def weg_pruefen(art, text):
+    """Ein eigener Weg (Proxy oder VPN), den man auf der Seite eingibt: (Text, wie er gespeichert wird, Ziel zum Anzeigen) oder ValueError"""
+    text = str(text).strip().replace('\r', '')
+    hier = ('localhost', '0.0.0.0', '[::1]')
+    if art == 'proxy':
+        m = re.fullmatch(r'(?:(socks5h?|http)://)?(?:([^\s:@/]{1,255}):([^\s@/]{0,255})@)?([\w.-]{1,253})(?::(\d{1,5}))?/?', text)
+        if not m or m[5] and not 0 < int(m[5]) < 65536:
+            raise ValueError('So sieht ein Proxy aus: socks5://name:passwort@adresse:port (oder http://…, Name und Passwort nur, wenn er sie verlangt).')
+        if m[4].lower() in hier or m[4].startswith('127.'):
+            raise ValueError('Einen Proxy auf diesem PC selbst erreicht die Analyse-VM nicht, sie ist von ihm abgeschottet.')
+        art2 = 'http' if m[1] == 'http' else 'socks5'
+        port = m[5] or ('8080' if art2 == 'http' else '1080')
+        q = lambda x: urllib.parse.quote(urllib.parse.unquote(x), safe='')
+        return f'{art2}://' + (f'{q(m[2])}:{q(m[3])}@' if m[2] else '') + f'{m[4]}:{port}', f'{art2} {m[4]}:{port}'
+    if art == 'vpn':
+        k = {}
+        for z in text.split('\n'):
+            z = re.split(r'[#;]', z, maxsplit=1)[0].strip()
+            a, _, b = z.partition('=')
+            if b:
+                k.setdefault(a.strip().lower(), b.strip())
+        if '[interface]' not in text.lower() or '[peer]' not in text.lower() or not all(k.get(x) for x in ('privatekey', 'address', 'publickey', 'endpoint')):
+            raise ValueError('Das ist keine WireGuard-Konfiguration (Datei .conf mit [Interface] und [Peer], PrivateKey, Address, PublicKey, Endpoint).')
+        if text.lower().count('[peer]') > 1:
+            raise ValueError('Die Konfiguration hat mehrere [Peer], es geht nur einer.')
+        if not re.fullmatch(r'(?:[\w.-]{1,253}|\[[0-9a-fA-F:]+\]):\d{1,5}', k['endpoint']) or k['endpoint'].startswith('['):
+            raise ValueError('Der Endpoint muss ein Name oder eine IPv4-Adresse mit Port sein.')
+        return text, k['endpoint']
+    raise ValueError('Das kenne ich nicht.')
+
+
+class Wegprotokoll:
+    """Was der Router der Analyse-VM meldet (_docker/glappa-torweg/weg, je Zeile ein JSON): sein Zertifikat, wo er herauskommt, jede
+    mitgelesene Anfrage, die Schluessel fuer Wireshark, und wer unser Zertifikat ablehnte. lesen() liest weiter, wo es aufhoerte"""
+    def __init__(self, pfad):
+        self.pfad, self.o, self.rest, self.ca, self.ausgang, self.web, self.schluessel, self.pins = pfad, 0, b'', '', None, [], [], []
+
+    def lesen(self):
+        try:
+            with open(self.pfad, 'rb') as f:
+                f.seek(self.o)
+                b = f.read()
+        except OSError:
+            return self
+        self.o += len(b)
+        *zeilen, self.rest = (self.rest + b).split(b'\n')
+        for z in zeilen:
+            try:
+                e = json.loads(z)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            t = e.pop('t', '')
+            if t == 'ca':
+                self.ca = ''.join(str(e.get('pem', '')).split('-----')[2:3]).replace('\n', '')
+            elif t == 'ausgang':
+                self.ausgang = {'ip': str(e.get('ip', ''))[:45], 'land': str(e.get('land', ''))[:2]}
+            elif t == 'key':
+                self.schluessel.append(str(e.get('z', '')))
+            elif t == 'pin' and len(self.pins) < 500:
+                self.pins.append(e)
+            elif t == 'web' and len(self.web) < 6000:
+                self.web.append(e)
+        return self
+
+    def dazu(self, netz, kurz=False):
+        """Das Netz aus dem Mitschnitt, dazu, was der Router entschluesselt hat: statt "HTTPS, verschluesselt" jede Anfrage mit Adresse und
+        Antwort. kurz: fuer die Live-Ansicht, die es alle anderthalb Sekunden holt, nur der Anfang der Inhalte"""
+        if not (self.web or self.pins or self.ausgang):
+            return netz
+        da = {(w.get('sni') or '', w.get('ziel')) for w in self.web}
+        web = [w for w in netz['web'] if w['art'] == 'HTTP' or ((w.get('host') or '').lower(), w.get('ziel')) not in da]
+        neu = netz_kurz({'web': self.web[-600:]})['web'] if kurz else self.web
+        return {**netz, 'web': sorted(web + neu, key=lambda w: w.get('zeit') or 0)[-900 if kurz else 0:], 'pins': self.pins}
+
+
+def http_text(kopf, b, n):
+    """Der Anfang eines HTTP-Rumpfs als Text (ausgepackt: chunked, gzip); was keiner ist, als Hexzahlen (wie lesbar() in glappa-torweg/weg)"""
+    if re.search(rb'\nTransfer-Encoding: *chunked', kopf, re.I):
+        roh, b = b, b''
+        while (m := re.match(rb'([0-9a-fA-F]{1,8})[^\r\n]*\r\n', roh)) and int(m[1], 16):
+            b, roh = b + roh[m.end():m.end() + int(m[1], 16)], roh[m.end() + int(m[1], 16) + 2:]
+    if m := re.search(rb'\nContent-Encoding: *([\w-]+)', kopf, re.I):
+        if m[1].lower() != b'gzip':
+            return ''
+        try:
+            b = zlib.decompressobj(31).decompress(b, 8192)
+        except zlib.error:
+            return ''
+    for k in range(4):                          # nicht mitten in einem Zeichen aufhoeren
+        try:
+            t = b[:n - k if len(b) > n else len(b) - k].decode()
+            if not re.search('[\x00-\x08\x0b\x0c\x0e-\x1f]', t):
+                return t
+            break
+        except UnicodeDecodeError:
+            pass
+    t = b[:n]                                   # fast nur lesbare Zeichen: Text in der alten Kodierung von Windows
+    if len(t) > 7 and len(re.findall(rb'[\x20-\x7e\t\r\n]', t)) >= 0.85 * len(t) and not re.search(rb'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', t):
+        return t.decode('cp1252', 'replace')
+    return 'hex:' + b[:256].hex() if b else ''
+
+
+def netz_kurz(netz):
+    """Fuer die Live-Ansicht, die es alle anderthalb Sekunden holt: von den Inhalten nur der Anfang, ohne Kopfzeilen"""
+    return {**netz, 'web': [{**{k: v for k, v in w.items() if k != 'kopf'}, **{k: str(w[k])[:300] for k in ('rumpf', 'inhalt') if w.get(k)}} for w in netz['web']]}
+
+
 def mitschnitt_lesen(pfad):
     return Mitschnitt(pfad).lesen().ergebnis()
 
@@ -2520,19 +2864,24 @@ class Mitschnitt:
         v['pakete'] += 1
         if raus and fl & 2 and not fl & 16:
             v['aufbau'] = v.get('aufbau', 0) + 1
+        st, seq = self.offen.get((fern, fport, eport)), struct.unpack_from('>I', f, l4 + 4)[0]
+        if st and nutz and (st['hin'] if raus else st['her']) and (raus or st['her']['roh']):
+            if self.weiter(st, 'hin' if raus else 'her', nutz, seq):
+                return
         if raus and nutz[:4] in (b'GET ', b'POST', b'HEAD', b'PUT ', b'DELE', b'OPTI', b'PATC', b'CONN'):
             z1 = nutz.split(b'\r\n', 1)[0].decode('latin-1')[:300]
             host = re.search(rb'\r\nHost: *([^\r\n]+)', nutz, re.I)
             w = {'art': 'HTTP', 'zeit': ts, 'anfrage': z1, 'host': host[1].decode('latin-1') if host else fern, 'ziel': f'{fern}:{fport}',
                  'agent': (m[1].decode('latin-1')[:200] if (m := re.search(rb'\r\nUser-Agent: *([^\r\n]+)', nutz, re.I)) else '')}
             web.append(w)
-            self.offen[(fern, fport, eport)] = w                 # die Antwort des Servers kommt auf derselben Verbindung
-        elif not raus and nutz[:7] == b'HTTP/1.' and (w := self.offen.pop((fern, fport, eport), None)):
-            w['antwort'] = nutz.split(b'\r\n', 1)[0][9:].decode('latin-1')[:60]
-            if m := re.search(rb'\r\nContent-Type: *([^\r\n;]+)', nutz[:8192], re.I):     # was der Server schickt (Spalte Inhalt)
-                w['typ'] = m[1].decode('latin-1').strip()[:60]
-            if m := re.search(rb'\r\nContent-Length: *(\d{1,12})', nutz[:8192], re.I):
-                w['laenge'] = int(m[1])
+            st = self.offen[(fern, fport, eport)] = {'w': w, 'hin': {'roh': b'', 'n': 0, 'soll': seq}, 'her': {'roh': b'', 'n': 0, 'soll': None}}
+            self.weiter(st, 'hin', nutz, seq)                    # die Antwort des Servers kommt auf derselben Verbindung
+        elif not raus and st and nutz[:7] == b'HTTP/1.':
+            if nutz[9:10] == b'1':                               # 100 Continue: die richtige Antwort kommt noch
+                nutz = nutz.partition(b'\r\n\r\n')[2]
+            if nutz[:7] == b'HTTP/1.':
+                st['her']['soll'] = seq
+                self.weiter(st, 'her', nutz, seq)
         elif raus and len(nutz) > 43 and nutz[0] == 0x16 and nutz[5] == 0x01:      # TLS ClientHello: der Name der Seite (SNI)
             p2 = 43
             p2 += 1 + nutz[p2]                                # Sitzung
@@ -2547,6 +2896,38 @@ class Mitschnitt:
                     web.append({'art': 'HTTPS', 'zeit': ts, 'host': nutz[p2 + 9:p2 + 9 + nl].decode('latin-1'), 'ziel': f'{fern}:{fport}'})
                     break
                 p2 += 4 + el
+
+    def weiter(self, st, wie, nutz, seq):
+        """Noch ein Stueck einer HTTP-Anfrage (hin) oder ihrer Antwort (her). False: es gehoert nicht mehr dazu (die naechste beginnt)"""
+        w, t = st['w'], st[wie]
+        if (seq - t['soll']) & 0x80000000:                       # noch einmal geschickt: schon gelesen
+            return True
+        kopf, da, rumpf = t['roh'].partition(b'\r\n\r\n')
+        if da and re.match(rb'(GET|POST|HEAD|PUT|DELETE|OPTIONS|PATCH|CONNECT) |HTTP/1\.', nutz):
+            m = re.search(rb'\nContent-Length: *(\d{1,12})', kopf, re.I)
+            if t['n'] - len(kopf) - 4 >= (int(m[1]) if m else 0):
+                return False
+        t['soll'], t['n'], voll = seq + len(nutz) & 0xffffffff, t['n'] + len(nutz), len(t['roh']) >= 12000
+        t['roh'] += nutz[:max(0, 12000 - len(t['roh']))]
+        kopf, da, rumpf = t['roh'].partition(b'\r\n\r\n')
+        if wie == 'hin':
+            w['gelesen'], w['gesendet'] = True, t['n'] - len(kopf) - 4 if da else 0
+            if not voll:
+                w['kopf'] = kopf.partition(b'\r\n')[2].decode('latin-1').replace('\r', '')[:4000]
+                if x := http_text(kopf, rumpf, 2000):
+                    w['rumpf'] = x
+        elif not voll:
+            w['antwort'] = kopf.split(b'\r\n', 1)[0][9:].decode('latin-1')[:60]
+            if m := re.search(rb'\nContent-Type: *([^\r\n;]+)', kopf, re.I):     # was der Server schickt (Spalte Inhalt)
+                w['typ'] = m[1].decode('latin-1').strip()[:60]
+            if m := re.search(rb'\nContent-Length: *(\d{1,12})', kopf, re.I):
+                w['laenge'] = int(m[1])
+            if rumpf[:2] == b'MZ':
+                w['programm'] = True
+            x, typ = http_text(kopf, rumpf, 1000), w.get('typ', '')
+            if x and (typ[:5] == 'text/' or 'json' in typ or 'xml' in typ or not typ or x.startswith('hex:4d5a')):
+                w['inhalt'] = x
+        return True
 
 
 # ── Ruf einer Adresse, wie die Spalte "Rep" bei any.run: Whitelist, Sperrlisten, dazu Land und Netzbetreiber. Nachgeschlagen
@@ -2657,7 +3038,7 @@ def ruf_eintrag(z):
 
 def ruf_schluessel(b):
     """Was in einem Bericht nachzuschlagen ist: Namen und Adressen aus dem Mitschnitt und von Sysmon"""
-    nz, out = b.get('netz') or {}, set()
+    nz, out = b.get('netz') or {}, {((b.get('weg') or {}).get('ausgang') or {}).get('ip', '')}
     for d in nz.get('dns', []):
         out.add(d.get('name', ''))
         out.update(d.get('antworten', []))
@@ -4043,8 +4424,29 @@ class Turbo:
         g = self.torgw.get(i)
         return bool(g and g.poll() is None)
 
-    def tor_router(self, i, n):
-        """Startet den Tor-Router der VM i, wenn er nicht schon laeuft. None oder was fehlt"""
+    def weg_kann(self):
+        """Liegt hier ein Router, der mehr kann als alles ueber Tor (Land, Proxy, VPN, vorgetaeuscht, mitlesen)?"""
+        v = self.fassung('torweg')
+        return bool(v and os.path.exists(self.wirt.p('basis', f'torweg-{v}', 'kann')))
+
+    def geheim_schreiben(self, text, *teile):
+        """Eine Datei, die nur der eigene Benutzer lesen kann (wie datei()): unter Windows legt WSL sie an, dort gelten die Rechte"""
+        w = self.wirt
+        if w.wsl:
+            r = subprocess.run(w.cmd(['sh', '-c', 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1.neu" && mv -f "$1.neu" "$1"', 'sh', w.q(*teile)]), input=text, capture_output=True,
+                               timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
+            if r.returncode:
+                raise OSError('Das Hilfsprogramm konnte es nicht speichern: ' + r.stderr.decode('utf-8', 'replace')[:200])
+            return
+        z = w.p(*teile)
+        os.makedirs(os.path.dirname(z), exist_ok=True)
+        with os.fdopen(os.open(z + '.neu', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f:
+            f.write(text)
+        os.replace(z + '.neu', z)
+
+    def tor_router(self, i, n, weg=None):
+        """Startet den Tor-Router der VM i, wenn er nicht schon laeuft. weg: ein anderer Weg als alles ueber Tor ({modus, land, lesen,
+        proxy, vpn}, weg_setzen). None oder was fehlt"""
         w, v = self.wirt, self.fassung('torweg')
         if not v:
             return 'Der Tor-Router liegt noch nicht auf diesem PC.'
@@ -4060,7 +4462,12 @@ class Turbo:
                 '-netdev', 'user,id=netz,net=10.99.0.0/24', '-device', 'virtio-net-pci,netdev=netz,mac=52:54:00:99:00:01',
                 '-netdev', f'stream,id=lan,server=on,{stream}', '-device', 'virtio-net-pci,netdev=lan,mac=52:55:0a:00:02:02', '-serial', f'file:{log}']
         if w.wsl or not WIN:                  # ein alter Socket von vorher: dann lauschte der neue Router nicht
-            lauf(w.cmd(['sh', '-c', 'mkdir -p "$(dirname "$1")" && rm -f "$1" "$2"', 'sh', lan, log]), timeout=10)
+            lauf(w.cmd(['sh', '-c', 'mkdir -p "$(dirname "$1")" && rm -f "$1" "$2" "$3"', 'sh', lan, log, self.weg_dateien(i)[1][1]]), timeout=10)
+        if weg:                               # der Weg: seine Einstellungen (mit Schluesseln und Passwoertern) liest QEMU beim Start, dann ist die Datei weg
+            (teile, ein), (_, meldungen) = self.weg_dateien(i)
+            self.geheim_schreiben(json.dumps(weg).encode(), *teile)
+            argv[argv.index('-m') + 1] = '384'
+            argv += ['-serial', f'file:{meldungen}', '-fw_cfg', 'name=opt/glappa/weg,file=' + ein.replace(',', ',,')]
         try:
             p = subprocess.Popen(w.cmd(self.kaefig(f'{i}.tor', argv, exe)), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=open(w.p(f'.{i}.tor.qemu.log'), 'w'), creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
@@ -4074,7 +4481,18 @@ class Turbo:
                 return 'Der Tor-Router startet nicht: ' + open(w.p(f'.{i}.tor.qemu.log')).read()[-200:]
             if lan.isdigit() and not frei(int(lan)) or not lan.isdigit() and lauf(w.cmd(['test', '-S', lan]), timeout=10).returncode == 0:
                 break
+        if weg:
+            try:
+                os.remove(w.p(*self.weg_dateien(i)[0][0]))
+            except OSError:
+                pass
         return None
+
+    def weg_dateien(self, i):
+        """((Einstellungen des Routers: Teile des Pfads, wie QEMU ihn sieht), (seine Meldungen, ebenso))"""
+        w = self.wirt
+        a, b = ((f'.{i}.tor.lauf', 'weg'), (f'.{i}.tor.lauf', 'weg.log')) if w.wsl or not WIN else ((f'.{i}.tor.weg',), (f'.{i}.tor.weg.log',))
+        return (a, w.q(*a)), (b, w.q(*b))
 
     def tor_wache(self, i, p):
         """Geht die VM aus (oder startet sie gar nicht erst), hat ihr Router nichts mehr zu tun"""
@@ -4099,14 +4517,18 @@ class Turbo:
     def tor_stand(self, i):
         """Wie weit Tor im Router von VM i ist: 0 bis 100 (verbunden), -1: ging nicht. None: sie geht nicht ueber Tor"""
         w = self.wirt
-        if not os.path.exists(w.p(f'.{i}.tor')):
+        try:
+            with open(w.p(f'.{i}.tor')) as f:
+                if json.load(f).get('modus', 'tor') != 'tor':       # der Router macht gerade etwas anderes (weg_setzen)
+                    return None
+        except (OSError, ValueError):
             return None
         try:
             with open(w.p(f'.{i}.tor.lauf', 'tor.log') if w.wsl or not WIN else w.p(f'.{i}.tor.log'), errors='replace') as f:
                 t = f.read()[-20000:]
         except OSError:
             return 0
-        if 'TORWEG FEHLER' in t:
+        if 'TORWEG FEHLER' in t or 'WEG FEHLER' in t:
             return -1
         m = re.findall(r'Bootstrapped (\d+)%', t)
         return int(m[-1]) if m else 0
@@ -4123,10 +4545,96 @@ class Turbo:
                 return
             time.sleep(0.5)
 
-    def torweg_an(self, i, vm):
-        """Eine laufende VM ab jetzt ueber Tor: Router starten, tx-Umleitung in QEMU einbauen (QMP), dann .ID.tor fuer den Filter"""
+    def wege(self, d):
+        """Die eigenen Wege (Proxys, VPNs) fuer die Analyse: speichern (was dazu: name, art, text), loeschen (was weg: id). Sie liegen nur
+        hier (wege.json, nur fuer den eigenen Benutzer lesbar), die Seite sieht Name und Ziel, nie Passwoerter oder Schluessel"""
+        l = self.wege_lesen()
+        if d.get('was') == 'dazu':
+            if len(l) >= 100:
+                return {'fehler': 'Mehr als 100 gehen nicht.'}
+            try:
+                text, ziel = weg_pruefen(d.get('art'), d.get('text', ''))
+            except ValueError as e:
+                return {'fehler': str(e)}
+            neu = {'id': uuid.uuid4().hex[:12], 'name': re.sub(r'\s+', ' ', str(d.get('name', ''))).strip()[:60] or ziel, 'art': d['art'], 'ziel': ziel, 'text': text}
+            l.append(neu)
+        elif d.get('was') == 'weg':
+            l = [x for x in l if x['id'] != d.get('id')]
+        if d.get('was') in ('dazu', 'weg'):
+            try:
+                self.geheim_schreiben(json.dumps(l).encode(), 'wege.json')
+            except OSError as e:
+                return {'fehler': str(e)}
+        return {'wege': [{k: x[k] for k in ('id', 'name', 'art', 'ziel')} for x in l], **({'neu': neu['id']} if d.get('was') == 'dazu' else {})}
+
+    def wege_lesen(self):
+        try:
+            with open(self.wirt.p('wege.json'), encoding='utf-8') as f:
+                l = json.load(f)
+            return [x for x in l if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ('id', 'name', 'art', 'ziel', 'text'))]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def weg_wahl(self, d):
+        """Welchen Weg ins Netz ein Lauf nehmen soll (aus der Anfrage der Seite): (fuer den Router, fuer Seite und Bericht) oder ein Fehlertext"""
+        if d.get('netz') == 'nein':
+            return {'modus': 'aus', 'lesen': False}, {'modus': 'aus', 'lesen': False}
+        modus, lesen = d.get('weg') if d.get('weg') in WEGE else 'direkt', d.get('lesen') == 'ja'
+        land = str(d.get('land', '')).lower() if re.fullmatch(r'[a-zA-Z]{2}', str(d.get('land', ''))) else ''
+        r = {'modus': modus, 'lesen': lesen, **({'land': land} if modus == 'tor' and land else {})}
+        name = ''
+        if modus in ('proxy', 'vpn'):
+            x = next((x for x in self.wege_lesen() if x['id'] == d.get('wegid') and x['art'] == modus), None)
+            if not x:
+                return 'Such erst einen Proxy aus (oder leg einen an).' if modus == 'proxy' else 'Such erst ein VPN aus (oder leg eins an).'
+            r[modus], name = x['text'], x['name']
+        return r, {**{k: v for k, v in r.items() if k not in ('proxy', 'vpn')}, **({'name': name} if name else {})}
+
+    def weg_setzen(self, i, vm, weg, halt, sag):
+        """Der Weg fuer diesen Lauf, bevor das Programm startet: der Router der VM bekommt seine Einstellungen, der Filter schickt ihm alles
+        (torweg_an), und weiter geht es erst, wenn der Weg steht. Liefert sein Protokoll (Wegprotokoll), None ohne Router. OSError: ging nicht"""
         w = self.wirt
-        f = self.tor_router(i, vm['n'])
+        if weg['modus'] in ('direkt', 'aus') and not weg['lesen']:
+            if os.path.exists(w.p(f'.{i}.tor')):
+                self.torweg_aus(i, vm)
+            self.netz({'id': i, 'an': weg['modus'] != 'aus'})
+            if weg['modus'] == 'aus':
+                time.sleep(1.2)               # der Filter sieht alle halbe Sekunde nach
+            return None
+        if not self.weg_kann():
+            raise OSError('Der Router für diesen Weg fehlt noch. Starte die Analyse noch einmal, dann wird er geladen.')
+        if os.path.exists(w.p(f'.{i}.tor')) or self.tor_lebt(i):
+            self.torweg_aus(i, vm)
+            time.sleep(0.5)
+        f = self.torweg_an(i, vm, weg)
+        if f:
+            raise OSError(f)
+        log, teile = Wegprotokoll(w.p(*self.weg_dateien(i)[1][0])), ((f'.{i}.tor.lauf', 'tor.log') if w.wsl or not WIN else (f'.{i}.tor.log',))
+        ende = time.time() + (240 if weg['modus'] == 'tor' else 70)
+        while time.time() < ende:
+            halt()
+            time.sleep(0.4)
+            try:
+                with open(w.p(*teile), errors='replace') as g:
+                    t = g.read()[-20000:]
+            except OSError:
+                t = ''
+            m = re.search(r'WEG FEHLER ([^\r\n]*)', t)
+            if m:
+                raise OSError('Der Weg ins Netz ging nicht auf: ' + m[1][:220])
+            if 'WEG BEREIT' in t or weg['modus'] == 'tor' and 'Bootstrapped 100%' in t:
+                log.lesen()
+                if log.ca or not (weg['lesen'] or weg['modus'] == 'falsch'):
+                    return log
+            if weg['modus'] == 'tor' and (p := re.findall(r'Bootstrapped (\d+)%', t)):
+                sag(f'Verbindet sich mit Tor … {p[-1]} %')
+        raise OSError('Der Weg ins Netz ging nicht auf: ' + ('Tor kommt nicht zustande. Gibt es in diesem Land gerade keinen Ausgang?' if weg['modus'] == 'tor' else 'der Router antwortet nicht.'))
+
+    def torweg_an(self, i, vm, weg=None):
+        """Eine laufende VM ab jetzt ueber Tor (oder einen anderen Weg): Router starten, tx-Umleitung in QEMU einbauen (QMP), dann .ID.tor
+        fuer den Filter"""
+        w = self.wirt
+        f = self.tor_router(i, vm['n'], weg)
         if f:
             return f
         objekte = self.qmp(vm, ('qom-list', {'path': '/objects'}))
@@ -4140,13 +4648,13 @@ class Turbo:
             if self.qmp(vm, ('object-add', {'qom-type': 'filter-redirector', 'id': 'torweg', 'netdev': 'netz', 'queue': 'tx',
                                             'outdev': 'tor-ab', 'indev': 'tor-ein', 'position': 'head'})) is None:
                 return 'QEMU kann die Umleitung nicht einbauen.'
-        self.tor_datei(i, vm['n'])
+        self.tor_datei(i, vm['n'], (weg or {}).get('modus', 'tor'))
         return None
 
-    def tor_datei(self, i, n):
+    def tor_datei(self, i, n, modus='tor'):
         lan, tab, tein, _ = self.tor_pfade(i, n)
         with open(self.wirt.p(f'.{i}.tor'), 'w') as f:
-            json.dump({'gw': lan, 'ab': tab, 'ein': tein}, f)
+            json.dump({'gw': lan, 'ab': tab, 'ein': tein, 'modus': modus}, f)
 
     def torweg_aus(self, i, vm):
         """Wieder direkt: der Filter gibt die Pakete wieder QEMUs NAT, dann Umleitung raus und Router aus"""
@@ -4169,6 +4677,9 @@ class Turbo:
             return {'fehler': 'Diese VM betreibt der Virtual Machine Manager, ihr Netz macht er.'}
         if vm.get('privat'):
             return {'fehler': 'Privat surfen geht immer über Tor.'}
+        weg = self.analysen.get(i, {}) if self.analysen.get(i, {}).get('stand') == 'laeuft' else {}
+        if (weg.get('weg') or {}).get('modus', 'direkt') != 'direkt' or (weg.get('weg') or {}).get('lesen'):
+            return {'fehler': 'Diese Analyse hat ihren eigenen Weg ins Netz, er steht im Fenster „Neue Analyse“.'}
         try:                                  # ihr Filter kann Tor erst, wenn ein Hilfsprogramm ab 13 ihn gestartet hat
             with open(self.wirt.p(f'.{i}.sperre')) as f:
                 neu = len(json.load(f)) >= 7
@@ -4301,18 +4812,7 @@ class Turbo:
             return None
 
     def pro_schreiben(self, i, p):
-        """Nur fuer den eigenen Benutzer lesbar (wie datei()): unter Windows legt WSL sie an, dort gelten die Rechte"""
-        w, text = self.wirt, json.dumps(p).encode()
-        if w.wsl:
-            r = subprocess.run(w.cmd(['sh', '-c', 'umask 077; cat > "$1.neu" && mv -f "$1.neu" "$1"', 'sh', w.q(f'.{i}.pro')]), input=text, capture_output=True,
-                               timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
-            if r.returncode:
-                raise OSError('Den Schlüssel konnte das Hilfsprogramm nicht speichern: ' + r.stderr.decode('utf-8', 'replace')[:200])
-            return
-        z = w.p(f'.{i}.pro')
-        with os.fdopen(os.open(z + '.neu', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f:
-            f.write(text)
-        os.replace(z + '.neu', z)
+        self.geheim_schreiben(json.dumps(p).encode(), f'.{i}.pro')
 
     def lizenz(self, i):
         """Fuer die Seite: ist die Pro-VM aktiviert, und was Windows dazu sagt (ohne den Schluessel). None: eine Evaluation"""
@@ -4453,7 +4953,7 @@ class Turbo:
         if i in self.vms and self.lebt(self.vms[i]):
             return {'fehler': 'Sie läuft noch: erst ausschalten.'}
         self.vms.pop(i, None)
-        for f in (f'{i}.qcow2', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn', f'.{i}.antwort.iso', f'.{i}.tor'):
+        for f in (f'{i}.qcow2', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn', f'.{i}.antwort.iso', f'.{i}.tor', f'.{i}.soft.json'):
             try:
                 os.remove(self.wirt.p(f))
             except OSError:
@@ -4466,6 +4966,7 @@ class Turbo:
     def analysen_liste(self, i):
         """Die Berichte, die von den Laeufen der Analyse-VM i geblieben sind (analysen/ID/NR, die VM selbst ist weg), neueste zuerst:
         [{nr, name, link, start, sekunden, bilder, abgebrochen, gestartet, pcap (Bytes)}]"""
+        self.berichte_raeumen()
         out, wo = [], self.wirt.p('analysen', i) if re.fullmatch(r'[a-z0-9]{1,16}', str(i)) else None
         for nr in sorted(os.listdir(wo), reverse=True)[:200] if wo and os.path.isdir(wo) else []:
             try:
@@ -4477,12 +4978,58 @@ class Turbo:
             pcap = os.path.join(wo, nr, 'mitschnitt.pcap')
             out.append({'nr': nr, 'name': pr.get('name', ''), 'link': pr.get('link', ''), 'start': b.get('start', ''), 'sekunden': b.get('sekunden', 0),
                         'bilder': b.get('bilder', 0), 'abgebrochen': b.get('abgebrochen', ''), 'gestartet': pr.get('gestartet'),
-                        'pcap': os.path.getsize(pcap) if os.path.exists(pcap) else 0})
+                        'pcap': os.path.getsize(pcap) if os.path.exists(pcap) else 0, 'schluessel': os.path.exists(os.path.join(wo, nr, 'schluessel.log')),
+                        'weg': b.get('weg'), 'bis': b.get('bis')})
         return {'berichte': out}
 
+    def berichte_raeumen(self):
+        """Berichte, deren Frist um ist (im Fenster "Neue Analyse" gewaehlt, Datei bis: Unix-Zeit), loeschen: beim Oeffnen der Liste und jede
+        Stunde (analyse_wache)"""
+        oben = self.wirt.p('analysen')
+        for i in os.listdir(oben) if os.path.isdir(oben) else []:
+            for nr in os.listdir(os.path.join(oben, i)) if re.fullmatch(r'[a-z0-9]{1,16}', i) else []:
+                try:
+                    with open(os.path.join(oben, i, nr, 'bis')) as f:
+                        if re.fullmatch(r'\d{8}-\d{6}', nr) and float(f.read()) < time.time():
+                            f.close()
+                            shutil.rmtree(os.path.join(oben, i, nr), ignore_errors=True)
+                except (OSError, ValueError):
+                    pass
+
+    def berichtweg(self, d):
+        """Einen Bericht loeschen, mit Bildern und Mitschnitt (Knopf in der Liste)"""
+        i, nr = str(d.get('id', '')), str(d.get('nr', ''))
+        if not re.fullmatch(r'[a-z0-9]{1,16}', i) or not re.fullmatch(r'\d{8}-\d{6}', nr):
+            return {'fehler': 'Diesen Bericht gibt es nicht.'}
+        if self.analysen.get(i, {}).get('nr') == nr:
+            if self.analysen[i].get('stand') == 'laeuft':
+                return {'fehler': 'Diese Analyse läuft noch.'}
+            del self.analysen[i]
+        shutil.rmtree(self.wirt.p('analysen', i, nr), ignore_errors=True)
+        return {'ok': not os.path.exists(self.wirt.p('analysen', i, nr))}
+
+    def soft_holen(self, i, d):
+        """Was in Windows installiert ist (Agent: SOFT), fuer das Fenster "Neue Analyse": in .ID.soft.json"""
+        d.senden(b'SOFT\n')
+        ende = time.time() + 40
+        while time.time() < ende:
+            z = d.zeile(2)
+            if z and z.startswith(b'SOFT '):
+                x = json.loads(base64.b64decode(z[5:]))
+                with open(self.wirt.p(f'.{i}.soft.json'), 'w', encoding='utf-8') as f:
+                    json.dump(x, f, ensure_ascii=False)
+                return x
+
+    def analysesoft(self, i):
+        try:
+            with open(self.wirt.p(f'.{i}.soft.json') if re.fullmatch(r'[a-z0-9]{1,16}', str(i)) else '', encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
     def analyse_datei(self, i, nr, name):
-        """Was von einem Lauf geblieben ist: bericht.json oder mitschnitt.pcap (fuer Wireshark)"""
-        if not (re.fullmatch(r'[a-z0-9]{1,16}', str(i)) and re.fullmatch(r'\d{8}-\d{6}', str(nr)) and name in ('bericht.json', 'mitschnitt.pcap')):
+        """Was von einem Lauf geblieben ist: bericht.json, mitschnitt.pcap (fuer Wireshark), schluessel.log (damit es das HTTPS darin liest)"""
+        if not (re.fullmatch(r'[a-z0-9]{1,16}', str(i)) and re.fullmatch(r'\d{8}-\d{6}', str(nr)) and name in ('bericht.json', 'mitschnitt.pcap', 'schluessel.log')):
             return None
         try:
             with open(self.wirt.p('analysen', i, nr, name), 'rb') as f:
@@ -4520,27 +5067,38 @@ class Turbo:
         # Wie lange: 0 heisst, bis man auf der Seite beendet (so lange, wie man in der VM ausprobieren will), sonst 10 s bis 24 h
         sek = int(d['sekunden']) if str(d.get('sekunden', '')).isdigit() else 0
         sek = sek and max(10, min(sek, 86400))
-        opt = {'ort': d.get('ort') if d.get('ort') in ('downloads', 'temp', 'desktop', 'appdata') else 'downloads',
+        weg = self.weg_wahl(d)
+        if isinstance(weg, str):
+            return {'fehler': weg}
+        opt = {'ort': d.get('ort') if d.get('ort') in ('downloads', 'temp', 'desktop', 'appdata', 'benutzer', 'dokumente', 'windows', 'c') else 'downloads',
                'befehl': str(d.get('befehl', ''))[:500], 'rechte': 'benutzer' if d.get('rechte') == 'benutzer' else 'admin',
-               'msi': 'fenster' if d.get('msi') == 'fenster' else 'still'}
+               'msi': 'fenster' if d.get('msi') == 'fenster' else 'still', 'uac': 'nein' if d.get('uac') == 'nein' else 'ja',
+               'region': d['region'] if re.fullmatch(r'[a-z]{2}-[A-Z]{2}', str(d.get('region', ''))) else '', 'klick': 'ja' if d.get('klick') == 'ja' else 'nein'}
+        verbergen = d.get('verbergen') == 'ja'
+        tage = int(d['tage']) if str(d.get('tage', '')).isdigit() and 0 < int(d['tage']) <= 3650 else 0     # so lange bleibt der Bericht, 0: immer
         link = str(d.get('link', '')).strip()
         if link:                                # statt einer Datei eine Adresse: sie geht im Browser in Windows auf (Agent: LINK)
             if not re.fullmatch(r'https?://[^\s"<>\\]{1,2000}', link):
                 return {'fehler': 'Die Adresse muss mit http:// oder https:// anfangen und darf keine Leerzeichen haben.'}
             name, daten = link, link.encode()
+            if d.get('surfen') == 'ja':
+                opt['aufrufe'] = 'nein'
             opt.update(link=link, browser=d.get('browser') if d.get('browser') in ('chrome', 'edge', 'firefox') else 'chrome')
         else:
             name = re.sub(r'[^\w.-]', '_', str(d.get('name', 'probe.exe')))[:80] or 'probe.exe'
             if d.get('endung') != 'nein':
                 name = richtige_endung(name, daten)
+            if verbergen:                       # auch in Windows heisst sie dann nichtssagend: ihr Name steht nirgends
+                name = uuid.uuid4().hex[:8] + os.path.splitext(name)[1]
         nr = time.strftime('%Y%m%d-%H%M%S')
         self.analysen[i] = {'stand': 'laeuft', 'schritt': 'Bereite vor …', 'nr': nr, 'name': name, 'sekunden': sek, 'bilder': 0, 'seit': time.time(),
                             'md5': hashlib.md5(daten).hexdigest(), 'sha256': hashlib.sha256(daten).hexdigest(), 'einstellungen': opt, 'maus': d.get('maus') != 'nein',
-                            'groesse': 0 if link else len(daten),
+                            'groesse': 0 if link else len(daten), 'weg': weg[1],
+                            **({'verborgen': True} if verbergen else {}), **({'tage': tage} if tage else {}),
                             **({'link': link} if link else {})}
         if link:
             daten = b''
-        threading.Thread(target=self.analyse_lauf, args=(i, vm, name, daten, sek, nr, opt), daemon=True).start()
+        threading.Thread(target=self.analyse_lauf, args=(i, vm, name, daten, sek, nr, opt, weg[0]), daemon=True).start()
         return {'ok': nr}
 
     # ── Die Analyse-VM als Vorlage (ab Hilfsprogramm 19): ihr fertig eingerichtetes Windows liegt in ID.qcow2, sein Arbeitsspeicher im
@@ -4609,6 +5167,10 @@ class Turbo:
         ein Lauf, der eben aus dem sauberen Stand gestartet ist"""
         w = self.wirt
         vm['einrichtung'] = {'phase': 'aufnahme'}
+        try:                                    # fuer die Liste im Fenster "Neue Analyse", ohne sie geht es auch
+            self.soft_holen(i, d)
+        except (OSError, ValueError):
+            pass
         for k in ('cd', 'post'):
             self.qmp(vm, ('eject', {'id': k, 'force': True}))
         for _ in range(2):                      # ein offenes Startmenue oder Fenstermenue zu: sonst steht es in jedem Lauf offen da
@@ -4724,6 +5286,9 @@ class Turbo:
                     continue
                 fassung, lz, zustand = p
                 self.tarn_merken(i)
+                if time.time() - self.__dict__.get('_geraeumt', 0) > 3600:
+                    self.__dict__['_geraeumt'] = time.time()
+                    self.berichte_raeumen()
                 if vm.get('wegwerf'):              # ein Lauf aus dem sauberen Stand: Windows ist fertig
                     vm['einrichtung'] = {'phase': 'bereit', 'laufzeit': lz}
                     continue
@@ -4772,7 +5337,7 @@ class Turbo:
             x, y = zx, zy
             time.sleep(r.uniform(0.4, 3.5))
 
-    def analyse_lauf(self, i, vm, name, daten, sek, nr, opt=None):
+    def analyse_lauf(self, i, vm, name, daten, sek, nr, opt=None, weg=None):
         w, a = self.wirt, self.analysen[i]
         ordner = w.p('analysen', i, nr)
         os.makedirs(ordner, exist_ok=True)
@@ -4856,6 +5421,16 @@ class Turbo:
                 d.senden(b'ZEIT %d\n' % int(time.time()))
                 d.ping(10)
                 self.bild_senden(vm, d)
+                # Der Weg ins Netz steht, bevor das Programm startet. Liest der Router HTTPS mit, bekommt Windows sein Zertifikat (opt.ca)
+                wegp = None
+                if weg:
+                    if weg['modus'] not in ('direkt', 'aus') or weg['lesen']:
+                        schritt('Stellt den Weg ins Netz her …')
+                    wegp = self.weg_setzen(i, vm, weg, halt, schritt)
+                    if wegp and wegp.ausgang:
+                        a['ausgang'] = wegp.ausgang
+                if wegp and wegp.ca:
+                    opt = {**(opt or {}), 'ca': wegp.ca}
                 try:
                     os.remove(mit)
                 except OSError:
@@ -4923,7 +5498,11 @@ class Turbo:
                             seit = jetzt - a['gestartet']
                             bild = jetzt + (4 if seit < 120 else 15 if seit < 1800 else 60)
                         if jetzt >= netz:
-                            a['netz'] = lesen.lesen().ergebnis()
+                            a['netz'] = netz_kurz(lesen.lesen().ergebnis())
+                            if wegp:
+                                a['netz'] = wegp.lesen().dazu(a['netz'], kurz=True)
+                                if wegp.ausgang:
+                                    a['ausgang'] = wegp.ausgang
                             netz = jetzt + 2
                         if jetzt > grenze:
                             raise OSError('Windows meldet sich nicht mehr.')
@@ -4970,12 +5549,29 @@ class Turbo:
                     raise OSError('Windows meldet: ' + str(bericht['fehler']))
                 schritt('Wertet den Netzwerkverkehr aus …')
                 bericht['netz'] = mitschnitt_lesen(mit)
+                bericht['weg'] = {**a.get('weg', {}), **({'ausgang': a['ausgang']} if a.get('ausgang') else {})}
+                if isinstance(bericht.get('einstellungen'), dict):
+                    bericht['einstellungen'].pop('ca', None)
+                if wegp:
+                    bericht['netz'] = wegp.lesen().dazu(bericht['netz'])
+                    if wegp.schluessel:         # damit liest Wireshark das HTTPS im Mitschnitt (Einstellungen, TLS, (Pre)-Master-Secret log)
+                        with open(os.path.join(ordner, 'schluessel.log'), 'w') as g:
+                            g.write('\n'.join(wegp.schluessel) + '\n')
                 schritt('Prüft den Ruf der Namen und Adressen (Whitelist, Sperrlisten, Land) …')
                 bericht['ruf'] = RUF.pruefe(ruf_schluessel(bericht), warten=120)['ruf']
                 if daten:
                     bericht['datei'] = datei_lesen(daten)
                 bericht['bilder'] = a['bilder']
                 bericht['nr'] = nr
+                if a.get('verborgen'):          # Quelle verbergen: kein Dateiname (der ist schon in Windows ein anderer), keine Adresse im Kopf
+                    bericht['verborgen'] = True
+                    if (bericht.get('probe') or {}).get('link'):
+                        bericht['probe'].update(name='', link='verborgen')
+                        (bericht.get('einstellungen') or {}).pop('link', None)
+                if a.get('tage'):
+                    bericht['bis'] = int(time.time()) + a['tage'] * 86400
+                    with open(os.path.join(ordner, 'bis'), 'w') as g:
+                        g.write(str(bericht['bis']))
                 with open(os.path.join(ordner, 'bericht.json'), 'w', encoding='utf-8') as g:
                     json.dump(bericht, g, ensure_ascii=False)
                 try:
@@ -5083,6 +5679,7 @@ class Turbo:
                 'draht': [d.split('-')[1] for d in (os.listdir(w.p('basis')) if w.qemu and os.path.isdir(w.p('basis')) else [])
                           if '-' in d and os.path.exists(w.p('basis', d, 'draht'))],   # Grundplatten, deren dwm die Webseite steuern kann
                 'basen': {n: self.fassung(n) for n in BASEN if self.fassung(n)} if w.qemu else {},
+                'wegkann': bool(w.qemu and self.weg_kann()),            # und kann auch die anderen Wege der Analyse (weg_setzen)
                 'torweg': bool(w.qemu and self.fassung('torweg')),      # der Tor-Router liegt hier (sonst laden: torweg)
                 'vorlagen': self.vorlagen()}                          # Analyse-VMs: gibt es ihren sauberen Stand (dann startet ein Lauf daraus)
 
@@ -6611,6 +7208,28 @@ class Turbo:
                 return {'fehler': 'Diese VM hat keine Netzwerkkarte von QEMU (vielleicht eine durchgereichte).'}
             vm['netz'] = an
             return {'ok': an}
+        if vm and vm.get('analyse'):              # das Kabel bleibt stecken, an ihm haengt auch ihr Agent: der Filter laesst nur noch ihn durch
+            p = self.wirt.p(f'.{d["id"]}.tor')
+            try:
+                with open(p) as f:
+                    t = json.load(f)
+            except (OSError, ValueError):
+                t = {'modus': 'aus'}
+            t.pop('zu', None)
+            if an and not t.get('gw'):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            elif not an or os.path.exists(p):
+                with open(p + '.neu', 'w') as f:
+                    json.dump({**t, **({} if an else {'zu': True})}, f)
+                os.replace(p + '.neu', p)
+            a = self.analysen.get(d['id'], {})
+            if an and a.get('stand') == 'laeuft' and (a.get('weg') or {}).get('modus') == 'aus':       # mitten im Lauf eingesteckt: so steht es im Bericht
+                a['weg'] = {'modus': 'direkt', 'lesen': False}
+            vm['netz'] = an
+            return {'ok': an}
         if not vm or self.qmp(vm, ('set_link', {'name': 'netz', 'up': an})) is None:
             return {'fehler': 'Das geht bei dieser VM erst nach dem nächsten Einschalten.' if vm else 'Die VM ist aus.'}
         vm['netz'] = an
@@ -7243,12 +7862,14 @@ def handle(h, origin, websocket):
         out = RUF.liste()
     elif was == 'analysen':                            # die Berichte frueherer Laeufe der Analyse-VM
         out = TURBO.analysen_liste(frage.get('id', ''))
+    elif was == 'analysesoft':                         # was in der Analyse-VM installiert ist
+        out = TURBO.analysesoft(frage.get('id', ''))
     elif was == 'analysedatei':                        # ein Bericht (JSON) oder Mitschnitt (pcap) daraus
         name = frage.get('datei', '')
         b = TURBO.analyse_datei(frage.get('id', ''), frage.get('nr', ''), name)
         if b is None:
             return kopf(404, 0)
-        kopf(200, len(b), 'application/json' if name.endswith('.json') else 'application/vnd.tcpdump.pcap')
+        kopf(200, len(b), 'application/json' if name.endswith('.json') else 'text/plain' if name.endswith('.log') else 'application/vnd.tcpdump.pcap')
         h.wfile.write(b)
         return
     elif was == 'analysebild':
@@ -7291,7 +7912,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'analysepro'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'analysepro', 'wege', 'berichtweg'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

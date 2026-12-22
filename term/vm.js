@@ -593,8 +593,8 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 20;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
-const ANALYSE_AB = 19;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
+const WERKZEUGE = 21;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const ANALYSE_AB = 21;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
 const analyseauftrag = new Map();             /* id -> die Datei (oder Adresse), die hinein soll, sobald ihr Lauf gestartet ist */
@@ -1346,105 +1346,336 @@ function analysekarte(c) {
 	const v = turbo.jetzt?.vorlagen?.[c.id];
 	return on.has(c.id) || !(v?.bereit || v?.auffrischen) || v.vorlaeufig ? open(c) : analysieren(c);
 }
-/* Neue Analyse, wie "Deep analysis" bei any.run: links das Programm und wie es startet (Ort, passende Endung, Befehlszeile,
- * Dauer, Netz, Tor), rechts das System (getarnt), mit welchen Rechten, Mausbewegung. Ein Knopf: ist die VM aus, startet sie
- * jetzt aus dem sauberen Stand (eine Wegwerf-VM nur fuer diese Datei), dann die Live-Ansicht. x: die VM (c) oder ihr Lauf (m) */
-function analysieren(x, vorher) {
-	const c = x.c || x, m = on.get(c.id);
-	/* Was: eine Datei, oder eine Adresse (Link), die der Browser in Windows oeffnet (wie "URL" bei any.run) */
-	let artlink = typeof vorher === "string";
-	const artdatei = button(T("Datei"), () => umschalten(false), "leise"), artadresse = button(T("Link (Adresse)"), () => umschalten(true), "leise");
-	const adresse = Object.assign(make("input", ""), { type: "url", placeholder: "https://…", spellcheck: false, value: artlink ? vorher : "" });
-	const browser = Object.assign(make("select", ""), { ariaLabel: T("Browser") });
-	for (const [v, t] of [["chrome", "Google Chrome"], ["edge", "Microsoft Edge"], ["firefox", "Mozilla Firefox"]]) browser.append(Object.assign(make("option", "", t), { value: v }));
-	const datei = Object.assign(make("input", ""), { type: "file", hidden: true });
-	const feld = make("div", "ablagefeld", make("b", "", T("Datei hierher ziehen oder klicken")), make("small", "", T("ein Programm (.exe, .msi), eine DLL, ein Dokument, ein Skript … bis 256 MB")));
-	let gewaehlt = vorher instanceof Blob ? vorher : null;
-	const zeigdatei = async () => {
-		if (!gewaehlt) return;
-		const d = gewaehlt, warn = await dateiwarnung(d);
-		if (d !== gewaehlt) return;
-		feld.replaceChildren(make("b", "", d.name), make("small", "", T`${(d.size / 1e6).toFixed(2)} MB · anderes: klicken oder ziehen`), ...(warn ? [make("small", "warn", warn)] : []));
+/* ── Neue Analyse, wie "Deep analysis" bei any.run, im Look des Terminals ──
+ * Oben: Tiefe Analyse oder Sicher surfen, Video, Hilfe. Links: Datei oder Adresse und wie sie startet, Dauer, Netz (HTTPS mitlesen,
+ * vorgetaeuschtes Netz, Weg ueber Tor, eigenen Proxy, eigenes VPN), Voreinstellungen. Rechts: Windows (Benutzerkontensteuerung, Rechte,
+ * Region, was installiert ist), Klicken von selbst, Privatsphaere, Start. "Einfach" zeigt nur das Noetigste, dann gelten fuer den Rest
+ * die empfohlenen Werte. Ein Knopf: ist die VM aus, startet sie jetzt aus dem sauberen Stand (eine Wegwerf-VM nur fuer diese Datei) */
+const ANALYSEVOR = { ort: "downloads", browser: "chrome", endung: true, verbergen: false, befehl: "", msi: true, sek: 0, netz: true, lesen: false, falsch: false, weg: "direkt", land: "", wegid: "",
+	uac: true, admin: true, region: "", klick: false, maus: true, tage: 0, teilen: false };
+const NUREINFACH = ["browser", "sek", "netz"];           /* was "Einfach" zeigt; alles andere steht dort auf ANALYSEVOR */
+const DAUERN = [10, 15, 30, 45, 60, 120, 300, 600, 1800, 3600, 0];   /* Sekunden, 0: bis man beendet */
+/* Laender mit mehreren Ausgaengen von Tor (onionoo.torproject.org, 2026-12-22: ab fuenf) */
+const TORLAENDER = ["us", "nl", "de", "se", "at", "fr", "ro", "no", "ch", "pl", "sg", "fi", "dk", "it", "cz", "is", "ua", "bg", "hu", "gb", "za", "hk", "ca", "md", "lt"];
+/* Regionen, die der Agent kennt (vmturbo.py $Regionen) */
+const REGIONEN = ["de-DE", "de-AT", "de-CH", "en-US", "en-GB", "fr-FR", "es-ES", "it-IT", "nl-NL", "pl-PL", "pt-BR", "tr-TR", "uk-UA", "ru-RU", "ja-JP", "ko-KR", "zh-CN", "ar-SA", "hi-IN"];
+const sprachname = k => { try { return new Intl.DisplayNames([ort()], { type: "language" }).of(k); } catch { return k; } };
+const BEFEHLE = [["/S", T("still installieren (NSIS, viele Setups)")], ["/VERYSILENT /NORESTART", T("still installieren (Inno Setup)")], ["/quiet /norestart", T("still installieren (WiX, Microsoft)")],
+	["/silent", T("still installieren (andere)")], ["/?", T("Hilfe des Programms zeigen")], ["DllRegisterServer", T("DLL: diese Funktion aufrufen")], ["#1", T("DLL: die erste Funktion aufrufen")]];
+/* Was man zuletzt gewaehlt hat, und die Voreinstellungen (localStorage glappaAnalyse): {modus, sichern, aktiv, liste: {Name: Werte}}. "" ist
+ * "Standard". Die Befehlszeile merkt sich nur, wer ausdruecklich speichert: sie passt meist nur zu der einen Datei */
+const analysewahl = () => { let g = null; try { g = JSON.parse(localStorage.glappaAnalyse || "null"); } catch { /* kaputt: neu anfangen */ }
+	return { modus: "pro", sichern: true, aktiv: "", ...g, liste: { "": {}, ...g?.liste } }; };
+const dauerwort = n => !n ? "∞" : n < 120 ? n + " s" : n < 3600 ? n / 60 + " min" : n / 3600 + " h";
+/* x: die VM (c) oder ihr Lauf (m); vorher: Datei oder Adresse, die schon feststeht; surf: gleich der Reiter "Sicher surfen" */
+function analysieren(x, vorher, surf = false) {
+	const c = x.c || x, m = on.get(c.id), wahlen = analysewahl();
+	let E, datei = vorher instanceof Blob ? vorher : null, wege = [], surfen = surf;
+	const wahl = (werte, titel) => { const s = make("select", ""); s.ariaLabel = titel; for (const [v, t] of werte) s.append(Object.assign(make("option", "", t), { value: v })); return s; };
+	const kreuz = (text, art = "checkbox") => { const i = Object.assign(make("input", ""), { type: art }); return [i, make("label", "haken", i, " " + text)]; };
+	const schalter = (text, titel) => { const i = Object.assign(make("input", "schalter"), { type: "checkbox", role: "switch" }), l = make("label", "schalterzeile", make("span", "", text), i); if (titel) l.title = titel; return [i, l]; };
+	const kasten = (titel, ...zeilen) => make("div", "kasten", make("h4", "", ...[titel].flat()), ...zeilen);
+	const feld = (k, ...v) => make("label", "feld", make("span", "", k), ...v);
+	const pro = (e, ...mehr) => { for (const z of [e, ...mehr]) z.classList.add("nurpro"); return e; };
+	/* ── Datei oder Adresse: ein Feld fuer beides ── */
+	const auswahl = Object.assign(make("input", ""), { type: "file", hidden: true });
+	const adresse = Object.assign(make("input", "adresse"), { type: "url", placeholder: T("https://… eintippen oder einfügen"), spellcheck: false, value: typeof vorher === "string" ? vorher : "", ariaLabel: T("Adresse") });
+	const leeren = Object.assign(button("×", e => { e.stopPropagation(); datei = null; auswahl.value = ""; adresse.value = ""; zeigwas(); adresse.focus(); }, "leise weg"), { title: T("Leeren") });
+	const dateiname = make("b", ""), dateitext = make("small", ""), dateiwarn = make("small", "warn");
+	const suchen = button(T("Datei aussuchen …"), () => auswahl.click(), "leise");
+	const dateizeile = make("div", "dateizeile", suchen, make("small", "", T("oder hierher ziehen: .exe, .msi, DLL, Dokument, Skript … bis 256 MB")));
+	const was = make("div", "ablagefeld eingabe", leeren, adresse, dateizeile, dateiname, dateitext, dateiwarn);
+	const zeigwas = async () => {
+		const d = datei;
+		adresse.hidden = dateizeile.hidden = !!d;
+		if (surfen) dateizeile.hidden = true;
+		dateiname.hidden = dateitext.hidden = !d;
+		leeren.hidden = !d && !adresse.value;
+		dateiwarn.hidden = true;
+		gleich();
+		if (!d) return;
+		dateiname.textContent = d.name;
+		dateitext.textContent = `${(d.size / 1e6).toFixed(2)} MB`;
+		const w = await dateiwarnung(d);
+		if (d === datei && w) { dateiwarn.textContent = w; dateiwarn.hidden = false; }
 	};
-	zeigdatei();
-	feld.onclick = () => datei.click();
-	datei.onchange = () => { gewaehlt = datei.files[0] || gewaehlt; zeigdatei(); };
-	feld.ondragover = e => { e.preventDefault(); feld.classList.add("ueber"); };
-	feld.ondragleave = () => feld.classList.remove("ueber");
-	feld.ondrop = e => { e.preventDefault(); feld.classList.remove("ueber"); gewaehlt = e.dataTransfer.files[0] || gewaehlt; zeigdatei(); };
-	const wahl = (werte, jetzt) => { const s = make("select", ""); for (const [v, t] of werte) s.append(Object.assign(make("option", "", t), { value: v, selected: v === jetzt })); return s; };
-	const haken = (an, text) => { const i = Object.assign(make("input", ""), { type: "checkbox", checked: an }); return [i, make("label", "haken", i, " " + text)]; };
-	const ort = wahl([["downloads", T("Downloads (wie heruntergeladen)")], ["temp", T("Temp-Ordner")], ["desktop", T("Desktop")], ["appdata", "AppData"]], "downloads");
-	const [endung, endungL] = haken(true, T("passend zum Inhalt machen (eine .exe ohne Endung startet sonst nicht)"));
-	const befehl = Object.assign(make("input", ""), { placeholder: T("Argumente, meist leer lassen"), spellcheck: false });
-	const [msi, msiL] = haken(true, T("still installieren (sonst wartet der Assistent auf „Weiter“, und es passiert nichts)"));
-	/* Wie lange: ohne Grenze, bis man beendet (installieren, starten, darin ausprobieren), oder von selbst nach einer Zeit */
-	const dauer = wahl([["0", T("bis du beendest")], ["60", "1 min"], ["120", "2 min"], ["300", "5 min"], ["600", "10 min"], ["1800", "30 min"]], "0");
-	const [netz, netzL] = haken(!m?.netzaus, T("verbunden (sonst ganz ohne Internet)"));
-	const [tor, torL] = haken(torist(c), T("über Tor (das Programm sieht nicht deine Adresse, manches geht dann aber nicht)"));
-	const rechte = wahl([["admin", T("Administrator (die Benutzerkontensteuerung sagt von selbst Ja)")], ["benutzer", T("gewöhnlicher Benutzer, ohne Adminrechte")]], "admin");
-	const [maus, mausL] = haken(true, T("die Maus bewegt sich wie von Hand (manche Schadprogramme warten darauf)"));
-	const v = turbo.jetzt?.vorlagen?.[c.id], e = turbo.jetzt?.laufen?.[c.id]?.einrichtung;
+	const nimm = d => { if (!d) return; datei = d; if (surfen) umreiter(false); zeigwas(); };
+	auswahl.onchange = () => nimm(auswahl.files[0]);
+	was.ondragover = e => { e.preventDefault(); was.classList.add("ueber"); };
+	was.ondragleave = () => was.classList.remove("ueber");
+	was.ondrop = e => { e.preventDefault(); was.classList.remove("ueber"); nimm(e.dataTransfer.files[0]); };
+	adresse.oninput = () => { leeren.hidden = !adresse.value; gleich(); };
+	adresse.onkeydown = e => { if (e.key === "Enter") los(); };
+	const ortw = wahl([["downloads", T("Downloads (wie heruntergeladen)")], ["temp", T("Temp-Ordner")], ["desktop", T("Desktop")], ["dokumente", T("Dokumente")], ["benutzer", T("Benutzerordner")], ["appdata", "AppData"],
+		["windows", "C:\\Windows"], ["c", "C:\\"]], T("Starten aus"));
+	const browser = wahl([["chrome", "Google Chrome"], ["edge", "Microsoft Edge"], ["firefox", "Mozilla Firefox"]], T("Im Browser öffnen"));
+	const [endung, endungL] = schalter(T("Endung passend machen"), T("Eine .exe ohne Endung startet sonst nicht: die Endung kommt aus dem Inhalt der Datei."));
+	const [verbergen, verbergenL] = kreuz(T("Quelle verbergen"));
+	verbergenL.title = T("Der Bericht nennt weder den Namen der Datei noch die Adresse, und in Windows heißt die Datei nichtssagend. Prüfsummen stehen trotzdem darin.");
+	const befehl = Object.assign(make("input", ""), { placeholder: T("Eintippen oder aus der Liste wählen"), spellcheck: false, ariaLabel: T("Befehlszeile") });
+	const liste = make("datalist", "", ...BEFEHLE.map(([v, t]) => Object.assign(make("option", "", t), { value: v })));
+	liste.id = "analysebefehle";
+	befehl.setAttribute("list", liste.id);
+	const [msi, msiL] = kreuz(T("MSI-Paket still installieren (sonst wartet der Assistent auf „Weiter“)"));
+	const ortF = feld(T("Starten aus"), ortw), browserF = feld(T("Im Browser öffnen"), browser), befehlF = feld(T("Befehlszeile"), befehl, liste);
+	/* ── Dauer ── */
+	const regler = Object.assign(make("input", ""), { type: "range", min: 0, max: DAUERN.length - 1, step: 1, ariaLabel: T("Dauer") }), reglerwert = make("b", "");
+	const marken = make("div", "marken", ...DAUERN.map((n, i) => { const b = button(n ? n < 60 ? String(n) : dauerwort(n) : "∞", () => { regler.value = i; regler.dispatchEvent(new Event("change", { bubbles: true })); }, "leise"); b.tabIndex = -1; return b; }));
+	regler.oninput = () => { const n = DAUERN[regler.value]; reglerwert.textContent = n ? dauerwort(n) : T("bis du beendest"); regler.setAttribute("aria-valuetext", reglerwert.textContent); };
+	/* ── Netz ── */
+	const [netz, netzL] = schalter(T("Verbunden"), T("Aus: ganz ohne Internet, wie ein gezogenes Kabel."));
+	const [lesen, lesenL] = kreuz(T("HTTPS mitlesen (MITM)"));
+	lesenL.title = T("Der Bericht zeigt auch, was in verschlüsselten Verbindungen steht: jede Adresse, Anfrage und Antwort. Dafür bekommt Windows ein Zertifikat, das nur für diesen Lauf gilt. Manche Programme merken das und lehnen ab, ihre Verbindung geht dann ungelesen durch.");
+	const [falsch, falschL] = kreuz(T("Netz vortäuschen (Fake-Netz)"));
+	falschL.title = T("Nichts geht hinaus. Jeder Name und jede Adresse antwortet trotzdem, HTTPS, HTTP und Mail nehmen alles an: so zeigt ein Programm, wohin es sich verbinden will und was es schickt, ohne dass jemand davon erfährt.");
+	const [tor, torL] = kreuz(T("über Tor")), [proxy, proxyL] = kreuz(T("über Proxy")), [vpn, vpnL] = kreuz(T("über mein VPN"));
+	proxyL.title = T("Ein eigener Proxy (SOCKS5 oder HTTP), auch der eines Anbieters für private Anschlüsse („Residential Proxy“).");
+	vpnL.title = T("Ein eigenes VPN mit WireGuard: seine Konfiguration (.conf) bekommst du beim Anbieter.");
+	const vpnzahl = make("small", "", "");
+	vpnL.append(vpnzahl);
+	const landw = wahl([["", T("schnellstes Land")], ...TORLAENDER.map(k => [k, land(k.toUpperCase())]).sort((a, z) => a[1].localeCompare(z[1]))], T("Land, in dem Tor herauskommt"));
+	const wegw = { proxy: wahl([], T("Proxy")), vpn: wahl([], T("VPN")) };
+	const plus = art => Object.assign(button("+", () => wegneu(art), "leise"), { title: art === "vpn" ? T("VPN hinzufügen") : T("Proxy hinzufügen") });
+	const minus = art => Object.assign(button("×", async () => { const id = wegw[art].value; if (id) wegliste(await turbo.wege({ was: "weg", id }), art); }, "leise"), { title: T("Diesen Eintrag löschen") });
+	const wegbox = make("div", "wegneu");
+	wegbox.hidden = true;
+	function wegliste(r, art, id) {
+		if (r.fehler) return void (msg.textContent = schritttext(r.fehler));
+		wege = r.wege || [];
+		for (const a of ["proxy", "vpn"]) {
+			const l = wege.filter(w => w.art === a), jetzt = a === art ? id || "" : wegw[a].value || (E.weg === a ? E.wegid : "");
+			wegw[a].replaceChildren(...(l.length ? [] : [Object.assign(make("option", "", T("keiner angelegt")), { value: "" })]), ...l.map(w => Object.assign(make("option", "", w.name === w.ziel ? w.name : `${w.name} (${w.ziel})`), { value: w.id })));
+			wegw[a].value = l.some(w => w.id === jetzt) ? jetzt : l[0]?.id || "";
+		}
+		vpnzahl.textContent = ` (${wege.filter(w => w.art === "vpn").length}/100)`;
+		if (art && !wegw[art].value) ({ proxy, vpn })[art].checked = false;
+		gleich();
+	}
+	function wegneu(art) {
+		const name = Object.assign(make("input", ""), { placeholder: T("Name (frei wählbar)"), maxLength: 60, spellcheck: false });
+		const text = art === "vpn" ? Object.assign(make("textarea", ""), { rows: 7, spellcheck: false, placeholder: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …\nAllowedIPs = 0.0.0.0/0" })
+			: Object.assign(make("input", ""), { placeholder: "socks5://name:passwort@adresse:port", spellcheck: false, autocomplete: "off" });
+		const conf = Object.assign(make("input", ""), { type: "file", accept: ".conf", hidden: true });
+		conf.onchange = async () => { const f = conf.files[0]; if (!f || f.size > 20000) return; text.value = await f.text(); name.value ||= f.name.replace(/\.conf$/i, ""); };
+		const hin = async () => {
+			const r = await turbo.wege({ was: "dazu", art, name: name.value, text: text.value });
+			if (r.fehler) return void (msg.textContent = schritttext(r.fehler));
+			msg.textContent = "";
+			wegbox.hidden = true;
+			for (const k of [tor, proxy, vpn]) k.checked = false;
+			({ proxy, vpn })[art].checked = true;
+			wegliste(r, art, r.neu);
+			sammeln();
+		};
+		text.onkeydown = e => { if (e.key === "Enter" && art === "proxy") hin(); };
+		wegbox.replaceChildren(make("b", "", art === "vpn" ? T("VPN (WireGuard)") : T("Proxy (SOCKS5 oder HTTP)")), name, text, conf, make("div", "", button(T("Hinzufügen"), hin), ...(art === "vpn" ? [" ", button(T(".conf öffnen …"), () => conf.click(), "leise")] : []), " ",
+			button(T("Abbrechen"), () => { wegbox.hidden = true; }, "leise")), make("small", "", T("Bleibt beim Hilfsprogramm auf deinem PC, nur für dein Konto lesbar. Diese Seite sieht danach nur Name und Ziel.")));
+		wegbox.hidden = false;
+		name.focus();
+	}
+	/* immer nur ein Weg */
+	for (const [k, a] of [[tor, "tor"], [proxy, "proxy"], [vpn, "vpn"]]) k.addEventListener("change", () => {
+		if (!k.checked) return;
+		for (const z of [tor, proxy, vpn]) if (z !== k) z.checked = false;
+		if (a !== "tor" && !wegw[a].value) { k.checked = false; wegneu(a); }
+	});
+	/* ── Windows ── */
+	const vms = all.filter(v => systems[v.os]?.analyse), v = turbo.jetzt?.vorlagen?.[c.id];
+	const edition = v => (v.edition === "pro" ? "Windows 11 Pro" : "Windows 11 Enterprise Evaluation") + " (64 Bit)";
+	const system = wahl([...vms.map(v => [v.id, edition(v) + (vms.length > 1 ? ` · ${v.name}` : "")]), ["neu", T("+ anderes Windows anlegen …")]], T("Betriebssystem"));
+	system.value = c.id;
+	system.onchange = e => { e.stopPropagation(); if (system.value === "neu") return analyseanlegen(); const z = all.find(v => v.id === system.value); if (z && z.id !== c.id) analysieren(z, datei || adresse.value, surfen); };
+	const [uac, uacL] = schalter(T("UAC bestätigen"), T("Fragt ein Programm nach Administratorrechten (Benutzerkontensteuerung), sagt Windows von selbst Ja. Aus: die Frage erscheint, und du antwortest in der VM."));
+	const [admin, adminL] = schalter(T("Mit Adminrechten"), T("Das Programm startet gleich als Administrator. Aus: es startet wie nach einem Doppelklick, als gewöhnlicher Benutzer."));
+	const soft = wahl([["alles", T("Vollständig")]], T("Programme"));
+	const region = wahl([["", T("wie eingerichtet (de-DE)")], ...REGIONEN.filter(k => k !== "de-DE").map(k => [k, `${sprachname(k)} · ${k}`])], T("Region und Tastatur"));
+	region.title = T("Datumsformat, Land, Uhrzeit und Tastatur: danach schauen Schadprogramme, um manche Länder auszulassen. Die Fenster von Windows bleiben deutsch.");
+	const softreiter = make("div", "livereiter"), softliste = make("div", "softliste");
+	const zeigsoft = (x, art) => {
+		const arten = [["programme", T("Programme")], ["updates", T("Updates")], ["werkzeuge", T("Werkzeuge")]];
+		softreiter.replaceChildren(...arten.map(([k, t]) => button(`${t} ${x[k]?.length ?? ""}`, () => zeigsoft(x, k), k === art ? "leise an" : "leise")));
+		softliste.replaceChildren(...(x[art]?.length ? x[art].map(p => make("div", "", make("span", "", p.name), make("span", "", p.version || ""))) : [make("small", "", x.programme ? T("nichts") : T("Die Liste kommt, sobald sich die Vorlage das nächste Mal ihren sauberen Stand merkt."))]));
+	};
+	zeigsoft({}, "programme");
+	/* ── Sonst ── */
+	const [klick, klickL] = schalter(T("Von selbst durchklicken"), T("In jedem neuen Fenster: Lizenz annehmen, dann Weiter, Installieren, Ja, OK. Nie Abbrechen oder Zurück. Nach festen Regeln, keine KI. Jeder Klick steht im Bericht."));
+	const [maus, mausL] = schalter(T("Maus bewegen wie von Hand"), T("Manche Schadprogramme warten auf Mausbewegungen, bevor sie etwas tun."));
+	const [ich, ichL] = kreuz(T("nur ich"), "radio"), [teilen, teilenL] = kreuz(T("auch als Datei zum Weitergeben"), "radio");
+	ich.name = teilen.name = "analyseprivat";
+	ichL.title = T("Datei und Bericht bleiben auf diesem PC, nichts davon geht an Glappa oder andere.");
+	teilenL.title = T("Am Ende speichert dein Browser den Bericht als eine HTML-Datei: die kannst du verschicken, wem du willst. Hochgeladen wird nichts.");
+	const [loesch, loeschL] = kreuz(T("Bericht löschen nach")), tage = wahl([["1", T("1 Tag")], ["7", T("1 Woche")], ["14", T("2 Wochen")], ["30", T("1 Monat")], ["90", T("3 Monaten")]], T("Bericht löschen nach"));
+	tage.value = "14";
+	/* ── Voreinstellungen ── */
+	const vorwahl = make("select", ""), [sichern, sichernL] = kreuz(T("Änderungen gleich merken"));
+	vorwahl.ariaLabel = T("Voreinstellung");
+	const vorzahl = make("small", ""), vorname = Object.assign(make("input", ""), { placeholder: T("Name der Voreinstellung"), maxLength: 40, hidden: true });
+	const merken = () => { localStorage.glappaAnalyse = JSON.stringify(wahlen); };
+	const zeigvor = () => {
+		const l = Object.keys(wahlen.liste).filter(Boolean).sort((a, z) => a.localeCompare(z));
+		vorwahl.replaceChildren(...["", ...l].map(n => Object.assign(make("option", "", n || T("Standard")), { value: n })));
+		vorwahl.value = wahlen.aktiv in wahlen.liste ? wahlen.aktiv : "";
+		vorzahl.textContent = ` (${l.length + 1}/100)`;
+		vorweg.title = wahlen.aktiv ? T("Diese Voreinstellung löschen") : T("Auf die empfohlenen Werte zurücksetzen");
+	};
+	const vorneu = () => {
+		if (vorname.hidden) { vorname.hidden = false; vorname.value = ""; return vorname.focus(); }
+		const n = vorname.value.trim();
+		if (n && (n in wahlen.liste || Object.keys(wahlen.liste).length < 100)) { wahlen.liste[n] = { ...E }; wahlen.aktiv = n; merken(); zeigvor(); }
+		vorname.hidden = true;
+	};
+	vorname.onkeydown = e => { if (e.key === "Enter") vorneu(); if (e.key === "Escape") { e.stopPropagation(); vorname.hidden = true; } };
+	const vorplus = Object.assign(button("+", vorneu, "leise"), { title: T("Diese Einstellungen unter einem neuen Namen speichern") });
+	const vorsave = Object.assign(button(T("Speichern"), () => { wahlen.liste[wahlen.aktiv] = { ...E }; merken(); msg.textContent = T("Gespeichert."); }, "leise"), { title: T("Diese Einstellungen in der gewählten Voreinstellung speichern") });
+	const vorweg = button("×", () => { if (wahlen.aktiv) delete wahlen.liste[wahlen.aktiv]; else wahlen.liste[""] = {}; wahlen.aktiv = ""; merken(); zeigvor(); setzen(wahlen.liste[""]); }, "leise");
+	vorwahl.onchange = e => { e.stopPropagation(); wahlen.aktiv = vorwahl.value; merken(); zeigvor(); setzen(wahlen.liste[wahlen.aktiv]); };
+	/* ── Werte in die Felder und zurueck ── */
+	function setzen(w) {
+		E = { ...ANALYSEVOR, ...w };
+		for (const [k, f] of Object.entries({ ort: ortw, browser, befehl, land: landw, region })) f.value = E[k];
+		for (const [k, f] of Object.entries({ endung, verbergen, msi, netz, lesen, falsch, uac, admin, klick, maus, teilen })) f.checked = E[k];
+		ich.checked = !E.teilen;
+		for (const [k, f] of Object.entries({ tor, proxy, vpn })) f.checked = E.weg === k;
+		if (wegw[E.weg] && E.wegid) wegw[E.weg].value = E.wegid;
+		loesch.checked = !!E.tage;
+		if (E.tage) tage.value = String(E.tage);
+		regler.value = Math.max(0, DAUERN.indexOf(E.sek));
+		regler.oninput();
+		gleich();
+	}
+	function sammeln() {
+		const weg = tor.checked ? "tor" : proxy.checked ? "proxy" : vpn.checked ? "vpn" : "direkt";
+		Object.assign(E, { ort: ortw.value, browser: browser.value, endung: endung.checked, verbergen: verbergen.checked, befehl: befehl.value, msi: msi.checked, sek: DAUERN[regler.value], netz: netz.checked, lesen: lesen.checked,
+			falsch: falsch.checked, weg, land: landw.value, wegid: wegw[weg]?.value || "", uac: uac.checked, admin: admin.checked, region: region.value, klick: klick.checked, maus: maus.checked,
+			tage: loesch.checked ? +tage.value : 0, teilen: teilen.checked });
+		gleich();
+		if (!wahlen.sichern) return;
+		const { befehl: _, ...rest } = E;
+		wahlen.liste[wahlen.aktiv] = { ...rest, ...(wahlen.liste[wahlen.aktiv]?.befehl ? { befehl: wahlen.liste[wahlen.aktiv].befehl } : {}) };
+		merken();
+	}
+	/* Was gerade nichts bewirkt, ist grau */
+	function gleich() {
+		const link = surfen || !datei && !!adresse.value.trim(), an = (l, wenn) => { l.classList.toggle("grau", !wenn); for (const f of l.matches("input, select, button") ? [l] : l.querySelectorAll("input, select, button")) f.disabled = !wenn; };
+		an(ortF, !link); an(endungL, !link); an(befehlF, !link); an(browserF, !datei);
+		msiL.hidden = !/\.msi$/i.test(datei?.name || "");
+		an(falschL, netz.checked); an(lesenL, netz.checked && !falsch.checked);
+		for (const [l, k, ...f] of [[torL, tor, landw], [proxyL, proxy, wegw.proxy], [vpnL, vpn, wegw.vpn]]) { an(l, netz.checked && !falsch.checked); for (const z of f) an(z, netz.checked && !falsch.checked && k.checked); }
+		an(uacL, !admin.checked); an(adminL, !link); an(tage, loesch.checked); an(klickL, !surfen); an(mausL, !surfen);
+		lauf.textContent = surfen ? T("▶ Seite öffnen") : T("▶ Analyse starten");
+	}
+	/* ── Kopf: Reiter, Video, Hilfe, Schliessen ── */
+	const tief = button(T("Tiefe Analyse"), () => umreiter(false), "leise"), sicher = button(T("Sicher surfen"), () => umreiter(true), "leise");
+	sicher.title = T("Eine Seite in der VM öffnen und darin surfen, so lange du willst: Bild groß, die Maus gehört dir. Danach ist alles gelöscht.");
+	const [video, videoL] = schalter(T("Video-Übertragung"), T("Bewegt sich in der VM viel, kommt das Bild als Video (H.264), flüssiger. Aus: immer Punkt für Punkt, schärfer, aber langsamer."));
+	video.checked = localStorage.glappaVideo !== "0";
+	video.onchange = e => { e.stopPropagation(); localStorage.glappaVideo = video.checked ? "1" : "0"; };
+	const hilfe = make("div", "kasten nahilfe");
+	hilfe.hidden = true;
+	const zurueck = () => show(on.has(c.id) ? c.id : null);
+	const kopf = make("div", "nakopf", tief, sicher, make("span", "luft"), videoL, Object.assign(button("?", () => {
+		hilfe.replaceChildren(make("h4", "", T("Hilfe")), make("dl", "", ...[ [T("Vorsicht"), T("An deinen PC und dein Netz kommt die VM nicht (Filter, Käfig). Eine Garantie gegen jede Schadsoftware ist das nicht: nimm nichts, dessen Ausbruch aus einer VM du fürchten musst.")],
+			[T("Tarnung"), T("Getarnt als gewöhnlicher PC: Hersteller, BIOS, Platte, Netzkarte, Rechner- und Benutzername wie echt, keine VM-Treiber. Sucht das Programm trotzdem nach einer VM, steht das im Bericht.")],
+			...[endungL, verbergenL, lesenL, falschL, proxyL, vpnL, uacL, adminL, region, klickL, mausL, ichL, teilenL, sicher, videoL, autolos].map(l => [l === region ? T("Region und Tastatur") : l === autolos ? "Auto" : l.textContent.trim(), l.title]) ].flatMap(([k, t]) => [make("dt", "", k), make("dd", "", t)])));
+		hilfe.hidden = !hilfe.hidden;
+	}, "leise"), { title: T("Was bedeutet was?") }), Object.assign(button("×", zurueck, "leise"), { title: T("Schließen") }));
+	const einfach = button(T("Einfach"), () => modus("einfach"), "leise"), proknopf = button("Pro", () => modus("pro"), "leise"), berichtzahl = button(T("Berichte …"), () => berichte(c), "leise");
+	const box = make("div", "neueanalyse");
+	let dauerK;
+	function modus(k) { wahlen.modus = k; merken(); box.classList.toggle("einfach", k === "einfach"); einfach.classList.toggle("an", k === "einfach"); proknopf.classList.toggle("an", k !== "einfach"); }
+	function umreiter(s) {
+		surfen = s;
+		tief.classList.toggle("an", !s); sicher.classList.toggle("an", s);
+		if (s) { datei = null; auswahl.value = ""; }
+		dauerK.hidden = autolos.hidden = s;     /* gesurft wird ohne Zeitgrenze, und von selbst klickt dabei nichts */
+		zeigwas();
+		if (s) adresse.focus();
+	}
+	/* ── Los ── */
+	const e = turbo.jetzt?.laufen?.[c.id]?.einrichtung;
 	const noch = m ? einrichtungstext(e, turbo.jetzt?.platten?.[c.id] || 0, (Date.now() - m.seit) / 1000) : v?.bereit ? "" : v?.auffrischen ? T("Windows bekommt zuerst eine neue Fassung des Agents (einmal, etwa eine Minute)") : T("Windows richtet sich zuerst ein (einmal, rund 25 min)");
 	const msg = make("p", "msg", noch ? T("Noch nicht bereit: ") + noch + T(". Du kannst schon starten: die Analyse wartet dann, oder du drückst in der Live-Ansicht „Nicht warten“.") : "");
 	msg.setAttribute("role", "status");
-	const kasten = (titel, ...zeilen) => make("div", "kasten", make("h4", "", titel), ...zeilen);
-	const zeile = (k, ...v) => make("div", "zeile", make("span", "", k), make("div", "", ...v));
-	const los = async () => {
-		const link = adresse.value.trim().replace(/^(?!https?:\/\/)(?=[\w-]+\.)/i, "https://");   /* "example.com" geht auch */
-		if (artlink && !/^https?:\/\/\S+$/i.test(link)) return void (msg.textContent = T("Gib eine Adresse ein, etwa https://example.com"));
-		if (!artlink && !gewaehlt) return void (msg.textContent = T("Such zuerst eine Datei aus."));
-		const auftrag = { datei: artlink ? null : gewaehlt, sekunden: dauer.value, netz: netz.checked, tor: tor.checked, msg,
-			name: artlink ? link : gewaehlt.name, vorher: artlink ? link : gewaehlt,
-			einstellungen: { ort: ort.value, endung: endung.checked ? "ja" : "nein", befehl: befehl.value, rechte: rechte.value, maus: maus.checked ? "ja" : "nein",
-				msi: msi.checked ? "still" : "fenster", ...(artlink ? { link, browser: browser.value } : {}) } };
+	const lauf = button("", () => los(), "analyselos"), autolos = Object.assign(button("✨ Auto", () => los(true), "leise analyseauto"), { title: T("Startet mit dem, was meistens am meisten zeigt: klickt sich von selbst durch, bewegt die Maus, liest HTTPS mit und hört von selbst auf (ohne eingestellte Dauer nach 2 Minuten). Alles andere bleibt, wie du es eingestellt hast.") });
+	let laedt = false;
+	async function los(auto = false) {
+		const link = adresse.value.trim().replace(/^(?!https?:\/\/)(?=[\w-]+\.)/i, "https://"), mitlink = !datei;   /* "example.com" geht auch */
+		if (laedt) return;
+		if (mitlink && !link) return void (msg.textContent = surfen ? T("Gib eine Adresse ein, etwa https://example.com") : T("Such zuerst eine Datei aus oder gib eine Adresse ein."));
+		if (mitlink && !/^https?:\/\/[^\s"<>\\]+$/i.test(link)) return void (msg.textContent = T("Gib eine Adresse ein, etwa https://example.com"));
+		sammeln();
+		let o = { ...E };
+		if (wahlen.modus === "einfach") o = { ...ANALYSEVOR, ...Object.fromEntries(NUREINFACH.map(k => [k, E[k]])) };
+		if (auto) o = { ...o, klick: true, maus: true, lesen: true, sek: o.sek || 120 };
+		if (surfen) o = { ...o, klick: false, maus: false, sek: 0 };
+		const weg = !o.netz ? "direkt" : o.falsch ? "falsch" : o.weg, mit = o.netz && !o.falsch && o.lesen;
+		if ((weg !== "direkt" || mit) && !turbo.jetzt?.wegkann) {      /* der Router dafuer (einmal, rund 30 MB) */
+			laedt = true;
+			try {
+				const da = await turbo.hole("torweg", t => { msg.textContent = T("Lädt den Router für diesen Weg ins Netz … ") + t; }, () => !msg.isConnected);
+				if (!da) return;
+				await turbo.frag(true);
+			} catch (x) { return void (msg.textContent = x.message); } finally { laedt = false; }
+			if (!turbo.jetzt?.wegkann) return void (msg.textContent = T("Dafür braucht es die neue Fassung des Hilfsprogramms (Neue VM, dort steht, wie)."));
+		}
+		const ja = x => x ? "ja" : "nein";
+		if (!mitlink && o.msi && /\.msi$/i.test(datei.name)) o.admin = true;      /* still fragt ein MSI-Paket nichts, auch nicht nach Rechten: ohne sie braeche es ab */
+		const auftrag = { datei: mitlink ? null : datei, sekunden: o.sek, netz: o.netz, msg, name: o.verbergen ? T("(Quelle verborgen)") : mitlink ? link : datei.name, vorher: mitlink ? link : datei, teilen: o.teilen, surfen,
+			einstellungen: { ort: o.ort, endung: ja(o.endung), befehl: mitlink ? "" : o.befehl, rechte: o.admin && !mitlink ? "admin" : "benutzer", uac: ja(o.uac), maus: ja(o.maus), msi: o.msi ? "still" : "fenster", region: o.region, klick: ja(o.klick),
+				verbergen: ja(o.verbergen), tage: o.tage, netz: ja(o.netz), weg, land: o.land, wegid: o.wegid, lesen: ja(mit), ...(mitlink ? { link, browser: o.browser, ...(surfen ? { surfen: "ja" } : {}) } : {}) } };
 		const jetzt = on.get(c.id);
 		if (jetzt?.rfb) return analyseschicken(jetzt, auftrag);
 		if (jetzt) return void (msg.textContent = T("Sie startet gerade, gleich nochmal."));
-		/* aus: jetzt einschalten, aus dem sauberen Stand. Sobald sie da ist, geht die Datei hinein (startturbo) */
-		if (torhelfer(c) && !!c.tor !== tor.checked) { c.tor = tor.checked; keep(c); }
+		/* aus: jetzt einschalten, aus dem sauberen Stand. Sobald sie da ist, geht die Datei hinein (startturbo). Ihren Weg ins Netz
+		 * waehlt der Lauf (vmturbo.py weg_setzen), nicht mehr der Schalter der VM */
+		if (c.tor) { c.tor = false; keep(c); }
 		analyseauftrag.set(c.id, auftrag);
 		msg.textContent = T("Startet eine frische VM aus dem sauberen Stand …");
 		open(c);
-	};
-	const dateiteil = make("div", "", feld, datei, zeile(T("Starten aus"), ort), zeile(T("Endung"), endungL), zeile(T("Befehlszeile"), befehl), zeile(T("MSI-Paket"), msiL));
-	const linkteil = make("div", "", zeile(T("Adresse"), adresse), zeile("Browser", browser),
-		make("small", "", T("Der Browser öffnet die Seite in Windows, wie ein Mensch sie anklickt. Aufgezeichnet wird alles, was er dabei tut: Downloads, gestartete Programme, Verbindungen. Safe Browsing und SmartScreen sind aus, damit man sieht, was die Seite wirklich tut.")));
-	function umschalten(l) {
-		artlink = l;
-		dateiteil.hidden = l; linkteil.hidden = !l;
-		artdatei.classList.toggle("an", !l); artadresse.classList.toggle("an", l);
-		if (l) adresse.focus();
 	}
-	sheet(T("NEUE ANALYSE"), T`Eine frische VM nur für diese Datei: sie startet aus dem sauberen Stand von „${c.name}“, du siehst live, was das Programm tut, und kannst darin so lange ausprobieren, wie du willst. Nach dem Beenden ist die VM gelöscht, der Bericht bleibt.`,
-		make("div", "neueanalyse",
-			make("div", "spalte",
-				kasten(T("Was"), make("div", "livereiter artwahl", artdatei, artadresse), dateiteil, linkteil),
-				kasten(T("Dauer"), dauer, make("small", "", T("Installieren, starten, darin klicken: so lange, wie du brauchst. „Beenden“ macht den Bericht, danach ist die VM weg."))),
-				kasten(T("Netz"), netzL, torL, make("small", "", T("Zu jeder Adresse steht ihr Ruf (Whitelist, Sperrlisten) und ihr Land. "),
-					button(T("Whitelist und Sperrlisten …"), () => rufblatt(() => analysieren(c, artlink ? adresse.value : gewaehlt)), "leise")))),
-			make("div", "spalte",
-				kasten(T("System"), make("p", "", make("b", "", c.edition === "pro" ? "Windows 11 Pro (64 Bit)" : "Windows 11 Enterprise Evaluation (64 Bit)")),
-					make("small", "", T("Getarnt als gewöhnlicher PC: Hersteller, BIOS, Platte, Netzkarte, Rechner- und Benutzername wie echt, keine VM-Treiber. Sucht das Programm trotzdem nach einer VM, steht das im Bericht."))),
-				kasten(T("Rechte"), rechte),
-				kasten(T("Wie ein Mensch"), mausL),
-				kasten(T("Vorsicht"), make("small", "", T("An deinen PC und dein Netz kommt die VM nicht (Filter, Käfig). Eine Garantie gegen jede Schadsoftware ist das nicht: nimm nichts, dessen Ausbruch aus einer VM du fürchten musst."))))),
-		msg, button(T("▶ Analyse starten"), los, "analyselos"), button(T("Berichte …"), () => berichte(c), "leise"), button(T("Zurück"), () => show(on.has(c.id) ? c.id : null), "leise"));
-	umschalten(artlink);
-	adresse.onkeydown = e => { if (e.key === "Enter") los(); };
+	const reihe = (...k) => make("div", "reihe", ...k);
+	box.append(
+		make("div", "breit", kopf, make("div", "namodus", make("div", "zweier", einfach, proknopf), make("span", "luft"), make("small", "", T("Analysen: ∞, alle nur auf diesem PC")), berichtzahl)), hilfe,
+		make("div", "spalte",
+			kasten(T("Adresse oder Datei"), was, auswahl, reihe(pro(ortF), browserF), pro(reihe(endungL, verbergenL)), pro(befehlF), pro(msiL)),
+			dauerK = kasten([T("Dauer"), reglerwert], regler, marken),
+			kasten([T("Netz"), netzL], pro(reihe(lesenL, falschL)), pro(make("small", "", T("Verkehr leiten (wahlweise):"))),
+				pro(make("div", "wege", torL, landw, make("span"), proxyL, wegw.proxy, make("span", "", plus("proxy"), minus("proxy")), vpnL, wegw.vpn, make("span", "", plus("vpn"), minus("vpn")))), pro(wegbox),
+				pro(button(T("Whitelist und Sperrlisten …"), () => rufblatt(() => analysieren(c, datei || adresse.value, surfen)), "leise klein"))),
+			pro(kasten([T("Voreinstellung"), vorzahl], make("div", "vorein", vorwahl, vorplus, vorsave, vorweg), vorname, sichernL))),
+		make("div", "spalte",
+			kasten(T("Betriebssystem"), system, pro(reihe(uacL, adminL)), pro(reihe(feld(T("Programme"), soft), feld(T("Region und Tastatur"), region))), pro(softreiter), pro(softliste)),
+			pro(kasten(T("Wie ein Mensch"), klickL, mausL)),
+			pro(kasten(T("Privatsphäre"), reihe(ichL, teilenL), make("div", "loeschen", loeschL, tage))),
+			msg, make("div", "losreihe", lauf, autolos)));
+	box.addEventListener("change", sammeln);
+	befehl.addEventListener("input", () => { E.befehl = befehl.value; });
+	sichern.checked = wahlen.sichern;
+	sichern.onchange = e => { e.stopPropagation(); wahlen.sichern = sichern.checked; if (sichern.checked) sammeln(); else merken(); };
+	zeigvor();
+	/* Frueher galt der Schalter "ueber Tor" der VM auch fuer die Analyse: beim ersten Mal uebernehmen */
+	setzen({ ...(localStorage.glappaAnalyse ? {} : { weg: c.tor ? "tor" : "direkt" }), ...wahlen.liste[wahlen.aktiv] });
+	modus(wahlen.modus);
+	sheet(T("NEUE ANALYSE"), T`Eine frische VM nur dafür, aus dem sauberen Stand von „${c.name}“. Du siehst live zu und kannst mitklicken. Danach ist die VM gelöscht, der Bericht bleibt.`, box);
+	umreiter(surfen);
+	turbo.wege({}).then(r => !r.fehler && wegliste(r));
+	turbo.analysesoft(c.id).then(x => x.programme && zeigsoft(x, "programme"));
+	turbo.analysen(c.id).then(r => { if (r.berichte?.length) berichtzahl.textContent = T`Berichte (${r.berichte.length}) …`; });
 }
-/* Die Datei (oder Adresse) in den laufenden Lauf a: Netz und Tor wie gewaehlt, hochladen, dann die Live-Ansicht */
+/* Die Datei (oder Adresse) in den laufenden Lauf a: Netz wie gewaehlt, hochladen, dann die Live-Ansicht. Den Weg ins Netz (Tor, Proxy,
+ * VPN, HTTPS mitlesen) stellt das Hilfsprogramm her, bevor das Programm startet */
 async function analyseschicken(m, a) {
 	const c = m.c, sag = t => a.msg?.isConnected ? a.msg.textContent = t : status("note", t);
-	if (a.netz === !!m.netzaus) { try { await wirt(c).netz(c.id, a.netz); m.netzaus = !a.netz; } catch (x) { return note(x.message); } }
-	if (a.tor !== torist(c)) { sag(T("Schalte das Netz um …")); const f = await torschalte(c, a.tor); if (f) return note(f); }
 	sag(a.datei ? T("Schicke die Datei …") : T("Schicke die Adresse …"));
 	const r = await turbo.probe(c.id, a.datei, a.sekunden, p => sag(T`Schicke die Datei … ${p} %`), a.einstellungen);
-	if (r.fehler) return note(r.fehler);
+	if (r.fehler) return note(schritttext(r.fehler));
 	if (on.get(c.id) !== m) return;
+	m.netzaus = !a.netz;      /* trennen tut es das Hilfsprogramm, wenn der Lauf dran ist (vmturbo.py weg_setzen) */
 	show(c.id);
 	if (m.home != null) view(1 << m.home);   /* zusehen, wie es laeuft */
+	m.teilen = a.teilen;
 	liveansicht(m, a.name, a.vorher);
+	if (a.surfen) m.el.classList.add("nurbild");
 }
 /* ── Die Live-Ansicht, wie bei any.run: im Fenster der VM links der Bildschirm (man kann mitklicken), darunter das Netz (HTTP,
  * Verbindungen, DNS, Dateien), rechts das Urteil, das sich mit jedem Fund aendert, die Zeit mit "+60 s" und "Stopp", CPU und RAM
@@ -1458,6 +1689,15 @@ const SCHRITTE = ["Bereite vor …", "Wartet auf den Agent in Windows …", "Bri
 	"Öffnet die Adresse im Browser in Windows …", "Gibt Windows das Programm …", "Gibt Windows das Programm … {0} %",
 	"Programm läuft: noch {0} s …", "Programm läuft, bis du beendest …", "Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …",
 	"Holt den Bericht …", "Wertet den Netzwerkverkehr aus …", "Prüft den Ruf der Namen und Adressen (Whitelist, Sperrlisten, Land) …",
+	"Stellt den Weg ins Netz her …", "Verbindet sich mit Tor … {0} %", "Der Weg ins Netz ging nicht auf: Tor kommt nicht zustande. Gibt es in diesem Land gerade keinen Ausgang?",
+	"Der Weg ins Netz ging nicht auf: der Router antwortet nicht.", "Der Weg ins Netz ging nicht auf: Der Proxy antwortet nicht: {0}", "Der Weg ins Netz ging nicht auf: Der Proxy lässt uns nicht: {0}",
+	"Der Weg ins Netz ging nicht auf: Das VPN antwortet nicht: {0}", "Der Weg ins Netz ging nicht auf: {0}", "Such erst einen Proxy aus (oder leg einen an).", "Such erst ein VPN aus (oder leg eins an).",
+	"So sieht ein Proxy aus: socks5://name:passwort@adresse:port (oder http://…, Name und Passwort nur, wenn er sie verlangt).",
+	"Einen Proxy auf diesem PC selbst erreicht die Analyse-VM nicht, sie ist von ihm abgeschottet.",
+	"Das ist keine WireGuard-Konfiguration (Datei .conf mit [Interface] und [Peer], PrivateKey, Address, PublicKey, Endpoint).",
+	"Die Konfiguration hat mehrere [Peer], es geht nur einer.",
+	"Der Endpoint muss ein Name oder eine IPv4-Adresse mit Port sein.",
+	"Diese Analyse läuft noch.",
 	"Abgebrochen.", "Windows nimmt die Datei nicht an.", "Windows hat das Programm nicht angenommen.", "Windows konnte das Programm nicht ablegen: {0}"]
 	.map(s => [s, new RegExp("^" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{\d\\\}/g, "(.+)") + "$")]);
 function schritttext(s) {
@@ -1470,7 +1710,7 @@ async function liveansicht(m, name, vorher) {
 	if (m.live) m.live.weg();
 	const zeit = s => (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + `${String(Math.floor(s / 60) % (s >= 3600 ? 60 : 1e9)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 	const kurzbild = p => String(p || "").split("\\").pop();
-	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], w: [], gesagt: new Set(), start: Date.now(), rf: {}, rfl: false, rfnach: 0, lokal: false, tab: "HTTP" };
+	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], w: [], k: [], gesagt: new Set(), start: Date.now(), rf: {}, rfl: false, rfnach: 0, lokal: false, tab: "HTTP" };
 	/* rechts */
 	const urteilz = make("div", "liveurteil u0", T("Startet …"));
 	const kopf = make("div", "livekopf", make("b", "", name || ""), make("small", "", ""));
@@ -1485,6 +1725,7 @@ async function liveansicht(m, name, vorher) {
 	/* Stopp geht immer: im Lauf wertet es gleich aus (zweimal: sofort), solange der Bericht entsteht (oder haengt), nimmt es, was die
 	 * Live-Ansicht schon hat, vorher bricht es ab (vmturbo.py analysesteuer) */
 	const halt = button(T("Beenden"), () => { halt.classList.add("gedrueckt"); turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)); }, "stopp");
+	const wegzeile = make("div", "liveweg");              /* wie es ins Netz geht, und wo es herauskommt */
 	/* Startete Windows das Programm nicht (Agent: t "start"), steht hier warum */
 	const startfehler = make("div", "livefehler");
 	startfehler.hidden = true;
@@ -1503,7 +1744,7 @@ async function liveansicht(m, name, vorher) {
 	funde.hidden = true;
 	zeigbaum.classList.add("an");
 	const knoepfe = make("div", "liveknoepfe");
-	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt, gross), startfehler, warte, last, reiter, baum, funde, knoepfe);
+	const rechts = make("div", "liverechts", urteilz, kopf, make("div", "livezeit", "⏳ ", uhr, mehr, halt, gross), wegzeile, startfehler, warte, last, reiter, baum, funde, knoepfe);
 	/* unten */
 	const tabs = {}, untenreiter = make("div", "livereiter"), untenbox = make("div", "livetabellen"), legende = make("div", "legende");
 	/* Unter den Reitern, was die Tabelle zeigt, wie weit die Listen fuer den Ruf sind, und der Weg zur Whitelist */
@@ -1511,19 +1752,20 @@ async function liveansicht(m, name, vorher) {
 		[T("Verbindungen")]: T("Jede Verbindung der VM ins Internet. Gesendet und Empfangen: Nutzdaten in Bytes, ohne Kopfzeilen."),
 		DNS: T("Nach welchen Namen gefragt wurde, und welche Adressen zurückkamen."),
 		[T("Gefahren")]: T("Was auf einer Sperrliste steht (✖) oder auffällt (!). Geprüft wird hier auf dem PC, gegen frei verfügbare Listen."),
-		[T("Dateien")]: T("Was das Programm an Dateien anlegt, ändert oder löscht.") };
+		[T("Dateien")]: T("Was das Programm an Dateien anlegt, ändert oder löscht."),
+		[T("Klicks")]: T("Wo die Analyse von selbst geklickt hat (Lizenz annehmen, Weiter, Installieren …).") };
 	const lokalhaken = Object.assign(make("input", ""), { type: "checkbox" });
 	lokalhaken.onchange = () => { st.lokal = lokalhaken.checked; if (st.letzte) zeichne(st.letzte); };
 	const lokalL = make("label", "haken", lokalhaken, " " + T("auch lokale"));
 	lokalL.title = T("Auch Rundrufe im lokalen Netz und Pakete an das Netz der VM zeigen (geht nicht ins Internet)");
 	const listenknopf = Object.assign(button(T("Whitelist …"), () => rufblatt(() => show(c.id)), "leise"), { title: T("Whitelist und Sperrlisten") });
 	const zeiglegende = () => {
-		const s = st.rfstand, netzreiter = st.tab !== T("Dateien");
+		const s = st.rfstand, netzreiter = ![T("Dateien"), T("Klicks")].includes(st.tab);
 		legende.replaceChildren(make("span", "", LEGENDE[st.tab] || ""),
 			...(netzreiter && s && !s.bereit ? [make("span", "rufstand", s.laedt ? T`Lädt die Listen für den Ruf … ${s.jetzt || ""}` : T("Die Listen für den Ruf fehlen") + (s.fehler ? ": " + s.fehler : "."))] : []),
 			...([T("Verbindungen"), "DNS"].includes(st.tab) ? [lokalL] : []), ...(netzreiter ? [listenknopf] : []));
 	};
-	for (const k of ["HTTP", T("Verbindungen"), "DNS", T("Gefahren"), T("Dateien")]) {
+	for (const k of ["HTTP", T("Verbindungen"), "DNS", T("Gefahren"), T("Dateien"), T("Klicks")]) {
 		tabs[k] = { el: make("div", ""), knopf: button(k, () => { st.tab = k; for (const t of Object.values(tabs)) { t.el.hidden = t !== tabs[k]; t.knopf.classList.toggle("an", t === tabs[k]); } zeiglegende(); }, "leise") };
 		untenreiter.append(tabs[k].knopf);
 		untenbox.append(tabs[k].el);
@@ -1559,6 +1801,7 @@ async function liveansicht(m, name, vorher) {
 		const offen = r.rest < 0;              /* ohne Grenze: die Uhr zaehlt, wie lange es schon laeuft */
 		uhr.textContent = r.laeuft ? zeit(offen ? Math.max(0, Date.now() / 1000 - r.gestartet) : r.rest || 0) : ende ? (r.stand === "fertig" ? T("fertig") : "--:--")
 			: r.auswertung ? T`Bericht ${zeit(Math.max(0, Date.now() / 1000 - r.auswertung))}` : "--:--";
+		wegzeile.textContent = r.weg && (r.weg.modus !== "direkt" || r.weg.lesen) ? "🌐 " + wegtext(r.weg, r.ausgang, st.rf) : "";
 		uhr.title = r.laeuft ? (offen ? T("So lange läuft es schon. Es läuft, bis du beendest.") : T("So lange läuft das Programm noch")) : r.auswertung && !ende ? T("So lange entsteht der Bericht schon. Beenden nimmt, was bis jetzt da ist.") : "";
 		mehr.disabled = !r.laeuft;
 		mehr.hidden = offen;
@@ -1587,7 +1830,7 @@ async function liveansicht(m, name, vorher) {
 		last.replaceChildren(...(x ? [make("span", "", `CPU ${x.cpu ?? 0} %`, make("i", "", make("i", "", "")))]  : []), ...(x ? [make("span", "", `RAM ${ram} %`, make("i", "", make("i", "", "")))] : []));
 		if (x) { last.children[0].lastChild.firstChild.style.width = (x.cpu ?? 0) + "%"; last.children[1].lastChild.firstChild.style.width = ram + "%"; }
 		/* der neueste Fund unten, wie bei any.run "Warning [7568] hamachi-2.exe Suspicious use of NETSH.EXE" */
-		for (const f of l) if (!st.gesagt.has(f.was + f.beleg)) { st.gesagt.add(f.was + f.beleg); st.neu = f; }
+		for (const f of l) for (const g of f.belege) { const was = f.art || f.was; if (!st.gesagt.has(was + g)) { st.gesagt.add(was + g); st.neu = { ...f, was, beleg: g }; } }
 		if (st.neu) statuszeile.replaceChildren(make("b", "s" + st.neu.stufe, { 3: T("Gefahr"), 2: T("Warnung"), 1: "Info" }[st.neu.stufe]), " " + st.neu.was + (st.neu.beleg ? " · " + kurz(st.neu.beleg).slice(0, 120) : ""));
 		else if (st.los && !st.los.ok) statuszeile.replaceChildren(make("b", "s3", T("Fehler")), " " + T`Windows hat „${name}“ nicht gestartet: ${st.los.fehler || "?"}`);
 		else statuszeile.textContent = schritttext(r.schritt);
@@ -1621,7 +1864,7 @@ async function liveansicht(m, name, vorher) {
 		/* unten: das Netz aus dem Mitschnitt, mit dem Prozess (Sysmon: vom Programm n und q, von Windows w) und dem Ruf (Hilfsprogramm) */
 		const wer = wervon([...st.n, ...st.w.filter(w => w.ziel)], [...st.q, ...st.w.filter(w => w.frage)]);
 		const nb = netzbild(r.netz, st.rf, wer, r.gestartet || r.seit);
-		const fehlen = netzschluessel(nb, wer).filter(k => !st.rf[k] || st.rf[k].r === "pruefen");
+		const fehlen = [...netzschluessel(nb, wer), ...(r.ausgang?.ip ? [r.ausgang.ip.toLowerCase()] : [])].filter(k => !st.rf[k] || st.rf[k].r === "pruefen");
 		if (fehlen.length && !st.rfl && Date.now() >= st.rfnach) {   /* nur, was noch fehlt; laden die Listen noch, alle 3 s wieder */
 			st.rfl = true;
 			turbo.ruf(fehlen).then(x => {
@@ -1637,18 +1880,23 @@ async function liveansicht(m, name, vorher) {
 		tabs.DNS.el.replaceChildren(nt.dns);
 		tabs[T("Gefahren")].el.replaceChildren(nt.gefahren);
 		tabs[T("Dateien")].el.replaceChildren(tabelle([T("Zeit"), T("Was"), T("Datei"), T("Prozess")], st.d.slice(-300).map(d => [String(d.z || "").replace(/^.*T(\d\d:\d\d:\d\d).*$/, "$1"), d.art, kurz(d.pfad), kurzbild(d.bild)]), T("Noch keine Datei.")));
-		for (const [k, n] of [["HTTP", nt.n.web], [T("Verbindungen"), nt.n.verb], ["DNS", nt.n.dns], [T("Gefahren"), nt.n.gefahren], [T("Dateien"), st.d.length]]) tabs[k].knopf.textContent = `${k} ${n}`;
+		for (const [k, n] of [["HTTP", nt.n.web], [T("Verbindungen"), nt.n.verb], ["DNS", nt.n.dns], [T("Gefahren"), nt.n.gefahren], [T("Dateien"), st.d.length], [T("Klicks"), st.k.length]]) tabs[k].knopf.textContent = `${k} ${n}`;
+		tabs[T("Klicks")].knopf.hidden = r.einstellungen?.klick !== "ja";
+		tabs[T("Klicks")].el.replaceChildren(tabelle([T("Zeit"), T("Knopf"), T("Fenster"), T("Prozess")], st.k.map(k => [String(k.z || "").replace(/^.*T(\d\d:\d\d:\d\d).*$/, "$1"), k.knopf, k.fenster, k.bild]), st.kf ? T("Das Klicken von selbst ging nicht: ") + st.kf : T("Noch kein Klick.")));
 		tabs[T("Gefahren")].knopf.classList.toggle("warn", nb.gefahren.some(g => g.ruf.r === "boese"));
 		zeiglegende();
 	};
 	const kurz = p => String(p || "").replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
+	/* Was schiefging, als Blatt: mit dem Fenster der VM waere auch die Meldung darin weg */
+	const gingnicht = r => sheet(T("ANALYSE GING NICHT"), schritttext(r.schritt), button(T("Nochmal"), () => analysieren(c, vorher)), button(T("Zurück"), () => show(null), "leise"));
 	for (;;) {
 		await new Promise(r => setTimeout(r, 1500));
 		if (aus) return;
 		if (on.get(c.id) !== m) {             /* ihr Fenster ist zu (die VM ist aus und geloescht): kommt der Bericht noch, ihn zeigen */
 			for (let k = 0; k < 40 && st.nr; k++) {
 				const r = await turbo.analyse(c.id);
-				if (r.nr !== st.nr || r.stand === "fehler" || r.stand === "nichts") return;
+				if (r.nr !== st.nr || r.stand === "nichts") return;
+				if (r.stand === "fehler") return gingnicht(r);
 				if (r.stand === "fertig") return void (r.bericht && bericht(c, r.bericht));
 				await new Promise(z => setTimeout(z, 1500));
 			}
@@ -1669,6 +1917,8 @@ async function liveansicht(m, name, vorher) {
 			else if (e.t === "e") { const p = st.p.get(e.g); if (p) p.ende = e.z; }
 			else if (e.t === "z") for (const [g, dz, rz, nz] of e.n || []) { const p = st.p.get(g); if (p) Object.assign(p, { dz, rz, nz }); }
 			else if (e.t === "w") st.w.push(e);   /* Netz von Windows selbst: nur wer es war (PID, Prozess) */
+			else if (e.t === "k") st.k.push(e);   /* von selbst geklickt */
+			else if (e.t === "kf") st.kf = e.fehler;
 			else if (st[e.t]) { const p = st.p.get(e.g); st[e.t].push({ ...e, pid: p?.pid, eigen: !!p?.eigen, prozess: e.bild, von: e.von || e.bild }); }
 		}
 		st.ab = r.n ?? st.ab;
@@ -1686,6 +1936,7 @@ async function liveansicht(m, name, vorher) {
 				statuszeile.textContent = (r.bericht.abgebrochen ? r.bericht.abgebrochen + " " + T("Der Bericht kommt aus der Live-Ansicht.") : T("Fertig.") + " " + vmerkennung(r.bericht).fazit);
 				knoepfe.replaceChildren(button(T("Ganzer Bericht"), () => bericht(c, r.bericht)), button(T("Als HTML speichern"), () => berichtspeichern(c, r.bericht), "leise"),
 					button(T("Neue Analyse"), () => analysieren(c)), button(T("Schließen"), () => m.live?.weg(), "leise"));
+				if (m.teilen) { m.teilen = false; berichtspeichern(c, r.bericht); }     /* Privatsphaere "auch als Datei" */
 				m.vorher = vorher;
 				m.geloescht = true;
 				analysevorher.set(c.id, vorher);
@@ -1696,6 +1947,7 @@ async function liveansicht(m, name, vorher) {
 			} else {
 				statuszeile.textContent = T("Die Analyse ging nicht: ") + schritttext(r.schritt);
 				knoepfe.replaceChildren(button(T("Nochmal"), () => analysieren(c, vorher)), button(T("Schließen"), () => m.live?.weg(), "leise"));
+				(async () => { for (let k = 0; k < 60 && on.get(c.id) === m; k++) await new Promise(z => setTimeout(z, 500)); if (on.get(c.id) !== m) gingnicht(r); })();
 			}
 			return;
 		}
@@ -1791,8 +2043,11 @@ function netzbild(netz, rf, wer, t0) {
 	const proz = (ip, port) => wer.n.get(ip + ":" + port) || wer.n.get(ip + ":") || null;
 	const web = (netz?.web || []).map(w => {
 		const [ip, port] = teil(w.ziel), [methode, pfad] = String(w.anfrage || "").split(" ");
-		return { zeit: w.zeit, t: ms(w.zeit), art: w.art, methode: w.art === "HTTP" ? methode : "", status: w.art === "HTTP" ? w.antwort || "" : "", host: w.host, ip, port,
-			url: w.art === "HTTP" ? `http://${w.host}${pfad || ""}` : `https://${w.host}/`, p: proz(ip, port), ruf: rufaus(rf, w.host, ip), typ: w.typ, laenge: w.laenge };
+		/* offen: Anfrage und Antwort sind zu sehen (HTTP immer, HTTPS, wenn der Router es mitlas) */
+		const offen = w.art === "HTTP" || !!methode, name = w.host || ip;
+		return { zeit: w.zeit, t: ms(w.zeit), art: w.art, offen, methode: offen ? methode : "", status: offen ? w.antwort || "" : "", host: w.host, ip, port,
+			url: offen ? `${w.art === "HTTP" ? "http" : "https"}://${name}${pfad || ""}` : w.art === "HTTPS" ? `https://${name}/` : `${w.art.toLowerCase()}://${name}:${port}`, p: proz(ip, port), ruf: rufaus(rf, w.host, ip), typ: w.typ, laenge: w.laenge,
+			zert: w.zert || "", roh: w };
 	});
 	const verb = (netz?.verbindungen || []).map(v => {
 		const domain = sni.get(v.ziel + ":" + v.port) || ipname.get(v.ziel) || "", ruf = rufaus(rf, domain, v.ziel);
@@ -1836,12 +2091,11 @@ function netztabellen(nb, { lang = false, lokal = false, danach, zurueck } = {})
 	const SP = { zeit: [T("Zeit"), T("Millisekunden seit dem Start des Programms")], ruf: [T("Ruf"), RUFHILFE, "rufsp"], pid: ["PID", T("Nummer des Prozesses in Windows"), "pid"],
 		proz: [T("Prozess"), T("Wer es war. Rosa mit ★: das Programm oder einer seiner Prozesse, grau: Windows selbst"), "proz"],
 		land: [T("Land"), T("Wo die Adresse steht (nach iptoasn.com)"), "land"] };
-	const web = tab([SP.zeit, [T("Art"), T("HTTP: unverschlüsselt, Anfrage und Antwort sind zu sehen. HTTPS: verschlüsselt, zu sehen ist nur der Name der Seite.")],
+	const web = tab([SP.zeit, [T("Art"), T("HTTP: unverschlüsselt, Anfrage und Antwort sind zu sehen. HTTPS: verschlüsselt, zu sehen ist nur der Name der Seite, außer der Lauf liest HTTPS mit.")],
 		[T("Anfrage"), T("Methode und Antwort des Servers: 2xx geklappt, 3xx weitergeleitet, 4xx und 5xx Fehler")], SP.ruf, SP.pid, SP.proz, SP.land, ["URL", "", "url"],
-		[T("Inhalt"), T("Was der Server schickt: Art und Größe (nur bei HTTP zu sehen)")]],
-		nb.web.map(w => mit([w.t, w.art, w.art === "HTTP" ? make("span", "status " + (/^[23]/.test(w.status) ? "ok" : w.status ? "fehler" : "warte"), `${w.methode} ${w.status || "…"}`)
-			: make("span", "status tls", T("verschlüsselt")), rz(w.ruf), ...pz(w.p), landzelle(w.ruf.cc, lang), w.url,
-			w.typ ? w.typ + (w.laenge != null ? " · " + bytezahl(w.laenge) : "") : ""], w.p)), T("Noch keine Anfrage."));
+		[T("Inhalt"), T("Was der Server schickt: Art und Größe. Ein Klick zeigt Anfrage und Antwort (bei HTTPS nur, wenn der Lauf es mitliest).")]],
+		nb.web.map(w => mit([w.t, w.art, w.offen ? make("span", "status " + (/^[23]/.test(w.status) ? "ok" : w.status ? "fehler" : "warte"), `${w.methode} ${w.status || "…"}`)
+			: make("span", "status tls", w.roh.gelesen ? T("Daten") : T("verschlüsselt")), rz(w.ruf), ...pz(w.p), landzelle(w.ruf.cc, lang), w.url, inhaltzelle(w)], w.p)), T("Noch keine Anfrage."));
 	const vz = nb.verb.filter(v => lokal || !v.lokal);
 	const verb = tab([SP.zeit, [T("Protokoll"), T("TCP: eine Verbindung hin und zurück. UDP: einzelne Pakete (DNS, Zeit, Video, Spiele)")], SP.ruf, SP.pid, SP.proz, SP.land,
 		[T("Adresse"), T("Die IP-Adresse des Servers")], ["Port", T("443 HTTPS, 80 HTTP, 53 DNS, 123 Zeit; andere sind ungewöhnlicher")], ["Domain", T("Der Name dazu (aus DNS oder dem TLS-Hallo)")],
@@ -1857,6 +2111,34 @@ function netztabellen(nb, { lang = false, lokal = false, danach, zurueck } = {})
 	const gefahren = tab([SP.zeit, SP.ruf, [T("Name oder Adresse")], [T("Wo"), T("Wo es auftauchte: DNS, HTTP, HTTPS, TCP, UDP")], SP.pid, SP.proz, [T("Warum"), T("Welche Liste es führt, oder warum es auffällt")]],
 		nb.gefahren.map(g => mit([g.t, rz(g.ruf), g.name, g.wo, ...pz(g.p), g.ruf.warum.join(" · ")], g.p)), T("Nichts auf einer Sperrliste, nichts Auffälliges."));
 	return { web, verb, dns, gefahren, n: { web: nb.web.length, verb: vz.length, dns: dz.length, gefahren: nb.gefahren.length, versteckt: nb.verb.length - vz.length + nb.dns.length - dz.length } };
+}
+/* Spalte Inhalt: Art und Groesse der Antwort; las der Router mit, oeffnet ein Klick Anfrage und Antwort. Dazu, ob das Zertifikat des
+ * Servers nicht stimmt */
+const ZERT = { selbst: T("selbst ausgestellt"), name: T("für einen anderen Namen"), abgelaufen: T("abgelaufen"), unbekannt: T("von keiner bekannten Stelle") };
+function inhaltzelle(w) {
+	const text = w.typ ? w.typ + (w.laenge != null ? " · " + bytezahl(w.laenge) : "") : w.roh.gesendet ? T`${bytezahl(w.roh.gesendet)} gesendet` : "", schlecht = ZERT[w.zert];
+	return make("span", "", w.roh.gelesen && (w.offen || w.roh.rumpf) ? Object.assign(button(text || T("Ansehen"), e => { e.stopPropagation(); webblatt(w); }, "leise inhalt"), { title: T("Anfrage und Antwort ansehen") }) : text,
+		...(schlecht ? [Object.assign(make("span", "zert", T("Zertifikat!")), { title: T("Das Zertifikat des Servers stimmt nicht: ") + schlecht })] : []));
+}
+/* Eine mitgelesene Anfrage im Ganzen, in einem Fenster ueber allem (die Tabelle darunter zeichnet sich alle anderthalb Sekunden neu) */
+function webblatt(w) {
+	const r = w.roh, d = make("dialog", "webblatt"), teil = (titel, text) => text ? [make("h4", "", titel), make("pre", "", text)] : [];
+	d.append(make("div", "nakopf", make("b", "", `${w.methode || w.art} ${w.status}`), make("span", "luft"), Object.assign(button("×", () => d.close(), "leise"), { title: T("Schließen") })), make("p", "", w.url),
+		make("small", "", [`${w.ip}:${w.port}`, r.proto, w.typ, w.laenge != null && bytezahl(w.laenge), ZERT[w.zert] && T("Zertifikat ") + ZERT[w.zert], r.falsch && T("die Antwort war vorgetäuscht")].filter(Boolean).join(" · ")),
+		...teil(T("Kopf der Anfrage"), r.kopf), ...teil(T`Gesendet (${bytezahl(r.gesendet || 0)})`, r.rumpf), ...teil(T("Antwort"), r.inhalt),
+		...(r.kopf || !r.gelesen ? [] : [make("small", "", T("Während es läuft, steht hier nur der Anfang. Der Bericht hat danach alles."))]));
+	d.onclose = () => d.remove();
+	d.onclick = e => { if (e.target === d) d.close(); };
+	win.el.append(d);
+	d.showModal();
+}
+/* Wie der Lauf ins Netz ging (Hilfsprogramm: weg {modus, land, lesen, name}, ausgang {ip, land}), in Worten */
+function wegtext(g, aus, rf) {
+	if (!g?.modus) return "";
+	/* bei Tor mit gewaehltem Land steht es schon da (Listen ordnen manche Ausgaenge dem Land ihres Betreibers zu) */
+	const cc = g.land ? "" : /^[A-Z]{2}$/.test(aus?.land || "") && aus.land !== "XX" ? aus.land : rf?.[aus?.ip]?.cc || "";
+	return [{ aus: T("ohne Internet"), direkt: T("direkt, mit deiner Adresse"), tor: T("über Tor") + (g.land ? ` (${land(g.land.toUpperCase())})` : ""), proxy: T`über den Proxy „${g.name || ""}“`, vpn: T`über das VPN „${g.name || ""}“`,
+		falsch: T("vorgetäuscht, nichts ging hinaus") }[g.modus], g.lesen && T("HTTPS mitgelesen"), aus?.ip && g.modus !== "falsch" && T`draußen zu sehen als ${aus.ip}${cc ? ", " + land(cc) : ""}`].filter(Boolean).join(" · ");
 }
 /* Whitelist und Sperrlisten: die eigenen Eintraege zum Bearbeiten, die Listen aus dem Netz mit Stand, die eingebauten heiklen Namen.
  * zurueck: wohin "Zurück" fuehrt */
@@ -1920,7 +2202,9 @@ function verhalten(b) {
 	const browserintern = (pfad, bild) => echt(bild) && /\\(Temp\\scoped_dir\d+_\d+|Internet Explorer\\Quick Launch|User Data)\\/i.test(pfad);
 	for (const r of b.registry || []) {
 		const k = text(r.schluessel), w = k + (r.wert ? " = " + r.wert : "");
-		if (/\\(Run|RunOnce|RunServices|RunOnceEx)(\\|$)/i.test(k)) fund(2, T("Trägt sich in den Autostart ein"), "T1547.001", w);
+		/* nur ein Eintrag darin: den Schluessel selbst oeffnen viele zum Nachsehen. Ein echter Browser (Link) traegt sich selbst ein, um nach
+		 * dem Neustart weiterzumachen */
+		if (/\\(Run|RunOnce|RunServices|RunOnceEx)\\./i.test(k)) fund(echt(r.prozess) ? 1 : 2, T("Trägt sich in den Autostart ein"), "T1547.001", w);
 		else if (/\\Winlogon\\(Shell|Userinit)/i.test(k)) fund(3, T("Ändert, was Windows bei der Anmeldung startet (Winlogon)"), "T1547.004", w);
 		else if (/Image File Execution Options/i.test(k)) fund(3, T("Hängt sich an andere Programme (Image File Execution Options)"), "T1546.012", w);
 		else if (/\\Services\\[^\\]+\\(ImagePath|Start)$/i.test(k)) fund(2, T("Legt einen Dienst an oder ändert ihn"), "T1543.003", w);
@@ -1990,7 +2274,7 @@ function verhalten(b) {
 	 * (Rechner im lokalen Netz, wpad) und .local */
 	const lokalname = n => /(^|\.)mcast\.net$|\.local$|^localhost$|^[^.:]+$/i.test(text(n));
 	for (const v of b.verbindungen || []) {
-		if (/^(10\.0\.2\.|127\.|::1|fe80)/.test(text(v.ziel)) || lokalname(v.ziel)) continue;
+		if (/^(10\.0\.2\.|127\.|::1|fe80|ff0|22[4-9]\.|23\d\.|255\.)/i.test(text(v.ziel)) || lokalname(v.ziel)) continue;     /* auch Rundrufe (mDNS, SSDP): die bleiben im lokalen Netz */
 		const x = rufaus(rf, v.name, ipname.get(text(v.ziel)), v.ziel);
 		if (x.r === "lokal") continue;
 		ruffund(x, `${ipname.get(text(v.ziel)) || v.name || v.ziel}:${v.port}`);
@@ -2000,6 +2284,16 @@ function verhalten(b) {
 	const seine = new Set([...(b.verbindungen || []).map(v => text(v.ziel)), ...(b.dns || []).map(d => text(d.frage).toLowerCase())]);
 	for (const d of b.netz?.dns || []) { const x = rufaus(rf, d.name); if (x.r === "boese" && !seine.has(d.name)) fund(2, T("Im Netz der VM: Frage nach einem Namen von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${d.name} · ${x.warum.join(" · ")}`); }
 	for (const v of b.netz?.verbindungen || []) { const x = rufaus(rf, v.ziel); if (x.r === "boese" && !seine.has(v.ziel)) fund(2, T("Im Netz der VM: Verbindung zu einer Adresse von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${v.ziel}:${v.port} · ${x.warum.join(" · ")}`); }
+	/* Mitgelesen (oder HTTP): nur, was zu einer Verbindung des Programms gehoert */
+	const meine = new Set((b.verbindungen || []).filter(v => !browserintern(text(v.prozess), v.prozess)).map(v => `${v.ziel}:${v.port}`));
+	for (const w of b.netz?.web || []) {
+		if (!meine.has(w.ziel) || b.probe?.link) continue;
+		const wo = `${w.host || w.ziel}${String(w.anfrage || "").split(" ")[1] || ""}`;
+		if (w.programm) fund(2, T("Lädt ein Programm herunter (die Antwort beginnt mit „MZ“)"), "T1105", wo);
+		if (ZERT[w.zert]) fund(2, T("Spricht HTTPS mit einem Server, dessen Zertifikat nicht stimmt"), "T1573", `${w.host || w.ziel}: ${ZERT[w.zert]}`);
+		if (w.gelesen && /^(POST|PUT) /.test(w.anfrage || "") && w.gesendet > 200000) fund(2, T("Schickt viele Daten hinaus"), "T1041", `${wo} · ${bytezahl(w.gesendet)}`);
+	}
+	for (const p of b.netz?.pins || []) if (meine.has(p.ziel)) fund(1, T("Lehnt ein fremdes Zertifikat ab (eingebaute Prüfung): was hier verschlüsselt lief, ist nicht zu sehen"), "", p.host || p.ziel);
 	const draussen = (b.verbindungen || []).filter(v => !/^(10\.0\.2\.|127\.|::1|fe80|22[4-9]\.|23\d\.)/.test(text(v.ziel)) && !lokalname(v.ziel));
 	if (draussen.length) fund(1, T("Verbindet sich mit dem Internet"), "T1071", [...new Set(draussen.map(v => ipname.get(text(v.ziel)) || v.name || v.ziel))].slice(0, 8).join(", "));
 	const pe = b.datei?.pe;
@@ -2011,7 +2305,15 @@ function verhalten(b) {
 		if (heikel.length) fund(1, T("Bindet Funktionen ein, die Schadprogramme oft brauchen"), "", heikel.join(", "));
 	}
 	if (b.defender?.length) fund(3, T("Windows Defender hat angeschlagen"), "", b.defender.map(d => d.text).join(" · "));
-	return out.sort((a, x) => x.stufe - a.stufe);
+	/* Gleiches zusammen: ein Installer legt Hunderte Dateien ab, das ist ein Fund, nicht Hunderte. belege: alle, fuer die Live-Ansicht */
+	const zusammen = new Map(), kurz = p => p.replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
+	for (const f of out) { const g = zusammen.get(f.stufe + f.was); g ? g.belege.push(f.beleg) : zusammen.set(f.stufe + f.was, { ...f, belege: [f.beleg] }); }
+	for (const g of zusammen.values()) if (g.belege.length > 1) {
+		g.art = g.was;
+		g.was += T` (${g.belege.length} Mal)`;
+		g.beleg = g.belege.slice(0, 4).map(kurz).join(" · ") + (g.belege.length > 4 ? T` · und ${g.belege.length - 4} weitere` : "");
+	}
+	return [...zusammen.values()].sort((a, x) => x.stufe - a.stufe);
 }
 /* Das Urteil aus den Funden, wie bei any.run: boesartig, verdaechtig, oder nichts Boesartiges gesehen */
 function urteil(l) {
@@ -2034,12 +2336,26 @@ function vmerkennung(b) {
 		: vm.every(f => f.k === "hardware") ? T("Das Programm hat die Hersteller-Angaben gelesen (Hersteller, BIOS, Platte). Es bekam die eines gewöhnlichen PCs.")
 		: T`Das Programm hat ${vm.length} Mal nach Spuren einer VM, Sandbox oder Analysewerkzeugen gesucht und keine gefunden: die Tarnung hielt bei diesen Prüfungen.`;
 	const still = (ak.schreiben || 0) < 5 && !(b.verbindungen || []).length;
-	const danach = vm.length && ak.ende != null && ak.letztesuche != null && ak.ende - ak.letztesuche < 10 && (ak.nachsuche || 0) < 5
+	/* consent.exe: die Frage der Benutzerkontensteuerung. Lief danach nichts vom Programm als Administrator, sagte niemand Ja */
+	const gefragt = b.einstellungen?.uac === "nein" && (b.prozesse || []).some(p => /\\consent\.exe$/i.test(p.bild || "")) && !(b.prozesse || []).some(p => p.vomprogramm && p.stufe === "High");
+	const danach = gefragt && still ? T("Es verlangt Administratorrechte, und auf die Nachfrage von Windows (UAC) hat niemand Ja gesagt: darum lief es nicht weiter. Klick beim nächsten Mal in der VM auf Ja, oder schalte „UAC bestätigen“ ein.")
+		: vm.length && ak.ende != null && ak.letztesuche != null && ak.ende - ak.letztesuche < 10 && (ak.nachsuche || 0) < 5
 		? T`Gleich nach der Suche (nach ${Math.round(ak.ende)} s) hat es sich beendet, ohne noch etwas zu tun: vermutlich hat es die VM erkannt und sich versteckt.`
 		: ak.ende != null && ak.ende < 20 && still ? T`Es hat sich nach ${Math.round(ak.ende)} s beendet und kaum etwas getan. Das kann heißen: Es hat die VM erkannt (auch mit Prüfungen, die man nicht sieht, etwa Zeitmessung), ihm fehlt etwas (Argumente, Internet, eine Eingabe), oder es ist harmlos.`
 		: ak.ende == null && still ? T("Es lief bis zum Schluss, tat aber kaum etwas: Vielleicht wartet es (länger laufen lassen) oder hat die VM erkannt und tut deshalb nichts.") : "";
 	return { vm, gefunden, fazit, danach };
 }
+/* Was fuer einen Lauf anders eingestellt war als ueblich, in einer Zeile */
+function einstellungstext(b) {
+	const e = b.einstellungen || {}, l = !!b.probe?.link;
+	return [!l && (e.rechte === "admin" ? T("mit Adminrechten") : T("ohne Adminrechte")), !l && e.rechte !== "admin" && (e.uac === "nein" ? T("UAC fragt") : T("UAC sagt von selbst Ja")), e.befehl && T`Befehlszeile: ${e.befehl}`, e.region && T`Region ${e.region}`,
+		e.klick === "ja" && T("klickt sich von selbst durch"), b.verborgen && T("Quelle verborgen")].filter(Boolean).join(" · ");
+}
+/* Die Schluessel der mitgelesenen Verbindungen: damit zeigt Wireshark das HTTPS im Mitschnitt */
+const schluesselknopf = (c, nr) => Object.assign(button(T("TLS-Schlüssel"), async () => {
+	const b = await turbo.analysedatei(c.id, nr, "schluessel.log");
+	b ? save(b, `schluessel-${nr}.log`) : note(T("Zu diesem Lauf gibt es keine Schlüssel."));
+}, "leise"), { title: T("Für Wireshark: Einstellungen, Protokolle, TLS, „(Pre)-Master-Secret log filename“. Dann zeigt es das HTTPS im Mitschnitt im Klartext.") });
 /* Der Bericht: Uebersicht mit Urteil, Verhalten, VM-Erkennung, Datei, Prozesse als Baum, Dateien, Registry, Netz, Aufrufe, Bilder */
 async function bericht(x, b) {
 	const c = x.c || x;   /* die VM (c) oder ihr Lauf (m): der Lauf ist nach der Analyse weg */
@@ -2116,7 +2432,8 @@ async function bericht(x, b) {
 			b.abgebrochen ? make("p", "msg", b.abgebrochen + " " + T("Dieser Bericht kommt aus der Live-Ansicht: Process Monitor, Defender, Signatur und abgelegte Dateien fehlen.")) : "",
 			dl([[pr.link ? "Link" : T("Datei"), pr.name], ["Browser", pr.browser], [T("Größe"), pr.link ? "" : pr.groesse + " Bytes"], ["SHA-256", pr.sha256], ["MD5", pr.md5], [T("Art"), pr.link ? T("Adresse im Browser") : b.datei?.art],
 				[T("Signatur"), pr.link ? "" : pr.signiert ? `${pr.signiert} (${pr.signatur})` : pr.signatur === "NotSigned" ? T("nicht signiert") : pr.signatur],
-				[T("Gestartet"), pr.gestartet ? T("ja, PID ") + pr.pid : T("nein: ") + (pr.fehler || "")], [T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`]]),
+				[T("Gestartet"), pr.gestartet ? (pr.pid ? T("ja, PID ") + pr.pid : T("ja")) : T("nein: ") + (pr.fehler || "")], [T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`],
+				[T("Weg ins Netz"), wegtext(b.weg, b.weg?.ausgang, rf)], [T("Eingestellt"), einstellungstext(b)], [T("Bericht bis"), b.bis ? new Date(b.bis * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""]]),
 			make("p", "", zahlen.map(([k, v]) => `${k}: ${v}`).join(" · ")),
 			make("h4", "", T("Verhalten")), funde.length ? liste : make("p", "", T("Nichts von dem, worauf geachtet wird.")),
 			make("h4", "", T("VM erkannt?")), make("p", "", vme.fazit), vme.danach ? make("p", "", make("b", "", vme.danach)) : "",
@@ -2147,6 +2464,7 @@ async function bericht(x, b) {
 			make("p", "", make("small", "", T("Jeder Aufruf ans System (Process Monitor) der Prozesse des Programms, die ersten 3000.")))),
 		[T("Bilder")]: bilder,
 		[T("Mehr")]: make("div", "", make("h4", "", T("Eingriffe in andere Prozesse")), tabelle([T("Zeit"), T("Was"), T("von"), T("in"), T("Rechte")], (b.eingriffe || []).map(e => [uhr(e.zeit), e.art, String(e.von || "").split("\\").pop(), e.ziel, e.rechte || e.startfunktion || ""])),
+			make("h4", "", T("Von selbst geklickt")), tabelle([T("Zeit"), T("Knopf"), T("Fenster"), T("Prozess")], (b.klicks || []).map(k => [uhr(k.zeit), k.knopf, k.fenster, k.prozess]), b.einstellungen?.klick === "ja" ? T("Kein Fenster, in dem etwas zu klicken war.") : T("Für diesen Lauf ausgeschaltet.")),
 			make("h4", "", T("Wonach es sonst gesucht hat")), tabelle([T("nach s"), T("Was"), T("Pfad"), T("Ergebnis")], (b.funde || []).filter(f => !(f.k in VMART)).map(f => [f.nach, f.k, kurz(f.pfad), f.ergebnis])),
 			make("h4", "", "Windows Defender"), tabelle([T("Zeit"), T("Meldung")], (b.defender || []).map(d => [uhr(d.zeit), d.text]), T("Keine Meldung.")),
 			make("h4", "", T("Was Sysmon aufgezeichnet hat (ganze VM, nach Ereignis)")),
@@ -2162,7 +2480,7 @@ async function bericht(x, b) {
 	leiste.append(...Object.keys(seiten).map(k => button(k, () => zeige(k), "leise")));
 	zeige(T("Übersicht"));
 	sheet(T("BERICHT"), T`${pr.name || ""} in „${c.name}“`, make("div", "vmdaten vbox", leiste, box), button(T("Nochmal analysieren"), () => analysieren(c, pr.link || analysevorher.get(c.id))), button(T("Als HTML speichern"), () => berichtspeichern(c, b), "leise"),
-		button(T("Mitschnitt (pcap)"), () => mitschnitt(c, b.nr), "leise"), button(T("Alle Berichte"), () => berichte(c), "leise"), button(T("Zurück"), () => show(on.has(c.id) ? c.id : null), "leise"));
+		button(T("Mitschnitt (pcap)"), () => mitschnitt(c, b.nr), "leise"), ...(b.weg?.lesen ? [schluesselknopf(c, b.nr)] : []), button(T("Alle Berichte"), () => berichte(c), "leise"), button(T("Zurück"), () => show(on.has(c.id) ? c.id : null), "leise"));
 	for (let n = 0; n < (b.bilder || 0); n++) {           /* die Bildschirmfotos kommen nach und nach */
 		const u = await turbo.analysebild(c.id, b.nr, n);
 		if (u) bilder.append(Object.assign(make("img", ""), { src: u, alt: T`Bildschirm ${n + 1}`, title: T`Bild ${n + 1}`, loading: "lazy" }));
@@ -2177,11 +2495,13 @@ async function berichte(c) {
 	const dauer = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : s >= 120 ? `${Math.round(s / 60)} min` : `${s || 0} s`;
 	const alt = async nr => { const x = await turbo.analysedatei(c.id, nr, "bericht.json"); try { return x && JSON.parse(await x.text()); } catch { return null; } };
 	const oeffnen = async (nr, wie) => { const b = await alt(nr); if (!b) return note(T("Der Bericht ließ sich nicht laden.")); wie === "html" ? berichtspeichern(c, b) : bericht(c, b); };
-	const t = make("table", "bericht", make("tr", "", ...[T("Wann"), T("Datei oder Link"), T("Dauer"), "", ""].map(k => make("th", "", k))),
-		...l.map(x => make("tr", "", make("td", "", datum(x.start)), make("td", "", x.name), make("td", "", dauer(x.sekunden)),
-			make("td", "", x.abgebrochen ? T("abgebrochen") : x.gestartet === false && !x.link ? T("startete nicht") : ""),
+	const loesch = (x, e) => popmenu(T`Bericht vom ${datum(x.start)}`, [[T("Mit Bildern und Mitschnitt löschen, das lässt sich nicht zurückholen"), null], [T("Ja, löschen"), async () => { const r = await turbo.berichtweg({ id: c.id, nr: x.nr }); r.fehler ? note(r.fehler) : berichte(c); }]], e);
+	const t = make("table", "bericht laeufe", make("tr", "", ...[T("Wann"), T("Datei oder Link"), T("Dauer"), T("Weg ins Netz"), "", ""].map(k => make("th", "", k))),
+		...l.map(x => make("tr", "", make("td", "", datum(x.start)), make("td", "", x.name || T("(Quelle verborgen)")), make("td", "", dauer(x.sekunden)),
+			make("td", "", x.weg?.modus && x.weg.modus !== "direkt" || x.weg?.lesen ? wegtext(x.weg) : ""),
+			make("td", "", [x.abgebrochen ? T("abgebrochen") : x.gestartet === false && !x.link ? T("startete nicht") : "", x.bis ? T`wird am ${datum(x.bis * 1000)} gelöscht` : ""].filter(Boolean).join(" · ")),
 			make("td", "", button(T("Öffnen"), () => oeffnen(x.nr), "leise"), " ", button("HTML", () => oeffnen(x.nr, "html"), "leise"),
-				...(x.pcap ? [" ", button("pcap", () => mitschnitt(c, x.nr), "leise")] : [])))));
+				...(x.pcap ? [" ", button("pcap", () => mitschnitt(c, x.nr), "leise")] : []), ...(x.schluessel ? [" ", schluesselknopf(c, x.nr)] : []), " ", button(T("Löschen"), e => loesch(x, e), "leise")))));
 	sheet(T("BERICHTE"), T`Was von den Läufen in „${c.name}“ geblieben ist. Die VMs selbst sind gelöscht, der Bericht, die Bilder und der Mitschnitt bleiben.`,
 		make("div", "vmdaten ganz", l.length ? t : make("p", "", T("Noch keiner: erst eine Datei analysieren."))),
 		button(T("Neue Analyse"), () => analysieren(c)), button(T("Zurück"), () => show(on.has(c.id) ? c.id : null), "leise"));
@@ -2238,24 +2558,30 @@ th{color:#9f9;background:#0b1d0b}tr.eigen td{color:#ff6ad5}td:nth-child(2){white
 dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px}dt{color:#9f9}dd{margin:0;word-break:break-all}
 ul{list-style:none;padding:0}li{margin:3px 0;padding:3px 8px;border-left:4px solid #0ff;background:#0b130b}li.s2{border-color:#ff9d00}li.s3{border-color:#ff3355}
 li small{display:block;color:#9a9}.nichts{color:#8a8}figure{display:inline-block;margin:6px;width:min(480px,45%)}img{width:100%;border:1px solid #1f5f1f}figcaption{color:#8a8;font-size:11px}
+summary{cursor:pointer;word-break:break-all}pre{margin:2px 0 8px;padding:6px;white-space:pre-wrap;word-break:break-all;background:#0b130b;border:1px solid #1f3f1f}
 footer{margin-top:40px;color:#8a8;font-size:11px}`;
+	/* was mitgelesen wurde, zum Aufklappen (hoechstens 200, damit die Datei klein bleibt) */
+	const offene = nb.web.filter(w => w.roh.gelesen && (w.roh.kopf || w.roh.rumpf || w.roh.inhalt)).slice(0, 200);
+	const mitgelesen = offene.length ? `<h2>${esc(T("Mitgelesene Anfragen"))}</h2>` + offene.map(w => `<details><summary>${esc(`${w.t} ${w.methode || w.art} ${w.status} ${w.url}`)}</summary>${[[T("Kopf der Anfrage"), w.roh.kopf],
+		[T("Gesendet"), w.roh.rumpf], [T("Antwort"), w.roh.inhalt]].filter(x => x[1]).map(([k, t]) => `<b>${esc(k)}</b><pre>${esc(t)}</pre>`).join("")}</details>`).join("") : "";
+	const klicks = b.klicks?.length ? `<h2>${esc(T("Von selbst geklickt"))}</h2>` + tab([T("Zeit"), T("Knopf"), T("Fenster"), T("Prozess")], b.klicks.map(k => [uhr(k.zeit), k.knopf, k.fenster, k.prozess])) : "";
 	const html = `<!DOCTYPE html><html lang="${document.documentElement.lang || "de"}"><head><meta charset="utf-8"><title>${esc(T("Bericht") + ": " + (pr.name || ""))}</title><style>${stile}</style></head><body>
 <h1>${esc(pr.name || "")}</h1>
 <p class="urteil u${nie && stufe < 2 ? 0 : stufe}">${esc(nie && stufe < 2 ? T("Startete nicht") : wort)} · ${esc(T`${funde.filter(f => f.stufe === 3).length} bösartig, ${funde.filter(f => f.stufe === 2).length} verdächtig, ${funde.filter(f => f.stufe === 1).length} Hinweise`)}</p>
 ${b.abgebrochen ? `<p class="hinweis">${esc(b.abgebrochen + " " + T("Dieser Bericht kommt aus der Live-Ansicht: Process Monitor, Defender, Signatur und abgelegte Dateien fehlen."))}</p>` : ""}
 ${dl([[pr.link ? "Link" : T("Datei"), pr.name], ["SHA-256", pr.sha256], ["MD5", pr.md5], [T("Größe"), pr.link ? "" : pr.groesse + " Bytes"], [T("Art"), pr.link ? T("Adresse im Browser") : b.datei?.art],
-	[T("Signatur"), pr.link ? "" : pr.signiert ? `${pr.signiert} (${pr.signatur})` : pr.signatur], [T("Gestartet"), pr.gestartet ? T("ja, PID ") + pr.pid : T("nein: ") + (pr.fehler || "")],
-	[T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`], ["Windows", b.windows], [T("Rechner"), [b.umgebung?.hersteller, b.umgebung?.bildschirm].filter(Boolean).join(" · ")]])}
+	[T("Signatur"), pr.link ? "" : pr.signiert ? `${pr.signiert} (${pr.signatur})` : pr.signatur], [T("Gestartet"), pr.gestartet ? (pr.pid ? T("ja, PID ") + pr.pid : T("ja")) : T("nein: ") + (pr.fehler || "")],
+	[T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`], [T("Weg ins Netz"), wegtext(b.verborgen || !b.weg ? b.weg : { ...b.weg, name: "" }, null, b.ruf)], [T("Eingestellt"), einstellungstext(b)], ["Windows", b.windows], [T("Rechner"), [b.umgebung?.hersteller, b.umgebung?.bildschirm].filter(Boolean).join(" · ")]])}
 <h2>${esc(T("Verhalten"))}</h2>${funde.length ? `<ul>${funde.map(f => `<li class="s${f.stufe}">${esc({ 3: "!!!", 2: "!!", 1: "i" }[f.stufe] + " " + f.was + (f.mitre ? " · " + f.mitre : ""))}${f.beleg ? `<small>${esc(kurz(f.beleg))}</small>` : ""}</li>`).join("")}</ul>` : `<p class="nichts">${esc(T("Nichts von dem, worauf geachtet wird."))}</p>`}
 <h2>${esc(T("VM erkannt?"))}</h2><p>${esc(vme.fazit)}</p>${vme.danach ? `<p><b>${esc(vme.danach)}</b></p>` : ""}
-<h2>${esc(T("Prozesse"))}</h2>${tab([T("Zeit"), T("Prozess"), "PID", T("Befehl"), T("Stufe")], baum, T("Das Programm hat keinen Prozess gestartet."))}
+${klicks}<h2>${esc(T("Prozesse"))}</h2>${tab([T("Zeit"), T("Prozess"), "PID", T("Befehl"), T("Stufe")], baum, T("Das Programm hat keinen Prozess gestartet."))}
 <h2>${esc(T("Andere neue Prozesse in der Zeit (Windows selbst, oder über Dienste gestartet)"))}</h2>${tab([T("Zeit"), T("Prozess"), "PID", T("Eltern"), T("Befehl")], alle.filter(p => !p.vomprogramm).map(p => [uhr(p.zeit), name(p.bild), p.pid, name(p.elternbild), kurz(p.befehl)]))}
 <h2>${esc(T("Dateien"))}</h2>${tab([T("Zeit"), T("Was"), T("Datei"), T("Prozess")], (b.dateien || []).map(d => [uhr(d.zeit), d.art, kurz(d.pfad), name(d.prozess)]))}
 <h2>${esc(T("Abgelegt und noch da (mit SHA-256, zum Nachschlagen)"))}</h2>${tab([T("Datei"), T("Größe"), "SHA-256", T("Programm")], (b.abgelegt || []).map(x => [kurz(x.pfad), x.groesse, x.sha256, x.programm ? "✓" : ""]))}
 <h2>Registry</h2>${tab([T("Zeit"), T("Was"), T("Schlüssel"), T("Wert"), T("Prozess")], (b.registry || []).map(r => [uhr(r.zeit), r.art, kurz(r.schluessel), r.wert || r.neu || "", name(r.prozess)]))}
 <h2>${esc(T("Gefahren im Netz"))}</h2>${tab([T("Zeit"), T("Ruf"), T("Name oder Adresse"), T("Wo"), "PID", T("Prozess"), T("Warum")], nb.gefahren.map(g => mit([g.t, ruf(g.ruf), g.name, g.wo, g.p?.pid ?? "", name(g.p?.bild), g.ruf.warum.join(" · ")], g.p)), T("Nichts auf einer Sperrliste, nichts Auffälliges."))}
-<h2>${esc(T("Webseiten, HTTP und HTTPS"))}</h2>${tab([T("Zeit"), T("Art"), T("Anfrage"), T("Ruf"), "PID", T("Prozess"), "URL", T("Inhalt")], nb.web.map(w => mit([w.t, w.art, w.art === "HTTP" ? `${w.methode} ${w.status}` : T("verschlüsselt"), ruf(w.ruf), w.p?.pid ?? "", name(w.p?.bild), w.url, w.typ ? w.typ + (w.laenge != null ? " · " + bytezahl(w.laenge) : "") : ""], w.p)))}
-<h2>${esc(T("DNS-Fragen"))}</h2>${tab([T("Zeit"), T("Ruf"), "Domain", T("Adressen"), "PID", T("Prozess")], nb.dns.filter(d => !d.lokal).map(d => mit([d.t, ruf(d.ruf), d.name, d.antworten.slice(0, 12).join(" "), d.p?.pid ?? "", name(d.p?.bild)], d.p)))}
+<h2>${esc(T("Webseiten, HTTP und HTTPS"))}</h2>${tab([T("Zeit"), T("Art"), T("Anfrage"), T("Ruf"), "PID", T("Prozess"), "URL", T("Inhalt")], nb.web.map(w => mit([w.t, w.art, w.offen ? `${w.methode} ${w.status}` : w.roh.gelesen ? T("Daten") : T("verschlüsselt"), ruf(w.ruf), w.p?.pid ?? "", name(w.p?.bild), w.url, w.typ ? w.typ + (w.laenge != null ? " · " + bytezahl(w.laenge) : "") : ""], w.p)))}
+${mitgelesen}<h2>${esc(T("DNS-Fragen"))}</h2>${tab([T("Zeit"), T("Ruf"), "Domain", T("Adressen"), "PID", T("Prozess")], nb.dns.filter(d => !d.lokal).map(d => mit([d.t, ruf(d.ruf), d.name, d.antworten.slice(0, 12).join(" "), d.p?.pid ?? "", name(d.p?.bild)], d.p)))}
 <h2>${esc(T("Verbindungen ins Internet"))}</h2>${tab([T("Zeit"), T("Protokoll"), T("Ruf"), "PID", T("Prozess"), T("Adresse"), "Port", "Domain", T("Netzbetreiber"), T("Gesendet"), T("Empfangen")], nb.verb.filter(v => !v.lokal).map(v => mit([v.t, v.protokoll, ruf(v.ruf), v.p?.pid ?? "", name(v.p?.bild), v.ip, v.port, v.domain, v.ruf.asn ? `AS${v.ruf.asn} ${v.ruf.org}` : "", bytezahl(v.raus), bytezahl(v.rein)], v.p)))}
 <h2>${esc(T("Aufrufe"))}</h2><p>${esc(Object.entries(b.aufrufzahlen || {}).sort((a, x) => x[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ") || T("Keine aufgezeichnet."))}</p>
 ${tab([T("Zeit"), T("Prozess"), T("Aufruf"), T("Pfad"), T("Ergebnis")], (b.aufrufe || []).slice(0, 1000).map(x => [String(x.zeit || "").slice(0, 12), x.prozess, x.aufruf, kurz(x.pfad), x.ergebnis]), T("Keine aufgezeichnet."))}

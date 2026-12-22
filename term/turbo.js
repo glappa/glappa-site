@@ -101,8 +101,8 @@ export async function hole(art, sag, gone) {
 			while (proben.length > 2 && jetzt - proben[0][0] > 15000) proben.shift();
 			const [t0, n0] = proben[0], tempo = jetzt > t0 ? (z.teil - n0) / ((jetzt - t0) / 1000) : 0;
 			const rest = tempo > 0 ? (z.ganz - z.teil) / tempo : 0;
-			const gb = n => (n / 1e9).toFixed(1), noch = rest > 5400 ? T`noch etwa ${Math.round(rest / 3600)} h` : rest >= 90 ? T`noch etwa ${Math.round(rest / 60)} min` : rest > 0 ? T`noch etwa ${Math.max(5, Math.round(rest / 5) * 5)} s` : T("Restzeit wird gemessen …");
-			sag(T`${Math.floor(z.teil / z.ganz * 100)} % · ${gb(z.teil)} von ${gb(z.ganz)} GB` + (tempo > 0 ? ` · ${(tempo / 1e6).toFixed(1)} MB/s · ` + noch : ""), z.teil / z.ganz);
+			const g = z.ganz >= 1e9, menge = n => g ? (n / 1e9).toFixed(1) : Math.round(n / 1e6), noch = rest > 5400 ? T`noch etwa ${Math.round(rest / 3600)} h` : rest >= 90 ? T`noch etwa ${Math.round(rest / 60)} min` : rest > 0 ? T`noch etwa ${Math.max(5, Math.round(rest / 5) * 5)} s` : T("Restzeit wird gemessen …");
+			sag(T`${Math.floor(z.teil / z.ganz * 100)} % · ${menge(z.teil)} von ${menge(z.ganz)} ${g ? "GB" : "MB"}` + (tempo > 0 ? ` · ${(tempo / 1e6).toFixed(1)} MB/s · ` + noch : ""), z.teil / z.ganz);
 		} else sag(T("Verbindet mit dem Server …"), null);
 		await new Promise(r => setTimeout(r, 1000));
 	}
@@ -154,6 +154,11 @@ export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchPa
 /* Was von frueheren Laeufen geblieben ist (die VM selbst ist jeweils weg): die Liste, ein Bericht, der Mitschnitt (pcap) */
 export const analysen = id => fetch(base + "analysen?" + new URLSearchParams({ id }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ fehler: T("Das Hilfsprogramm antwortet nicht.") }));
 export const analysedatei = (id, nr, datei) => fetch(base + "analysedatei?" + new URLSearchParams({ id, nr, datei }), { cache: "no-store" }).then(r => r.ok ? r.blob() : null).catch(() => null);
+export const berichtweg = daten => schick("berichtweg", daten);
+/* Was in ihrem Windows installiert ist: {programme, updates, werkzeuge: [{name, version}]}, leer, solange sie es noch nicht gemeldet hat */
+export const analysesoft = id => fetch(base + "analysesoft?" + new URLSearchParams({ id }), { cache: "no-store" }).then(r => r.json()).catch(() => ({}));
+/* Eigene Wege ins Netz fuer die Analyse (Proxys, VPNs): {} liest, {was: "dazu", art, name, text}, {was: "weg", id}. Zurueck kommen nur Name und Ziel */
+export const wege = daten => schick("wege", daten);
 /* Waehrend es laeuft: stopp (gleich auswerten) oder mehr (sekunden laenger), wie "Stop" und "Add time" bei any.run */
 export const steuer = (id, was, sekunden) => schick("analysesteuer", { id, was, sekunden });
 /* Ruf von Namen und Adressen, wie die Spalte "Rep" bei any.run (vmturbo.py Ruf): {ruf: {name: {r, warum, cc, asn, org, rang}}, stand}.
@@ -313,7 +318,7 @@ function richte(RFB) {
  * voll(): der Entschluessler kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. */
 const VIDEO = 50, filme = new WeakMap();
 let h264 = null;
-const kannvideo = () => h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
+const kannvideo = () => localStorage.glappaVideo === "0" ? Promise.resolve(false) : h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
 function videoweg(r, RFB, geht) {
 	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
 	const ctx = flaeche.getContext("2d", { alpha: false, desynchronized: true });

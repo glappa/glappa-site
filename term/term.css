@@ -599,24 +599,68 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 table.bericht th, table.bericht td { border: 1px solid var(--g5, #1f5f3f); padding: 2px 5px; text-align: left; vertical-align: top; word-break: break-all; }
 table.bericht th { position: sticky; top: 0; background: #031; }
 table.bericht td:nth-child(2) { white-space: pre; word-break: normal; }
+table.bericht.laeufe :is(th, td) { word-break: normal; overflow-wrap: anywhere; } table.bericht.laeufe :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(6)) { white-space: nowrap; } table.bericht.laeufe td:nth-child(2) { white-space: pre-wrap; }
+.card .vmdaten.ganz:has(table.laeufe) { padding-inline: max(0px, calc((100% - 150ch) / 2)); }
+table.bericht.laeufe td:last-child { white-space: normal; } table.bericht.laeufe td:last-child button { margin: 1px 4px 1px 0; }
+@container (max-width: 900px) { table.bericht.laeufe tr { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 0; border-top: 1px solid var(--g5, #1f5f3f); } table.bericht.laeufe tr:first-child { display: none; } table.bericht.laeufe td { border: 0; padding: 0 2px; } table.bericht.laeufe td:empty { display: none; } table.bericht.laeufe td:last-child { flex: 1 0 100%; } }
 .seiten.bericht { max-height: 62vh; overflow: auto; }
 .seiten.bericht h4 { margin: 12px 0 2px; }
 .seiten.bericht .bilder { display: flex; flex-wrap: wrap; gap: 6px; }
 .seiten.bericht .bilder img { width: 300px; border: 1px solid var(--g5, #1f5f3f); }
 /* ── Analyse-VM wie any.run (vm.js analysieren, liveansicht, bericht) ── */
 progress.laden { width: min(420px, 80%); height: 10px; margin: 6px 0; accent-color: var(--neon-green); }
-.neueanalyse { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; text-align: left; width: min(100%, 980px); }
-.neueanalyse .spalte { display: flex; flex-direction: column; gap: 10px; }
-.neueanalyse .kasten { border: 1px solid var(--g5); border-radius: 4px; padding: 8px 10px; background: var(--flaeche); }
-.neueanalyse .kasten h4 { margin: 0 0 6px; color: var(--neon-cyan); }
+.neueanalyse { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; text-align: left; width: min(100%, 1040px); line-height: 1.4; }
+@container (min-width: 720px) { .neueanalyse { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.neueanalyse .spalte { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.neueanalyse .kasten { border: 1px solid var(--g5); border-radius: 4px; padding: 8px 10px; background: var(--flaeche); min-width: 0; }
+.neueanalyse .kasten h4 { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 6px; color: var(--neon-cyan); } .neueanalyse h4 > b { color: var(--neon-green); }
 .neueanalyse .zeile { display: grid; grid-template-columns: 9em 1fr; gap: 6px; align-items: center; margin-top: 6px; }
-.neueanalyse input:not([type]), .neueanalyse select { width: 100%; box-sizing: border-box; }
-.neueanalyse label.haken { display: block; margin: 3px 0; }
+.neueanalyse :is(input:not([type]), input[type=url], select, textarea) { width: 100%; box-sizing: border-box; min-width: 0; padding: 5px 8px; font: inherit; font-size: 14px; }
+.neueanalyse textarea { color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); font-family: 'Cascadia Mono', Consolas, Menlo, monospace; font-size: 12px; }
+.neueanalyse label.haken { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; cursor: pointer; }
+.card .neueanalyse .haken input { flex: none; width: 15px; height: 15px; margin: 0; padding: 0; align-self: center; accent-color: var(--neon-green); }
+.neueanalyse button.leise { padding: 4px 10px; font-size: 14px; } .neueanalyse button.klein { font-size: 12px; margin-top: 4px; }
+.neueanalyse [hidden], .neueanalyse.einfach .nurpro { display: none; }
+/* Was gerade nichts bewirkt */
+.neueanalyse .grau { opacity: 0.4; }
+/* Kopf: Reiter links, Video, Hilfe und Schliessen rechts; darunter Einfach oder Pro */
+.neueanalyse .breit, .neueanalyse .nahilfe { grid-column: 1 / -1; min-width: 0; }
+.nakopf, .namodus { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; } .nakopf .luft, .namodus .luft { flex: 1; }
+.neueanalyse .nakopf { padding-bottom: 8px; border-bottom: 1px solid var(--neon-cyan); } .neueanalyse .namodus { margin-top: 8px; color: var(--matt); }
+.neueanalyse .nakopf button.leise:nth-child(-n+2) { font-size: 16px; font-weight: bold; }
+.neueanalyse :is(.nakopf, .zweier, .livereiter) button.an { color: #000; background: var(--neon-green); border-color: var(--neon-green); }
+.neueanalyse .zweier { display: flex; } .neueanalyse .zweier button { border-radius: 0; }
+.neueanalyse .nahilfe dl { display: grid; grid-template-columns: minmax(8em, max-content) 1fr; gap: 4px 14px; margin: 0; font-size: 13px; } .neueanalyse .nahilfe dt { color: var(--neon-cyan); } .neueanalyse .nahilfe dd { margin: 0; }
+/* Schalter: ein Haken, der wie ein Kippschalter aussieht */
+.neueanalyse .schalterzeile { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 0; cursor: pointer; } .neueanalyse h4 .schalterzeile { margin: 0; color: var(--neon-green); font-weight: normal; }
+.card .neueanalyse input.schalter { flex: none; appearance: none; width: 36px; height: 18px; margin: 0; padding: 0; position: relative; background: var(--grund); border: 1px solid var(--g5); border-radius: 9px; cursor: pointer; }
+.neueanalyse input.schalter::before { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--matt); transition: left 0.15s; }
+.neueanalyse input.schalter:checked { border-color: var(--neon-green); } .neueanalyse input.schalter:checked::before { left: 20px; background: var(--neon-green); }
+.neueanalyse .reihe { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 4px 14px; align-items: center; margin-top: 6px; }
+.neueanalyse .feld { display: grid; gap: 2px; margin-top: 6px; min-width: 0; } .neueanalyse .reihe .feld { margin-top: 0; } .neueanalyse .feld > span { color: var(--neon-cyan); font-size: 13px; }
+.neueanalyse input[type=range] { width: 100%; padding: 0; margin: 0; border: 0; background: none; accent-color: var(--neon-green); }
+.neueanalyse .marken { display: flex; justify-content: space-between; } .neueanalyse .marken button { flex: 0 0 auto; padding: 0 1px; min-width: 0; font-size: 11px; border: 0; background: none; color: var(--matt); } .neueanalyse .marken button:hover { color: var(--neon-green); }
+/* Die Wege ins Netz: Haken, Auswahl, dazu und weg */
+.neueanalyse .wege { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 4px 8px; align-items: center; margin: 2px 0 4px; } .neueanalyse .wege button { padding: 2px 9px; margin-left: 2px; }
+.neueanalyse .wegneu { display: grid; gap: 6px; margin: 6px 0; padding: 8px; border: 1px dashed var(--neon-cyan); }
+.neueanalyse .softliste { max-height: 132px; overflow: auto; padding: 4px 2px; font-size: 13px; scrollbar-width: thin; } .neueanalyse .softliste div { display: flex; justify-content: space-between; gap: 12px; }
+.neueanalyse .softliste span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .neueanalyse .softliste span + span { flex: none; color: var(--matt); }
+.neueanalyse .livereiter { margin-top: 8px; padding: 0 0 4px; }
+.neueanalyse .vorein { display: flex; gap: 6px; } .neueanalyse .vorein select { flex: 1; } .neueanalyse .vorein + input { margin-top: 6px; }
+.neueanalyse .loeschen { display: flex; gap: 8px; align-items: center; margin-top: 4px; } .neueanalyse .loeschen select { width: auto; } .neueanalyse .loeschen label { flex: none; }
+.card .neueanalyse .msg { flex: none; margin: 0; max-width: none; text-wrap: pretty; } .neueanalyse .losreihe { display: flex; gap: 0; } .neueanalyse .losreihe .analyselos { flex: 1; } .neueanalyse .losreihe .analyseauto { font-size: 16px; }
+.neueanalyse .eingabe { position: relative; min-height: 92px; cursor: default; } .neueanalyse .eingabe .weg { position: absolute; top: 4px; right: 4px; padding: 0 8px; border: 0; z-index: 1; font-size: 18px; }
+.neueanalyse .eingabe input { text-align: center; font-size: 15px; } .neueanalyse .dateizeile { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: center; }
+/* Eine mitgelesene Anfrage (vm.js webblatt) */
+dialog.webblatt { width: min(900px, 92vw); max-height: 84vh; box-sizing: border-box; padding: 10px 14px; overflow: auto; font: 13px/1.45 'Cascadia Mono', Consolas, Menlo, monospace; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-cyan); }
+dialog.webblatt::backdrop { background: rgb(0 0 0 / 0.55); } dialog.webblatt p { margin: 6px 0; word-break: break-all; color: var(--neon-cyan); } dialog.webblatt h4 { margin: 10px 0 2px; }
+dialog.webblatt pre { margin: 0; padding: 6px 8px; white-space: pre-wrap; word-break: break-all; background: var(--flaeche); border: 1px solid var(--g5); }
+dialog.webblatt button { font: inherit; padding: 0 9px; color: var(--neon-green); background: none; border: 1px solid var(--g5); cursor: pointer; }
+table.netz button.inhalt { padding: 0 6px; font: inherit; text-align: left; } table.netz .zert { margin-left: 6px; padding: 0 5px; color: #000; background: #ff9d00; border-radius: 2px; }
+.liveweg { padding: 0 8px 4px; color: var(--neon-cyan); word-break: break-word; } .liveweg:empty { display: none; }
 .ablagefeld { display: grid; place-items: center; gap: 4px; min-height: 84px; padding: 10px; border: 1px dashed var(--neon-green); border-radius: 4px; cursor: pointer; text-align: center; }
 .ablagefeld.ueber, .ablagefeld:hover { background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
 .ablagefeld b { font-size: 16px; word-break: break-all; }
-.neueanalyse .regler { display: flex; gap: 10px; align-items: center; }
-.neueanalyse .regler input { flex: 1; accent-color: var(--neon-green); }
 button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /* nicht .gross: so heisst der Maximieren-Knopf der Fenster */
 .maschine.live { display: grid; grid-template-columns: minmax(0, 1fr) min(360px, 32%); grid-template-rows: minmax(0, 1fr) minmax(120px, 28%); }
 /* Bild gross (⤢): die Tabellen unten weg, rechts schmal; das Bild der VM bekommt den Platz */
@@ -634,7 +678,7 @@ button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /
 .liveurteil { padding: 4px; text-align: center; font-weight: bold; color: #000; background: var(--matt); }
 .liveurteil.u1 { background: var(--neon-green); } .liveurteil.u2 { background: #ff9d00; } .liveurteil.u3 { background: #ff3355; color: #fff; }
 .livekopf { padding: 6px 8px 2px; display: grid; } .livekopf b { font-size: 14px; color: var(--neon-cyan); word-break: break-all; } .livekopf small { color: var(--matt); word-break: break-all; }
-.livezeit { display: flex; gap: 6px; align-items: center; padding: 4px 8px; font-size: 14px; white-space: nowrap; } .liveuhr { font-size: 18px; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.livezeit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; font-size: 14px; white-space: nowrap; } .liveuhr { font-size: 18px; margin-right: auto; }
 .livelast { display: flex; gap: 10px; padding: 2px 8px 6px; } .livelast span { flex: 1; } .livelast i { display: block; height: 4px; background: var(--g5); margin-top: 2px; } .livelast i i { height: 100%; background: var(--neon-green); width: 0; transition: width 0.5s; }
 .livereiter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--g5); flex: none; } .livereiter button { padding: 2px 8px; }
 .livereiter button.an { color: #000; background: var(--neon-green); border-color: var(--neon-green); }
@@ -705,8 +749,6 @@ ul.verhalten li.s2 { border-left-color: #ff9d00; } ul.verhalten li.s3 { border-l
 ul.verhalten li b { color: var(--neon-cyan); } ul.verhalten li.s2 b { color: #ff9d00; } ul.verhalten li.s3 b { color: #ff3355; }
 ul.verhalten small.mitre { color: var(--matt); } ul.verhalten small.beleg { display: block; color: var(--matt); word-break: break-all; }
 p.urteil { padding: 6px 10px; font-size: 15px; color: #000; background: var(--neon-green); } p.urteil.u2 { background: #ff9d00; } p.urteil.u3 { background: #ff3355; color: #fff; }
-.neueanalyse .artwahl { margin: 0 0 8px; padding: 0; border: 0; }
-.neueanalyse input[type=url] { width: 100%; box-sizing: border-box; }
 /* Product Key (vm.js schluesselfeld): Ziffern gleich breit, die Gruppen gut zu lesen */
 input.schluessel { width: 100%; max-width: 32ch; box-sizing: border-box; font-family: 'Cascadia Mono', Consolas, Menlo, monospace; letter-spacing: 0.06em; }
 .neueanalyse .kasten ul { margin: 4px 0 8px; padding-left: 18px; } .neueanalyse .kasten li { margin: 2px 0; }

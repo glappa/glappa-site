@@ -13,7 +13,7 @@ docker rm "$id" >/dev/null
 v=$(cat "$tmp/vmlinuz" "$tmp/initramfs" | sha256sum | cut -c1-12)
 ziel=${BASIS:-$HOME/glappa-vms/basis}
 mkdir -p "$ziel/torweg-$v"
-cp "$tmp/vmlinuz" "$tmp/initramfs" "$tmp/SHA256SUMS" "$ziel/torweg-$v/"
+cp "$tmp/vmlinuz" "$tmp/initramfs" "$tmp/kann" "$tmp/SHA256SUMS" "$ziel/torweg-$v/"
 echo "$v" > "$ziel/torweg.aktuell"
 rm -rf "$tmp"
 ls -l "$ziel/torweg-$v"
