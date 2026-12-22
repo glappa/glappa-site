@@ -593,8 +593,8 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 21;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
-const ANALYSE_AB = 21;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
+const WERKZEUGE = 22;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
 const analyseauftrag = new Map();             /* id -> die Datei (oder Adresse), die hinein soll, sobald ihr Lauf gestartet ist */
@@ -1665,17 +1665,296 @@ function analysieren(x, vorher, surf = false) {
 /* Die Datei (oder Adresse) in den laufenden Lauf a: Netz wie gewaehlt, hochladen, dann die Live-Ansicht. Den Weg ins Netz (Tor, Proxy,
  * VPN, HTTPS mitlesen) stellt das Hilfsprogramm her, bevor das Programm startet */
 async function analyseschicken(m, a) {
-	const c = m.c, sag = t => a.msg?.isConnected ? a.msg.textContent = t : status("note", t);
-	sag(a.datei ? T("Schicke die Datei …") : T("Schicke die Adresse …"));
-	const r = await turbo.probe(c.id, a.datei, a.sekunden, p => sag(T`Schicke die Datei … ${p} %`), a.einstellungen);
-	if (r.fehler) return note(schritttext(r.fehler));
-	if (on.get(c.id) !== m) return;
-	m.netzaus = !a.netz;      /* trennen tut es das Hilfsprogramm, wenn der Lauf dran ist (vmturbo.py weg_setzen) */
+	const c = m.c;
+	/* Kam die VM eben erst hoch, steht die Live-Ansicht schon da und laedt (startturbo), sonst jetzt */
+	if (!m.live?.laedt) liveansicht(m, a.name, a.vorher, { surfen: a.surfen });
+	const start = m.live.start;
 	show(c.id);
 	if (m.home != null) view(1 << m.home);   /* zusehen, wie es laeuft */
+	m.live.laedt(a.datei ? T("Lädt hoch") : T("Startet"), a.datei ? T("Die Datei geht in die VM.") : T("Die Adresse geht in die VM."), a.datei ? 0 : null);
+	const r = await turbo.probe(c.id, a.datei, a.sekunden, p => m.live?.laedt?.(T("Lädt hoch"), T`Die Datei geht in die VM: ${p} %`, p / 100), a.einstellungen);
+	if (on.get(c.id) !== m) return;
+	if (r.fehler) return void (start.fehler = r.fehler);
+	m.netzaus = !a.netz;      /* trennen tut es das Hilfsprogramm, wenn der Lauf dran ist (vmturbo.py weg_setzen) */
 	m.teilen = a.teilen;
-	liveansicht(m, a.name, a.vorher);
-	if (a.surfen) m.el.classList.add("nurbild");
+	start.fertig = true;
+}
+/* ── Der Baum der Prozesse, wie bei any.run (Live-Ansicht und Bericht) ──
+ * Je Prozess eine Karte: links die PID im Kaestchen, das Symbol, der Name, PE (eine eigene Programmdatei, kein Teil von Windows) und
+ * seine Argumente; darunter, was an ihm auffiel, und die Zaehler (Dateien, Registry, Netz) mit der Zeitleiste: wann er im Lauf da
+ * war, gruen, solange er laeuft, rot, wenn er zu Ende ist. Der Rand links sagt, wie schlimm: rot boesartig, orange verdaechtig.
+ * Wer andere gestartet hat, hat ein Dreieck: es klappt sie zu und wieder auf. Ein Klick auf die Karte oeffnet darunter (im Bericht
+ * daneben) die Prozess-Details: Version, Benutzer, Befehlszeile, eine Bewertung und die Funde nach Schwere und Technik */
+const ZEICHEN = {
+	datei: '<path d="M3 1h6v4.2h4V15H3z"/><path d="M10 1l3 3.2h-3z"/>',
+	registry: '<path d="M1 3h5v5H1zM1 9h5v5H1zM7 9h5v5H7zM11.4 .8L15 4.4 11.4 8 7.8 4.4z"/>',
+	netz: '<path d="M4.6 2L1 5.4l3.6 3.4V6.6H13V4.2H4.6zM11.4 7.2v2.2H3v2.4h8.4V14L15 10.6z"/>',
+	programm: '<path fill-rule="evenodd" d="M1 2h14v12H1zM2.4 5.4v7.2h11.2V5.4z"/>',
+	konsole: '<path fill-rule="evenodd" d="M1 2h14v12H1zM2.4 3.4v9.2h11.2V3.4z"/><path d="M4 5l3.4 3L4 11V9.2L5.3 8 4 6.8zM8.4 9.8H12V11H8.4z"/>',
+	browser: '<path fill-rule="evenodd" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM6 2.8A13 13 0 0 0 5 7.3H2.5A5.6 5.6 0 0 1 6 2.8zm4 0a5.6 5.6 0 0 1 3.5 4.5H11a13 13 0 0 0-1-4.500zM6.500 7.300C6.600 5 7.300 3.300 8 2.600c.7.7 1.400 2.400 1.500 4.700zM2.500 8.700H5a13 13 0 0 0 1 4.500 5.600 5.600 0 0 1-3.500-4.500zm4 0h3c-.1 2.300-.8 4-1.500 4.700-.7-.7-1.400-2.400-1.500-4.700zm4.500 0h2.500a5.600 5.600 0 0 1-3.500 4.500 13 13 0 0 0 1-4.500z"/>',
+	schild: '<path fill-rule="evenodd" d="M8 1l6 2v5c0 3.600-2.600 6-6 7-3.400-1-6-3.400-6-7V3zM8 2.600v10.700c2.600-.9 4.500-2.700 4.500-5.300V4.100z"/>',
+	gefahr: '<path fill-rule="evenodd" d="M8 1l7.500 14H.5zM7.200 6v4.500h1.600V6zm0 5.700v1.600h1.600v-1.600z"/>',
+	start: '<path d="M7.100 1h1.800v7H7.100zM4.500 3.100l1.100 1.400a4.400 4.400 0 1 0 4.800 0l1.100-1.400a6.200 6.200 0 1 1-7 0z"/>',
+	auge: '<path fill-rule="evenodd" d="M8 3c3.500 0 6 2.700 7.300 5-1.300 2.300-3.800 5-7.300 5S2 10.300.7 8C2 5.700 4.500 3 8 3zm0 1.800a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400zm0 1.600a1.600 1.600 0 1 1 0 3.200 1.600 1.600 0 0 1 0-3.200z"/>',
+	schluessel: '<path fill-rule="evenodd" d="M5 4a4 4 0 0 1 3.900 3.200H15v3h-1.600v-1.400H12v1.400h-1.600V8.800H8.900A4 4 0 1 1 5 4zm0 2.300a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400z"/>',
+	hinein: '<path d="M9 1h6v14H9v-1.600h4.400V2.600H9zM1 7.200h5.500V4.400L11 8l-4.500 3.600V8.800H1z"/>',
+	schloss: '<path fill-rule="evenodd" d="M4 7V5a4 4 0 0 1 8 0v2h1.500v8h-11V7zm1.700 0h4.600V5a2.300 2.300 0 0 0-4.600 0z"/>',
+	laden: '<path d="M7.100 1h1.800v6.200h2.900L8 11.200 4.200 7.200h2.900zM2 11h1.700v2.300h8.600V11H14v4H2z"/>',
+	paket: '<path fill-rule="evenodd" d="M8 1l6.500 3v8L8 15l-6.500-3V4zM3 5.300v5.800l4.300 2V7.300zm10 0L8.700 7.300v5.800l4.300-2z"/>',
+	bildschirm: '<path fill-rule="evenodd" d="M1 2h14v9.500H9V13h2.500v1.500h-7V13H7v-1.500H1zM2.500 3.500V10h11V3.500z"/>',
+};
+const winlogo = () => { const s = make("span", "winlogo"); s.innerHTML = '<svg viewBox="0 0 88 88" aria-hidden="true"><path d="M0 0h42v42H0zM46 0h42v42H46zM0 46h42v42H0zM46 46h42v42H46z"/></svg>'; return s; };
+const zeichen = (name, cls = "", titel = "") => { const s = make("span", "sy " + cls); s.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ZEICHEN[name]}</svg>`; if (titel) { s.title = titel; s.ariaLabel = titel; s.role = "img"; } return s; };
+/* Welches Zeichen fuer welchen Fund steht (nach MITRE ATT&CK) */
+const FUNDZEICHEN = [[/^T1(547|546|053|543)/, "start"], [/^T1(562|548|136)/, "schild"], [/^T1105/, "laden"], [/^T1(071|571|090|016|102|568|573|041|565)/, "netz"], [/^T1(555|005|552|003)/, "schluessel"],
+	[/^T1(497|614|082|518)/, "auge"], [/^T1055/, "hinein"], [/^T1(486|490)/, "schloss"], [/^T1(027|036)/, "paket"], [/^T1(059|218)/, "konsole"]];
+const exe = p => String(p || "").split("\\").pop();
+const kurzpfad = p => p == null ? "" : String(p).replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
+const kurzzahl = n => n < 1000 ? String(n) : n < 1e6 ? Math.floor(n / 1000) + "k" : Math.floor(n / 1e6) + "M";
+/* Was den Prozess startete, wenn es nicht das Programm war: ein Dienst, WMI, COM */
+const herkunft = p => p.eigen ? "" : /\\services\.exe$/i.test(p.eltern || "") ? "SER" : /\\wmiprvse\.exe$/i.test(p.eltern || "") ? "WMI" : /\\svchost\.exe$/i.test(p.eltern || "") ? "COM" : "";
+const HERKUNFT = { SER: T("Ein Dienst: gestartet von der Dienstverwaltung (services.exe)"), WMI: T("Über WMI gestartet (WmiPrvSE.exe)"), COM: T("Von Windows gestartet (svchost.exe): COM, Aufgabenplanung und Ähnliches") };
+const argumente = p => kurzpfad(p.befehl || "").replace(/^"[^"]*"\s*|^\S+\s*/, "");
+const programmzeichen = p => /^(cmd|powershell|pwsh|wscript|cscript|conhost|wt|bash|python)\.exe$/i.test(exe(p.bild)) ? "konsole" : /^(chrome|msedge|firefox|iexplore|opera|brave|vivaldi)\.exe$/i.test(exe(p.bild)) ? "browser" : "programm";
+const eigenedatei = p => !!p.bild && !/^(c:\\windows\\|system$|registry$)/i.test(p.bild);
+/* Die Funde (verhalten) je Prozess: nach seiner Kennung, in alten Berichten nach dem Pfad, bei Process Monitor nach dem Namen. Je Fund
+ * nur die Belege, die von ihm sind */
+function fundeje(funde) {
+	const je = new Map();
+	for (const f of funde || []) for (const k of f.von || []) (je.get(k) || je.set(k, []).get(k)).push(f);
+	return p => {
+		const keys = new Set([p.g, p.bild, exe(p.bild).toLowerCase()].filter(Boolean));
+		return [...new Set([...keys].flatMap(k => je.get(k) || []))].sort((a, b) => b.stufe - a.stufe).map(f => {
+			const eigene = f.belege.filter((_, i) => keys.has(f.belegvon[i])), belege = eigene.length ? eigene : f.belege;
+			return { stufe: f.stufe, was: f.art || f.was, mitre: f.mitre, belege };
+		});
+	};
+}
+/* Wie auffaellig ein Prozess ist, 0 bis 100, wie der Kreis bei any.run: jeder Fund legt etwas drauf, ein boesartiger viel */
+const punkte = l => Math.round(100 * (1 - l.reduce((n, f) => n * (1 - [0, 0.02, 0.2, 0.6][f.stufe]), 1)));
+/* Die Namen der Techniken bei MITRE ATT&CK (dort gibt es sie nur auf Englisch) */
+const TECHNIK = { T1003: "OS Credential Dumping", "T1003.001": "LSASS Memory", T1005: "Data from Local System", T1016: "System Network Configuration Discovery", T1027: "Obfuscated Files or Information", "T1027.002": "Software Packing",
+	T1036: "Masquerading", T1041: "Exfiltration Over C2 Channel", "T1053.005": "Scheduled Task", T1055: "Process Injection", "T1055.012": "Process Hollowing", T1059: "Command and Scripting Interpreter", "T1070.004": "File Deletion",
+	T1071: "Application Layer Protocol", T1082: "System Information Discovery", T1090: "Proxy", T1102: "Web Service", T1105: "Ingress Tool Transfer", "T1136.001": "Create Account: Local Account", T1218: "System Binary Proxy Execution",
+	T1486: "Data Encrypted for Impact", T1490: "Inhibit System Recovery", "T1497.001": "Virtualization/Sandbox Evasion: System Checks", T1518: "Software Discovery", "T1543.003": "Windows Service", "T1546.012": "Image File Execution Options Injection",
+	"T1547.001": "Registry Run Keys / Startup Folder", "T1547.004": "Winlogon Helper DLL", "T1548.002": "Bypass User Account Control", "T1552.001": "Credentials In Files", "T1555.003": "Credentials from Web Browsers",
+	"T1562.001": "Disable or Modify Tools", "T1562.004": "Disable or Modify System Firewall", "T1565.001": "Stored Data Manipulation", "T1568.002": "Domain Generation Algorithms", T1571: "Non-Standard Port", T1573: "Encrypted Channel", "T1614.001": "System Language Discovery" };
+/* Die Zeichen dazu: je Zeichen einmal, in der Farbe des schlimmsten */
+function fundzeichen(p, l) {
+	const z = new Map();
+	if (/^(High|System)$/i.test(p.stufe || "")) z.set("schild", { stufe: 0, texte: [/^System$/i.test(p.stufe) ? T("Läuft mit den Rechten von Windows selbst (SYSTEM)") : T("Läuft mit Administratorrechten")] });
+	for (const f of l) {
+		const n = FUNDZEICHEN.find(([r]) => r.test(f.mitre || ""))?.[1] || (f.stufe > 1 ? "gefahr" : "");
+		if (!n) continue;
+		const a = z.get(n) || z.set(n, { stufe: 0, texte: [] }).get(n);
+		a.stufe = Math.max(a.stufe, f.stufe);
+		a.texte.push(f.was + (f.mitre ? ` (${f.mitre})` : ""));
+	}
+	return z;
+}
+/* Wer unter wem steht. Eine Wurzel ist, wessen Eltern nicht in der Liste stehen, oder ein Prozess des Programms unter einem von
+ * Windows (msiexec) */
+function stammbaum(prozesse) {
+	const da = new Map(prozesse.map(p => [p.g, p])), kinder = new Map();
+	const wurzel = p => !da.has(p.pg) || p.pg === p.g || p.eigen && !da.get(p.pg).eigen;
+	for (const p of prozesse) if (!wurzel(p)) (kinder.get(p.pg) || kinder.set(p.pg, []).get(p.pg)).push(p);
+	const zahl = p => (kinder.get(p.g) || []).reduce((n, k) => n + 1 + zahl(k), 0);
+	return { wurzel, kinder: p => kinder.get(p.g) || [], zahl };
+}
+/* In box stehen genau diese Elemente in dieser Reihenfolge. Was schon richtig steht, bleibt unberuehrt: die Live-Ansicht zeichnet alle
+ * anderthalb Sekunden neu, ein Klick oder die Tastatur darauf gingen sonst verloren */
+function abgleich(box, l) {
+	l.forEach((e, i) => { if (box.children[i] !== e) box.insertBefore(e, box.children[i] || null); });
+	while (box.children.length > l.length) box.lastElementChild.remove();
+}
+/* Die Prozess-Details, wie bei any.run: angedockt unter dem Baum (die Kopfzeile zieht sie groesser), im Bericht daneben */
+function prozessdetails(schliessen) {
+	const titel = make("b", "", T("Prozess-Details")), pid = make("span", "", ""), wort = make("span", "wort", ""), inhalt = make("div", "pdinhalt"), zuT = new Set();
+	const kopf = make("div", "pdkopf", titel, pid, wort, make("span", "luft"), Object.assign(button("×", schliessen), { title: T("Schließen") })), el = make("div", "pdetails", kopf, inhalt);
+	el.hidden = true;
+	el.style.height = (+localStorage.glappaDetailhoehe || 300) + "px";
+	kopf.title = T("Ziehen: höher oder niedriger");
+	kopf.onpointerdown = e => {
+		if (e.target.closest("button")) return;
+		const y = e.clientY, h = el.offsetHeight;
+		kopf.setPointerCapture(e.pointerId);
+		kopf.onpointermove = e => { el.style.height = Math.max(90, Math.min(el.parentNode.offsetHeight - 120, h + y - e.clientY)) + "px"; };
+		kopf.onpointerup = kopf.onpointercancel = () => { kopf.onpointermove = null; localStorage.glappaDetailhoehe = el.offsetHeight; };
+	};
+	let sig = "", wer = null;
+	function zeichne(p, l, d) {
+		el.hidden = !p;
+		if (!p) return void (wer = null, sig = "");
+		const neu = JSON.stringify([p, l]);
+		if (neu === sig) return;
+		sig = neu;
+		const n = punkte(l), schlimm = Math.max(0, ...l.map(f => f.stufe)), sek = z => Math.max(0, Math.round((Date.parse(z) - d.von) / 100) / 10).toLocaleString(ort());
+		pid.textContent = `PID ${p.pid ?? "?"}`;
+		wort.textContent = { 3: T("Bösartig"), 2: T("Verdächtig") }[schlimm] || T("Kein Urteil");
+		wort.className = "wort r" + schlimm;
+		const z = fundzeichen(p, l), wert = (k, v) => v ? [make("div", "", make("b", "", k + ": "), v)] : [];
+		const kreis = make("div", "pkreis r" + schlimm, make("b", "", String(n)), make("small", "", T("VON 100")));
+		kreis.style.setProperty("--p", n + "%");
+		kreis.title = T("Wie auffällig er ist: jeder Fund unten legt etwas drauf, ein bösartiger viel. Eine grobe Einschätzung, kein Virenscanner.");
+		const kopie = Object.assign(button("⧉", () => navigator.clipboard.writeText(p.befehl || p.bild || "").then(() => { kopie.textContent = "✓"; setTimeout(() => { kopie.textContent = "⧉"; }, 1200); }, () => note(T("Kopieren ging nicht.")))), { title: T("Befehlszeile kopieren") });
+		/* nach Schwere, darin nach Technik (mit Verweis zu MITRE), darin die Funde mit ihrem Beleg. Zugeklappt bleibt zugeklappt */
+		const gruppen = [[3, T("Gefahr")], [2, T("Warnung")], [1, T("Sonstiges")]].flatMap(([s, t]) => {
+			const f = l.filter(f => f.stufe === s), je = new Map();
+			if (!f.length) return [];
+			for (const x of f) (je.get(x.mitre || "") || je.set(x.mitre || "", []).get(x.mitre || "")).push(x);
+			const punkt = x => make("div", "pfund", x.was + (x.belege.length > 1 ? T` (${x.belege.length} Mal)` : ""), ...x.belege.filter(Boolean).slice(0, 6).map(b => make("small", "", kurzpfad(b))), ...(x.belege.length > 6 ? [make("small", "", T`und ${x.belege.length - 6} weitere`)] : []));
+			return [make("div", "pstufe s" + s, make("h5", "", t + " ", make("span", "", String(f.length))), ...[...je].map(([m, x]) => {
+				if (!m) return make("div", "ptechnik", ...x.map(punkt));
+				const a = Object.assign(make("a", "", m), { href: `https://attack.mitre.org/techniques/${m.replace(".", "/")}/`, target: "_blank", rel: "noopener noreferrer", title: T("Was das ist: bei MITRE ATT&CK nachlesen (neuer Tab)") });
+				const t = make("details", "ptechnik", make("summary", "", a, ` ${TECHNIK[m] || ""} (${x.length})`), ...x.map(punkt));
+				t.open = !zuT.has(s + m);
+				t.ontoggle = () => { t.open ? zuT.delete(s + m) : zuT.add(s + m); allezu(); };
+				return t;
+			}))];
+		});
+		const falten = button("", () => { const l = [...inhalt.querySelectorAll("details.ptechnik")], auf = l.some(t => t.open); for (const t of l) t.open = !auf; }, "pfalten");
+		const allezu = () => { const l = [...inhalt.querySelectorAll("details.ptechnik")]; falten.hidden = !l.length; falten.textContent = l.some(t => t.open) ? T("Alles zuklappen") : T("Alles aufklappen"); };
+		const oben = inhalt.scrollTop, gleicher = wer === p.g;
+		wer = p.g;
+		inhalt.replaceChildren(
+			make("div", "pdoben", make("div", "", make("h4", "", exe(p.bild) || "?"), ...[p.version, p.text].filter(Boolean).map(t => make("small", "", t)),
+				...wert(T("Benutzer"), String(p.benutzer || "").split("\\").pop()), ...wert(T("Beginn"), `+${sek(p.z)} s` + (p.ende ? T`, Ende +${sek(p.ende)} s` : T(", läuft noch"))),
+				...(z.size ? [make("div", "panzeichen", make("b", "", T("Anzeichen") + ": "), ...[...z].map(([n, x]) => zeichen(n, "s" + x.stufe, x.texte.join("\n"))))] : [])), kreis),
+			make("b", "ptitel", T("Befehlszeile")), make("div", "pbefehl", make("code", "", p.befehl || p.bild || "?"), kopie),
+			make("div", "pdreihe", button(T("Mehr Infos"), () => prozessblatt(p, l, d)), falten),
+			...(gruppen.length ? gruppen : [make("p", "nichts", p.eigen ? T("Nichts Auffälliges an diesem Prozess.") : T("Nichts Auffälliges. Prozesse von Windows werden nur gezählt, nicht genau beobachtet."))]));
+		allezu();
+		inhalt.scrollTop = gleicher ? oben : 0;
+	}
+	return { el, zeichne };
+}
+/* "Mehr Infos": alles, was von diesem Prozess aufgezeichnet ist, in einem Fenster darueber */
+function prozessblatt(p, l, d) {
+	const dl = make("dialog", "webblatt pblatt"), x = d.ereignisse?.(p) || {}, uhr = z => { const s = (Date.parse(z) - d.von) / 1000; return isNaN(s) ? "" : `+${Math.max(0, s).toFixed(1)} s`; };
+	const hash = Object.fromEntries(String(p.hashes || "").split(",").map(h => h.split("=")).filter(h => h[1]));
+	const tab = (kopf, zeilen) => { const t = make("table", "bericht", make("tr", "", ...kopf.map(k => make("th", "", k)))); for (const z of zeilen.slice(0, 2000)) t.append(make("tr", "", ...z.map(v => make("td", "", v == null ? "" : String(v))))); return t; };
+	const eltern = d.prozesse.find(q => q.g === p.pg), kinder = d.prozesse.filter(q => q.pg === p.g);
+	const seiten = [[T("Allgemein"), null, make("dl", "", ...[[T("Datei"), p.bild], ["Version", p.version], [T("Beschreibung"), p.text], [T("Firma"), p.firma], [T("Befehlszeile"), p.befehl], [T("Benutzer"), p.benutzer],
+		[T("Rechte"), { Low: T("eingeschränkt"), Medium: T("Benutzer"), High: "Administrator", System: "SYSTEM" }[p.stufe] || p.stufe], [T("Gestartet von"), eltern ? `${exe(eltern.bild)} (PID ${eltern.pid})` : p.eltern],
+		[T("Hat gestartet"), kinder.map(k => `${exe(k.bild)} (PID ${k.pid})`).join(", ")], [T("Beginn"), uhr(p.z)], [T("Ende"), p.ende ? uhr(p.ende) : T("läuft noch")], ["SHA-256", hash.SHA256], ["MD5", hash.MD5],
+		[T("Zugriffe"), `${T("Dateien")} ${p.dz || 0} · Registry ${p.rz || 0} · ${T("Netz")} ${p.nz || 0}`]].filter(([, v]) => typeof v === "string" ? v.trim() : v).flatMap(([k, v]) => [make("dt", "", k), make("dd", "", v)]))],
+		[T("Dateien"), x.dateien, () => tab([T("Zeit"), T("Was"), T("Datei")], x.dateien.map(e => [uhr(e.z), e.art, kurzpfad(e.pfad)]))],
+		["Registry", x.registry, () => tab([T("Zeit"), T("Was"), T("Schlüssel"), T("Wert")], x.registry.map(e => [uhr(e.z), e.art, kurzpfad(e.schluessel), e.wert]))],
+		[T("Netz"), x.netz, () => tab([T("Zeit"), T("Protokoll"), T("Adresse"), "Port", T("Name")], x.netz.map(e => [uhr(e.z), e.protokoll, e.ziel, e.port, e.name]))],
+		["DNS", x.dns, () => tab([T("Zeit"), T("Name"), T("Antwort")], x.dns.map(e => [uhr(e.z), e.frage, e.antwort]))],
+		[T("Eingriffe"), x.eingriffe, () => tab([T("Zeit"), T("Was"), T("in")], x.eingriffe.map(e => [uhr(e.z), e.art, e.ziel]))]].filter(([, l]) => !l || l.length);
+	const box = make("div", "pbseite"), leiste = make("div", "livereiter");
+	const zeige = i => { [...leiste.children].forEach((b, k) => b.classList.toggle("an", k === i)); const s = seiten[i][2]; box.replaceChildren(typeof s === "function" ? s() : s); };
+	leiste.append(...seiten.map(([t, l], i) => button(l ? `${t} ${l.length}` : t, () => zeige(i), "leise")));
+	zeige(0);
+	dl.append(make("div", "nakopf", make("b", "", `${exe(p.bild)} · PID ${p.pid ?? "?"}`), make("span", "luft"), Object.assign(button("×", () => dl.close(), "leise"), { title: T("Schließen") })), leiste, box,
+		...((p.dz || 0) + (p.rz || 0) + (p.nz || 0) && seiten.length === 1 ? [make("small", "", T("Was er genau tat, wird nur beim Programm selbst aufgezeichnet, bei Prozessen von Windows nur gezählt."))] : []));
+	dl.onclose = () => dl.remove();
+	dl.onclick = e => { if (e.target === dl) dl.close(); };
+	document.getElementById("wm").append(dl);      /* dort gelten die Farben des Terminals */
+	dl.showModal();
+}
+/* Der Baum als Element, mit Filter darueber. zeichne({ prozesse: [{ g, pg, pid, bild, befehl, eltern, stufe, eigen, z, ende, dz, rz, nz }],
+ * funde, von, bis (ms), leer, ereignisse(p) }) */
+function prozessbaum() {
+	const zu = new Set(), karten = new Map(), details = prozessdetails(() => waehle(null));
+	let letzte = null, gewaehlt = null;
+	const nochmal = () => letzte && zeichne(letzte);
+	const suche = Object.assign(make("input", ""), { type: "search", placeholder: T("PID oder Name"), ariaLabel: T("Nach PID oder Name filtern"), spellcheck: false, oninput: nochmal });
+	const nur = Object.assign(make("input", ""), { type: "checkbox", onchange: nochmal });
+	const nurL = Object.assign(make("label", "haken", nur, " " + T("Nur Wichtiges")), { title: T("Nur, was auffiel, und wer es gestartet hat") });
+	const alle = button("⊟", () => {
+		if (!letzte) return;
+		const b = stammbaum(letzte.prozesse), mit = letzte.prozesse.filter(p => b.kinder(p).length), auf = mit.some(p => !zu.has(p.g));
+		for (const p of mit) auf ? zu.add(p.g) : zu.delete(p.g);
+		nochmal();
+	}, "leise");
+	const gruppe = (cls, text, titel, auf) => {
+		const zahl = make("small", "", ""), kopf = Object.assign(make("summary", "gruppe " + cls, make("span", "", text), zahl), { title: titel }), liste = make("div", "wurzeln");
+		return { el: Object.assign(make("details", "", kopf, liste), { open: auf }), zahl, liste };
+	};
+	const vom = gruppe("eigen", T("★ Vom Programm"), T("Das Programm selbst und alles, was es startet"), true);
+	const win = gruppe("", T("Windows im Hintergrund"), T("Neue Prozesse, die nicht vom Programm kommen: Dienste, WMI, Hintergrundaufgaben von Windows. Ihr Netz steht trotzdem in den Tabellen unten."), false);
+	const leer = make("p", "nichts", ""), liste = make("div", "livebaum", vom.el, win.el);
+	const el = make("div", "pbaum", make("div", "pfilter", suche, nurL, alle), liste, details.el);
+	const waehle = g => { gewaehlt = g; nochmal(); if (g) karten.get(g)?.karte.scrollIntoView({ block: "nearest" }); };
+	const klappe = g => { zu.has(g) ? zu.delete(g) : zu.add(g); nochmal(); };
+	const neu = g => {
+		const k = { tri: make("button", "tri"), karte: make("div", "proz"), zeit: make("i", ""), kinder: make("div", "kinder"), sig: "" };
+		k.tri.type = "button";
+		k.tri.onclick = () => klappe(g);
+		k.karte.tabIndex = 0;
+		k.karte.role = "button";
+		k.karte.onclick = () => waehle(g);
+		k.karte.onkeydown = e => {
+			if (e.key === "Enter" || e.key === " ") { e.preventDefault(); waehle(g); }
+			else if (!k.tri.hidden && (e.key === "ArrowLeft") !== zu.has(g) && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); klappe(g); }
+		};
+		k.leiste = make("div", "pzeit", k.zeit);
+		k.el = make("div", "ast", make("div", "zeile", k.tri, k.karte), k.kinder);
+		karten.set(g, k);
+		return k;
+	};
+	const zaehler = (n, name, titel) => Object.assign(make("span", "zahl" + (n ? "" : " null"), zeichen(name), kurzzahl(n)), { title: `${n.toLocaleString(ort())} ${titel}` });
+	function zeichne(d) {
+		letzte = d;
+		const b = stammbaum(d.prozesse), je = fundeje(d.funde), q = suche.value.trim().toLowerCase(), funde = new Map(d.prozesse.map(p => [p.g, je(p)]));
+		const rang = p => Math.max(0, ...funde.get(p.g).map(f => f.stufe));
+		const passt = p => (!q || String(p.pid ?? "").startsWith(q) || exe(p.bild).toLowerCase().includes(q) || String(p.befehl || "").toLowerCase().includes(q)) && (!nur.checked || rang(p) > 1 || p.eigen && b.wurzel(p));
+		const sicht = new Map(), sieht = p => { if (!sicht.has(p.g)) { sicht.set(p.g, false); sicht.set(p.g, [...b.kinder(p).map(sieht), passt(p)].some(Boolean)); } return sicht.get(p.g); };
+		const filter = !!q || nur.checked, dauer = Math.max(1, d.bis - d.von), lage = t => Math.max(0, Math.min(100, (t - d.von) / dauer * 100));
+		const zweig = p => {
+			const k = karten.get(p.g) || neu(p.g), kinder = b.kinder(p).filter(sieht), istzu = zu.has(p.g) && !filter, r = rang(p), l = funde.get(p.g);
+			k.tri.hidden = !kinder.length;
+			k.el.classList.toggle("zu", istzu && !!kinder.length);
+			k.tri.ariaExpanded = String(!istzu);
+			k.tri.title = istzu ? T("Aufklappen: was er gestartet hat") : T("Zuklappen");
+			k.tri.ariaLabel = `${k.tri.title} (${exe(p.bild)})`;
+			k.kinder.hidden = istzu;
+			abgleich(k.kinder, istzu ? [] : kinder.map(zweig));
+			/* die Zeitleiste rueckt mit jeder Sekunde, die Karte selbst wird nur neu, wenn sich an ihr etwas aendert */
+			const a = Date.parse(p.z) || d.von, e = p.ende ? Date.parse(p.ende) || d.bis : d.bis;
+			k.zeit.style.left = Math.min(98.5, lage(a)) + "%";
+			k.zeit.style.width = `max(3px, ${Math.max(0, lage(e) - lage(a))}%)`;
+			k.zeit.className = p.ende ? "aus" : "an";
+			k.leiste.title = T`Lief ab ${Math.max(0, Math.round((a - d.von) / 100) / 10)} s` + (p.ende ? T`, ${Math.max(0, Math.round((e - a) / 100) / 10)} s lang` : T(", läuft noch"));
+			const sig = JSON.stringify([p.pid, p.bild, p.befehl, p.eltern, p.stufe, p.eigen, !!p.ende, p.dz, p.rz, p.nz, l.map(f => f.stufe + f.was), istzu && kinder.length && b.zahl(p), filter && !passt(p)]);
+			k.karte.classList.toggle("gewaehlt", gewaehlt === p.g);
+			k.karte.ariaPressed = String(gewaehlt === p.g);
+			if (sig === k.sig) return k.el;
+			k.sig = sig;
+			const marke = herkunft(p), arg = argumente(p), z = fundzeichen(p, l);
+			k.karte.className = `proz r${r}` + (gewaehlt === p.g ? " gewaehlt" : "") + (p.eigen ? " eigen" : "") + (p.ende ? " ende" : "") + (filter && !passt(p) ? " nurweg" : "");
+			k.karte.title = [p.bild, p.befehl, p.ende ? T("beendet") : ""].filter(Boolean).join("\n");
+			k.karte.replaceChildren(
+				make("div", "z1", make("span", "pid", String(p.pid ?? "?")), marke ? Object.assign(make("span", "marke", marke), { title: HERKUNFT[marke] }) : "", zeichen(programmzeichen(p), "prog"), make("b", "", exe(p.bild) || "?"),
+					eigenedatei(p) ? Object.assign(make("span", "pe", "PE"), { title: T("Eine eigene Programmdatei, kein Teil von Windows") }) : "", make("span", "befehl", arg.slice(0, 200)),
+					istzu && kinder.length ? Object.assign(make("span", "plus", "+" + b.zahl(p)), { title: T`${b.zahl(p)} zugeklappt` }) : ""),
+				make("div", "z2", make("span", "fz", ...[...z].map(([n, x]) => zeichen(n, "s" + x.stufe, x.texte.join("\n")))),
+					make("div", "zahlen", zaehler(p.dz || 0, "datei", T("Zugriffe auf Dateien")), zaehler(p.rz || 0, "registry", T("Zugriffe auf die Registry")), zaehler(p.nz || 0, "netz", T("Verbindungen und DNS-Fragen")), k.leiste)));
+			return k.el;
+		};
+		const wurzeln = d.prozesse.filter(b.wurzel), eigene = wurzeln.filter(p => p.eigen && sieht(p)), andere = wurzeln.filter(p => !p.eigen && sieht(p)), n = d.prozesse.filter(p => p.eigen).length;
+		vom.zahl.textContent = String(n);
+		win.zahl.textContent = String(d.prozesse.length - n);
+		leer.textContent = filter && n ? T("Nichts, was zum Filter passt.") : d.leer || T("Das Programm hat keinen Prozess gestartet.");
+		abgleich(vom.liste, eigene.length ? eigene.map(zweig) : [leer]);
+		win.el.hidden = !andere.length;
+		if (q && andere.length) win.el.open = true;
+		abgleich(win.liste, andere.map(zweig));
+		for (const g of karten.keys()) if (!d.prozesse.some(p => p.g === g)) { karten.delete(g); zu.delete(g); }
+		/* der vorlaeufige Eintrag aus dem Start (start:PID) wird zum richtigen, sobald Sysmon ihn meldet: die Wahl zieht mit um */
+		let p = d.prozesse.find(p => p.g === gewaehlt);
+		if (gewaehlt && !p && /^start:/.test(gewaehlt)) { p = d.prozesse.find(p => p.eigen && `start:${p.pid}` === gewaehlt); if (p) { gewaehlt = p.g; karten.get(p.g)?.karte.classList.add("gewaehlt"); } }
+		details.zeichne(p, p && funde.get(p.g), d);
+		el.classList.toggle("mitdetails", !!p);
+		const mit = d.prozesse.filter(p => b.kinder(p).length), auf = mit.some(p => !zu.has(p.g));
+		alle.textContent = auf ? "⊟" : "⊞";
+		alle.title = auf ? T("Alles zuklappen") : T("Alles aufklappen");
+		alle.ariaLabel = alle.title;
+		alle.disabled = !mit.length || filter;
+	}
+	return { el, liste, zeichne };
 }
 /* ── Die Live-Ansicht, wie bei any.run: im Fenster der VM links der Bildschirm (man kann mitklicken), darunter das Netz (HTTP,
  * Verbindungen, DNS, Dateien), rechts das Urteil, das sich mit jedem Fund aendert, die Zeit mit "+60 s" und "Stopp", CPU und RAM
@@ -1683,11 +1962,11 @@ async function analyseschicken(m, a) {
 /* Die Schritte bis zum Lauf und danach schickt das Hilfsprogramm auf Deutsch (vmturbo.py schritt): hier stehen sie, damit sie auch auf
  * Englisch gehen. {0}: was darin wechselt. Was hier fehlt, bleibt, wie es kam */
 const SCHRITTE = ["Bereite vor …", "Wartet auf den Agent in Windows …", "Bringt den Agent in Windows auf den neuen Stand …", "Aktiviert Windows mit deinem Schlüssel …",
-	"Merkt sich den sauberen Stand (nur beim ersten Mal) …", "Merkt sich einen vorläufigen sauberen Stand (den richtigen nimmt sie auf, wenn Windows fertig ist) …",
+	"Wartet, bis Windows still ist (nur beim ersten Mal) …", "Merkt sich den sauberen Stand (nur beim ersten Mal) …", "Merkt sich einen vorläufigen sauberen Stand (den richtigen nimmt sie auf, wenn Windows fertig ist) …",
 	"Windows wird noch ausgestattet ({0}) …", "Wartet, bis {0} fertig installiert ist, dann pausiert das Ausstatten …",
 	"Windows soll vor dem ersten Lauf {0} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): noch {1} min …",
 	"Öffnet die Adresse im Browser in Windows …", "Gibt Windows das Programm …", "Gibt Windows das Programm … {0} %",
-	"Programm läuft: noch {0} s …", "Programm läuft, bis du beendest …", "Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …",
+	"Windows öffnet das Programm, die Zeit läuft erst danach …", "Programm läuft: noch {0} s …", "Programm läuft, bis du beendest …", "Aufzeichnung endet, der Bericht entsteht in Windows (bei langen Läufen ein paar Minuten) …",
 	"Holt den Bericht …", "Wertet den Netzwerkverkehr aus …", "Prüft den Ruf der Namen und Adressen (Whitelist, Sperrlisten, Land) …",
 	"Stellt den Weg ins Netz her …", "Verbindet sich mit Tor … {0} %", "Der Weg ins Netz ging nicht auf: Tor kommt nicht zustande. Gibt es in diesem Land gerade keinen Ausgang?",
 	"Der Weg ins Netz ging nicht auf: der Router antwortet nicht.", "Der Weg ins Netz ging nicht auf: Der Proxy antwortet nicht: {0}", "Der Weg ins Netz ging nicht auf: Der Proxy lässt uns nicht: {0}",
@@ -1705,15 +1984,17 @@ function schritttext(s) {
 	return s || "";
 }
 const LIVESTUFE = { 3: T("Bösartig"), 2: T("Verdächtig"), 1: T("Noch nichts Bösartiges") };
-async function liveansicht(m, name, vorher) {
+/* start: die VM kommt erst hoch oder bekommt gerade die Datei ({ surfen }). Bis start.fertig (oder start.fehler) steht die Ansicht
+ * schon da, mit Windows-Logo und leeren Platzhaltern, und oben, was gerade passiert (m.live.laedt) */
+async function liveansicht(m, name, vorher, start) {
 	const c = m.c;
 	if (m.live) m.live.weg();
 	const zeit = s => (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + `${String(Math.floor(s / 60) % (s >= 3600 ? 60 : 1e9)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-	const kurzbild = p => String(p || "").split("\\").pop();
-	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], w: [], k: [], gesagt: new Set(), start: Date.now(), rf: {}, rfl: false, rfnach: 0, lokal: false, tab: "HTTP" };
+	const kurzbild = exe, kurz = kurzpfad;
+	const st = { ab: 0, p: new Map(), d: [], r: [], n: [], q: [], x: [], w: [], k: [], last: [], gesagt: new Set(), start: Date.now(), rf: {}, rfl: false, rfnach: 0, lokal: false, tab: "HTTP" };
 	/* rechts */
-	const urteilz = make("div", "liveurteil u0", T("Startet …"));
-	const kopf = make("div", "livekopf", make("b", "", name || ""), make("small", "", ""));
+	const urteilz = make("div", "liveurteil u0 offen", T("Startet …"));
+	const kopf = make("div", "livekopf", make("b", "", winlogo(), name || ""), make("small", "", ""));
 	const uhr = make("b", "liveuhr", "--:--");
 	/* Solange sie noch wartet (Windows wird ausgestattet, laeuft sich warm): wie weit, und auf Wunsch nicht weiter warten */
 	const warte = make("div", "livewarte", make("progress", "laden"), make("small", "", ""),
@@ -1724,22 +2005,16 @@ async function liveansicht(m, name, vorher) {
 	const mehr = button(T("+60 s"), () => turbo.steuer(c.id, "mehr", 60).then(r => r.fehler && note(r.fehler)), "leise");
 	/* Stopp geht immer: im Lauf wertet es gleich aus (zweimal: sofort), solange der Bericht entsteht (oder haengt), nimmt es, was die
 	 * Live-Ansicht schon hat, vorher bricht es ab (vmturbo.py analysesteuer) */
-	const halt = button(T("Beenden"), () => { halt.classList.add("gedrueckt"); turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)); }, "stopp");
+	const halt = button(T("Beenden"), () => { halt.classList.add("gedrueckt"); if (start && !start.fertig) return void stop(m); turbo.steuer(c.id, "stopp").then(r => r.fehler && note(r.fehler)); }, "stopp");
 	const wegzeile = make("div", "liveweg");              /* wie es ins Netz geht, und wo es herauskommt */
 	/* Startete Windows das Programm nicht (Agent: t "start"), steht hier warum */
 	const startfehler = make("div", "livefehler");
 	startfehler.hidden = true;
 	const last = make("div", "livelast");
-	const reiter = make("div", "livereiter"), baum = make("div", "livebaum"), funde = make("ul", "verhalten livefunde");
-	/* Der Baum in zwei Gruppen: oben, was vom Programm kommt (immer offen), darunter, was Windows nebenher startet (zum Aufklappen).
-	 * Die Elemente bleiben, nur ihr Inhalt wechselt: so bleibt eine aufgeklappte Gruppe offen und der Klick darauf geht nicht verloren */
-	const kopfeigen = make("div", "gruppe eigen", make("span", "", T("★ Vom Programm")), make("small", "", "")), listeeigen = make("div", "");
-	const kopfwin = make("summary", "gruppe", make("span", "", T("Windows im Hintergrund")), make("small", "", "")), listewin = make("div", "");
-	const gruppewin = make("details", "", kopfwin, listewin);
-	kopfwin.title = T("Neue Prozesse, die nicht vom Programm kommen: Dienste, WMI, Hintergrundaufgaben von Windows. Ihr Netz steht trotzdem in den Tabellen unten.");
-	baum.append(kopfeigen, listeeigen, gruppewin);
-	const zeigbaum = button("", () => { baum.hidden = false; funde.hidden = true; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !k)); }, "leise");
-	const zeigfunde = button("", () => { baum.hidden = true; funde.hidden = false; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !!k)); }, "leise");
+	const pb = prozessbaum(), baum = pb.el;
+	const reiter = make("div", "livereiter"), funde = make("ul", "verhalten livefunde");
+	const zeigbaum = button(T("Prozesse"), () => { baum.hidden = false; funde.hidden = true; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !k)); }, "leise");
+	const zeigfunde = button(T("Verhalten"), () => { baum.hidden = true; funde.hidden = false; reiter.querySelectorAll("button").forEach((b, k) => b.classList.toggle("an", !!k)); }, "leise");
 	reiter.append(zeigbaum, zeigfunde);
 	funde.hidden = true;
 	zeigbaum.classList.add("an");
@@ -1773,12 +2048,45 @@ async function liveansicht(m, name, vorher) {
 	tabs.HTTP.knopf.click();
 	const statuszeile = make("div", "livestatus", T("Bereitet vor …"));
 	const unten = make("div", "liveunten", untenreiter, legende, untenbox, statuszeile);
-	const hinweis = make("div", "livehinweis", make("b", "", T("Interaktiv")), T(" Du steuerst diese VM: klicken und tippen geht."));
-	m.el.classList.add("live");
-	m.el.append(rechts, unten, hinweis);
-	setTimeout(() => hinweis.remove(), 9000);
-	let aus = false;
-	m.live = { weg() { aus = true; m.el.classList.remove("live", "nurbild"); rechts.remove(); unten.remove(); hinweis.remove(); m.live = null; } };
+	/* Oben ueber dem Bild, wie bei any.run: was gerade ist (startet, laedt hoch, interaktiv, wertet aus). "Interaktiv" laesst sich
+	 * wegklicken, der Rand um das Bild bleibt gruen, solange man die VM steuert */
+	const hk = make("b", "", ""), ht = make("span", "", ""), hb = make("i", ""), hinweis = make("div", "livehinweis", make("span", "kreisel"), zeichen("bildschirm"), hk, ht,
+		Object.assign(button("×", () => { hinweisweg = true; hinweis.hidden = true; }), { title: T("Schließen") }), make("div", "balken", hb));
+	let hinweisweg = false, aus = false;
+	const banner = (art, k, t, anteil = null) => {
+		hinweis.className = "livehinweis " + art;
+		hinweis.hidden = !art || art === "frei" && hinweisweg;
+		hk.textContent = k || "";
+		ht.textContent = t || "";
+		hb.parentNode.hidden = anteil == null;
+		hb.style.width = (anteil || 0) * 100 + "%";
+	};
+	banner("");
+	/* Bis das Bild der VM da ist: das Logo. Bis das Programm laeuft: leere Karten und Zeilen, die schimmern */
+	const wand = make("div", "livelogo", winlogo());
+	wand.hidden = !!m.rfb;
+	const karten = make("div", "geruest", ...[0, 1, 2, 2, 1, 0, 1].map((t, i) => { const k = make("div", "gkarte", make("i", ""), make("i", ""), make("i", "")); k.style.marginLeft = t * 22 + 16 + "px"; k.style.setProperty("--n", i); return k; }));
+	const zeilen = make("div", "geruest", ...[0, 1, 2, 3, 4].map(i => { const z = make("div", "gzeile", ...[1, 2, 3, 4, 5].map(() => make("i", ""))); z.style.setProperty("--n", i); return z; }));
+	baum.append(karten);
+	untenbox.append(zeilen);
+	const geladen = ja => { for (const x of [rechts, unten]) x.classList.toggle("laedt", !ja); };
+	geladen(false);
+	const hinein = bild => { m.el.classList.remove("card"); m.el.classList.add("live"); m.el.replaceChildren(...(bild ? [bild] : []), rechts, unten, hinweis, wand); };
+	hinein(m.el.querySelector(":scope > .vnc"));
+	if (start?.surfen) m.el.classList.add("nurbild");
+	m.live = {
+		/* Das Logo geht erst, wenn Windows zu sehen ist: vorher schickt QEMU ein kleines Bild "Guest has not initialized the display" */
+		start, bild(n = 0) {
+			if (aus || wand.hidden) return;
+			if (n < 240 && !(m.el.querySelector(".vnc canvas")?.width > 800)) return void setTimeout(() => m.live?.bild(n + 1), 250);
+			wand.classList.add("da");
+			setTimeout(() => { wand.hidden = true; }, 500);
+		},
+		rein(bild) { hinein(bild); },          /* neu verbunden: das neue Bild an die Stelle des alten */
+		/* Nur, solange sie laedt: danach (null) sagt es zeichne */
+		laedt: start && ((k, t, anteil) => { banner("laedt", k, t, anteil); statuszeile.textContent = t; }),
+		weg() { aus = true; m.el.classList.remove("live", "nurbild", "steuerbar"); for (const x of [rechts, unten, hinweis, wand]) x.remove(); m.live = null; },
+	};
 	const tabelle = (kopfz, zeilen, leer) => {
 		if (!zeilen.length) return make("p", "nichts", leer);
 		const t = make("table", "bericht");
@@ -1793,14 +2101,16 @@ async function liveansicht(m, name, vorher) {
 		const b = { prozesse: prozesse.map(p => ({ ...p, vomprogramm: p.eigen, guid: p.g, elternguid: p.pg })), dateien: st.d, registry: st.r,
 			verbindungen: st.n.map(x => ({ ...x, prozess: x.bild })), dns: st.q.map(x => ({ ...x, prozess: x.bild })), eingriffe: st.x, netz: r.netz, probe: { sha256: r.sha256, link: r.link }, ruf: st.rf };
 		const l = verhalten(b), [stufe, wort] = l.length ? urteil(l) : [0, ""];
-		urteilz.className = "liveurteil u" + stufe;
+		/* solange es laeuft, ist es noch kein Urteil: gestreift, bis etwas Schlimmes da ist oder es zu Ende ist */
+		urteilz.className = "liveurteil u" + stufe + (stufe < 2 && r.stand !== "fertig" ? " offen" : "");
 		urteilz.textContent = r.laeuft || r.stand === "fertig" ? (stufe ? wort : LIVESTUFE[1]) : schritttext(r.schritt);
 		kopf.lastChild.textContent = (r.link ? T`Link · ${r.einstellungen?.browser || ""}` : `MD5 ${r.md5 || ""}`) + ` · Windows 11 · ${new Date(r.seit * 1000).toLocaleTimeString()}`;
 		/* die Zeit: im Lauf, was noch bleibt; danach, wie lange der Bericht schon entsteht */
 		const ende = r.stand === "fertig" || r.stand === "fehler" || r.stand === "nichts";
 		const offen = r.rest < 0;              /* ohne Grenze: die Uhr zaehlt, wie lange es schon laeuft */
 		uhr.textContent = r.laeuft ? zeit(offen ? Math.max(0, Date.now() / 1000 - r.gestartet) : r.rest || 0) : ende ? (r.stand === "fertig" ? T("fertig") : "--:--")
-			: r.auswertung ? T`Bericht ${zeit(Math.max(0, Date.now() / 1000 - r.auswertung))}` : "--:--";
+			: r.auswertung ? T`Bericht ${zeit(Math.max(0, Date.now() / 1000 - r.auswertung))}` : r.sekunden ? zeit(r.sekunden) : "--:--";
+		uhr.classList.toggle("noch", !r.laeuft && !ende);
 		wegzeile.textContent = r.weg && (r.weg.modus !== "direkt" || r.weg.lesen) ? "🌐 " + wegtext(r.weg, r.ausgang, st.rf) : "";
 		uhr.title = r.laeuft ? (offen ? T("So lange läuft es schon. Es läuft, bis du beendest.") : T("So lange läuft das Programm noch")) : r.auswertung && !ende ? T("So lange entsteht der Bericht schon. Beenden nimmt, was bis jetzt da ist.") : "";
 		mehr.disabled = !r.laeuft;
@@ -1827,38 +2137,21 @@ async function liveansicht(m, name, vorher) {
 		 * jeden Speicher einmal beruehrt und zeigt dann immer 100 %) */
 		const x = r.gast ? { cpu: r.gast.cpu, ram: r.gast.ram, mem: 100 } : m.mess;
 		const ram = x ? Math.min(100, Math.round(x.ram / x.mem * 100)) : 0;   /* QEMU braucht selbst etwas mehr, als die VM hat */
-		last.replaceChildren(...(x ? [make("span", "", `CPU ${x.cpu ?? 0} %`, make("i", "", make("i", "", "")))]  : []), ...(x ? [make("span", "", `RAM ${ram} %`, make("i", "", make("i", "", "")))] : []));
-		if (x) { last.children[0].lastChild.firstChild.style.width = (x.cpu ?? 0) + "%"; last.children[1].lastChild.firstChild.style.width = ram + "%"; }
+		if (x && !ende) { st.last.push([Math.round(x.cpu ?? 0), ram]); if (st.last.length > 200) st.last.shift(); }
+		const verlauf = (k, i) => { const n = st.last.at(-1)[i]; return Object.assign(make("span", "", make("div", "", ...st.last.slice(-60).map(w => { const b = make("i", w[i] < 60 ? "" : w[i] < 85 ? "viel" : "voll"); b.style.height = Math.max(4, w[i]) + "%"; return b; })), `${k} ${n} %`), { title: T`${k}: jetzt ${n} %, der Verlauf links davon` }); };
+		last.replaceChildren(...(st.last.length ? [verlauf("CPU", 0), verlauf("RAM", 1)] : []));
 		/* der neueste Fund unten, wie bei any.run "Warning [7568] hamachi-2.exe Suspicious use of NETSH.EXE" */
-		for (const f of l) for (const g of f.belege) { const was = f.art || f.was; if (!st.gesagt.has(was + g)) { st.gesagt.add(was + g); st.neu = { ...f, was, beleg: g }; } }
-		if (st.neu) statuszeile.replaceChildren(make("b", "s" + st.neu.stufe, { 3: T("Gefahr"), 2: T("Warnung"), 1: "Info" }[st.neu.stufe]), " " + st.neu.was + (st.neu.beleg ? " · " + kurz(st.neu.beleg).slice(0, 120) : ""));
+		for (const f of l) f.belege.forEach((g, i) => { const was = f.art || f.was; if (!st.gesagt.has(was + g)) { st.gesagt.add(was + g); st.neu = { ...f, was, beleg: g, wer: st.p.get(f.belegvon[i]) }; } });
+		if (st.neu) statuszeile.replaceChildren(make("b", "s" + st.neu.stufe, { 3: T("Gefahr"), 2: T("Warnung"), 1: "Info" }[st.neu.stufe]), ...(st.neu.wer ? [make("span", "wer", ` [${st.neu.wer.pid}] ${kurzbild(st.neu.wer.bild)}`)] : []), " " + st.neu.was + (st.neu.beleg ? " · " + kurz(st.neu.beleg).slice(0, 120) : ""));
 		else if (st.los && !st.los.ok) statuszeile.replaceChildren(make("b", "s3", T("Fehler")), " " + T`Windows hat „${name}“ nicht gestartet: ${st.los.fehler || "?"}`);
 		else statuszeile.textContent = schritttext(r.schritt);
 		zeigfunde.textContent = T`Verhalten ${l.length}`;
 		funde.replaceChildren(...l.map(f => make("li", "s" + f.stufe, make("b", "", { 3: "!!!", 2: "!!", 1: "i" }[f.stufe] + " "), f.was, f.mitre ? make("small", "mitre", " " + f.mitre) : "", f.beleg ? make("small", "beleg", kurz(f.beleg)) : "")));
-		/* der Baum, in zwei Gruppen: vom Programm (es selbst und was es startet), und neue Prozesse von Windows (Dienste, WMI, COM).
-		 * Eine Wurzel ist, wessen Eltern nicht in der Liste stehen, oder ein Prozess des Programms unter einem von Windows (msiexec) */
-		const wurzel = p => !st.p.has(p.pg) || p.eigen && !st.p.get(p.pg).eigen;
-		const kinder = {};
-		for (const p of prozesse) if (!wurzel(p)) (kinder[p.pg] ||= []).push(p);
-		const zeile = (p, t) => {
-			const marke = p.eigen ? "" : /\\services\.exe$/i.test(p.eltern || "") ? "SER" : /\\wmiprvse\.exe$/i.test(p.eltern || "") ? "WMI" : /\\svchost\.exe$/i.test(p.eltern || "") ? "COM" : "";
-			const arg = kurz(p.befehl || "").replace(/^"[^"]*"\s*|^\S+\s*/, "").slice(0, 160);
-			const z = make("div", "proz" + (p.eigen ? " eigen" : "") + (p.ende ? " ende" : "") + (t ? " kind" : ""),
-				make("div", "z1", marke ? make("span", "marke", marke) : "", make("b", "", kurzbild(p.bild)), make("span", "pid", p.pid ? "PID " + p.pid : "")),
-				make("div", "z2", make("span", "zahlen", `📄 ${p.dz || 0}  🔑 ${p.rz || 0}  🌐 ${p.nz || 0}`), arg ? make("span", "befehl", arg) : ""));
-			z.style.marginLeft = Math.min(t, 6) * 14 + "px";
-			z.title = [p.bild, p.befehl, p.ende ? T("beendet") : ""].filter(Boolean).join("\n");
-			return z;
-		};
-		const baumvon = l => { const z = [], tief = (p, t) => { z.push(zeile(p, t)); for (const k of kinder[p.g] || []) tief(k, t + 1); }; for (const p of l) tief(p, 0); return z; };
+		/* der Baum, in zwei Gruppen: vom Programm (es selbst und was es startet), und neue Prozesse von Windows (Dienste, WMI, COM) */
 		const neeigen = prozesse.filter(p => p.eigen).length, nwin = prozesse.length - neeigen;
-		const vom = baumvon(prozesse.filter(p => wurzel(p) && p.eigen)), win = baumvon(prozesse.filter(p => wurzel(p) && !p.eigen));
-		kopfeigen.lastChild.textContent = String(neeigen);
-		listeeigen.replaceChildren(...(vom.length ? vom : [make("p", "nichts", st.los && !st.los.ok ? T("Es läuft nicht: Windows hat es nicht gestartet.") : T("Noch kein Prozess des Programms."))]));
-		kopfwin.lastChild.textContent = String(nwin);
-		gruppewin.hidden = !nwin;
-		listewin.replaceChildren(...win);
+		pb.zeichne({ prozesse, funde: l, von: (r.gestartet || r.seit) * 1000, bis: (r.auswertung || (r.laeuft ? Date.now() / 1000 : r.seit)) * 1000,
+			leer: st.los && !st.los.ok ? T("Es läuft nicht: Windows hat es nicht gestartet.") : T("Noch kein Prozess des Programms."),
+			ereignisse: p => ({ dateien: st.d.filter(e => e.g === p.g), registry: st.r.filter(e => e.g === p.g), netz: st.n.filter(e => e.g === p.g), dns: st.q.filter(e => e.g === p.g), eingriffe: st.x.filter(e => e.g === p.g) }) });
 		zeigbaum.textContent = T`Prozesse ${neeigen}`;
 		zeigbaum.title = T`${neeigen} vom Programm, dazu ${nwin} neue von Windows`;
 		/* unten: das Netz aus dem Mitschnitt, mit dem Prozess (Sysmon: vom Programm n und q, von Windows w) und dem Ruf (Hilfsprogramm) */
@@ -1885,12 +2178,25 @@ async function liveansicht(m, name, vorher) {
 		tabs[T("Klicks")].el.replaceChildren(tabelle([T("Zeit"), T("Knopf"), T("Fenster"), T("Prozess")], st.k.map(k => [String(k.z || "").replace(/^.*T(\d\d:\d\d:\d\d).*$/, "$1"), k.knopf, k.fenster, k.bild]), st.kf ? T("Das Klicken von selbst ging nicht: ") + st.kf : T("Noch kein Klick.")));
 		tabs[T("Gefahren")].knopf.classList.toggle("warn", nb.gefahren.some(g => g.ruf.r === "boese"));
 		zeiglegende();
+		/* geladen ist, wenn es laeuft (oder zu Ende ist); steuern laesst sie sich, solange es laeuft */
+		geladen(r.laeuft || r.auswertung || ende);
+		m.el.classList.toggle("steuerbar", !!r.laeuft);
+		if (r.laeuft) banner("frei", T("Interaktiv"), T("Du steuerst diese VM. Klick hinein und tippe."));
+		else if (ende) banner("");
+		else if (r.auswertung) banner("laedt", T("Wertet aus"), T("Der Bericht entsteht."));
+		else { const p = /… (\d+) %$/.exec(r.schritt || ""); banner("laedt", T("Startet"), r.wartet ? schritttext(r.schritt) : p ? T`Windows nimmt die Datei an: ${p[1]} %` : T("Die VM lädt. Gleich steuerst du sie."), p ? p[1] / 100 : null); }
 	};
-	const kurz = p => String(p || "").replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
 	/* Was schiefging, als Blatt: mit dem Fenster der VM waere auch die Meldung darin weg */
 	const gingnicht = r => sheet(T("ANALYSE GING NICHT"), schritttext(r.schritt), button(T("Nochmal"), () => analysieren(c, vorher)), button(T("Zurück"), () => show(null), "leise"));
-	for (;;) {
-		await new Promise(r => setTimeout(r, 1500));
+	/* Erst muss die VM da und die Datei in ihr sein (analyseschicken) */
+	if (start) {
+		m.live.laedt(T("Startet"), T("Die VM lädt. Gleich steuerst du sie."));
+		while (!start.fertig && !start.fehler) { await new Promise(r => setTimeout(r, 100)); if (aus || on.get(c.id) !== m) return; }
+		if (start.fehler) { m.live.weg(); return gingnicht({ schritt: start.fehler }); }
+		m.live.laedt = null;
+	}
+	for (let nr = 0; ; nr++) {
+		await new Promise(r => setTimeout(r, nr < 20 ? 500 : 1500));      /* am Anfang tut sich viel */
 		if (aus) return;
 		if (on.get(c.id) !== m) {             /* ihr Fenster ist zu (die VM ist aus und geloescht): kommt der Bericht noch, ihn zeigen */
 			for (let k = 0; k < 40 && st.nr; k++) {
@@ -1902,7 +2208,6 @@ async function liveansicht(m, name, vorher) {
 			}
 			return;
 		}
-		if (!rechts.isConnected && m.el.querySelector(".vnc")) { m.el.classList.add("live"); m.el.append(rechts, unten); }
 		const r = await turbo.analyse(c.id, st.ab);
 		if (aus) return;
 		if (r.stand === "keinkontakt") continue;   /* das Hilfsprogramm antwortet gerade nicht: gleich nochmal */
@@ -2094,7 +2399,7 @@ function netztabellen(nb, { lang = false, lokal = false, danach, zurueck } = {})
 	const web = tab([SP.zeit, [T("Art"), T("HTTP: unverschlüsselt, Anfrage und Antwort sind zu sehen. HTTPS: verschlüsselt, zu sehen ist nur der Name der Seite, außer der Lauf liest HTTPS mit.")],
 		[T("Anfrage"), T("Methode und Antwort des Servers: 2xx geklappt, 3xx weitergeleitet, 4xx und 5xx Fehler")], SP.ruf, SP.pid, SP.proz, SP.land, ["URL", "", "url"],
 		[T("Inhalt"), T("Was der Server schickt: Art und Größe. Ein Klick zeigt Anfrage und Antwort (bei HTTPS nur, wenn der Lauf es mitliest).")]],
-		nb.web.map(w => mit([w.t, w.art, w.offen ? make("span", "status " + (/^[23]/.test(w.status) ? "ok" : w.status ? "fehler" : "warte"), `${w.methode} ${w.status || "…"}`)
+		nb.web.map(w => mit([w.t, w.art, w.offen ? make("span", "status " + (/^[23]/.test(w.status) ? "ok" : w.status ? "fehler" : "warte"), `${w.methode} ${w.status || T("wartet …")}`)
 			: make("span", "status tls", w.roh.gelesen ? T("Daten") : T("verschlüsselt")), rz(w.ruf), ...pz(w.p), landzelle(w.ruf.cc, lang), w.url, inhaltzelle(w)], w.p)), T("Noch keine Anfrage."));
 	const vz = nb.verb.filter(v => lokal || !v.lokal);
 	const verb = tab([SP.zeit, [T("Protokoll"), T("TCP: eine Verbindung hin und zurück. UDP: einzelne Pakete (DNS, Zeit, Video, Spiele)")], SP.ruf, SP.pid, SP.proz, SP.land,
@@ -2129,7 +2434,7 @@ function webblatt(w) {
 		...(r.kopf || !r.gelesen ? [] : [make("small", "", T("Während es läuft, steht hier nur der Anfang. Der Bericht hat danach alles."))]));
 	d.onclose = () => d.remove();
 	d.onclick = e => { if (e.target === d) d.close(); };
-	win.el.append(d);
+	document.getElementById("wm").append(d);
 	d.showModal();
 }
 /* Wie der Lauf ins Netz ging (Hilfsprogramm: weg {modus, land, lesen, name}, ausgang {ip, land}), in Worten */
@@ -2189,7 +2494,9 @@ const HEIKEL = ["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "N
 	"GetAsyncKeyState", "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "URLDownloadToFileA", "URLDownloadToFileW", "CryptEncrypt", "AdjustTokenPrivileges", "QueueUserAPC", "SetThreadContext"];
 function verhalten(b) {
 	const out = [], text = x => String(x || ""), da = new Set();
-	const fund = (stufe, was, mitre, beleg) => { const k = was + "|" + beleg; if (!da.has(k)) { da.add(k); out.push({ stufe, was, mitre, beleg: text(beleg).slice(0, 400) }); } };
+	/* wer: der Prozess, an dem der Fund haengt (Kennung g, in alten Berichten sein Pfad; mehrere als Liste), fuer den Baum (fundeje) */
+	let wer = "";
+	const fund = (stufe, was, mitre, beleg) => { const k = was + "|" + beleg; if (!da.has(k)) { da.add(k); out.push({ stufe, was, mitre, beleg: text(beleg).slice(0, 400), von: [wer].flat().filter(Boolean) }); } };
 	const prozesse = (b.prozesse || []).filter(p => p.vomprogramm), funde = b.funde || [], zahl = b.aufrufzahlen || {}, probe = text(b.probe?.pfad).toLowerCase();
 	/* Bei einem Link ist der Browser selbst die Probe: dass er seine Daten liest (Cookies, Anmeldungen; beim ersten Start auch die eines
 	 * anderen Browsers, zum Uebernehmen), Erweiterungen auspackt (Temp\scoped_dir…\CRX_INSTALL) und seine Verknuepfungen anlegt, ist
@@ -2202,6 +2509,7 @@ function verhalten(b) {
 	const browserintern = (pfad, bild) => echt(bild) && /\\(Temp\\scoped_dir\d+_\d+|Internet Explorer\\Quick Launch|User Data)\\/i.test(pfad);
 	for (const r of b.registry || []) {
 		const k = text(r.schluessel), w = k + (r.wert ? " = " + r.wert : "");
+		wer = r.g || r.prozess;
 		/* nur ein Eintrag darin: den Schluessel selbst oeffnen viele zum Nachsehen. Ein echter Browser (Link) traegt sich selbst ein, um nach
 		 * dem Neustart weiterzumachen */
 		if (/\\(Run|RunOnce|RunServices|RunOnceEx)\\./i.test(k)) fund(echt(r.prozess) ? 1 : 2, T("Trägt sich in den Autostart ein"), "T1547.001", w);
@@ -2214,16 +2522,20 @@ function verhalten(b) {
 	}
 	for (const d of b.dateien || []) {
 		const p = text(d.pfad);
+		wer = d.g || d.prozess;
 		if (/\\Start Menu\\Programs\\Startup\\/i.test(p)) fund(2, T("Legt etwas in den Autostart-Ordner"), "T1547.001", p);
 		else if (/\\drivers\\etc\\hosts$/i.test(p)) fund(3, T("Ändert die hosts-Datei (leitet Namen um)"), "T1565.001", p);
 		else if (browserintern(p, d.prozess)) { /* der Browser bei sich selbst (Link-Analyse): Erweiterungen, Profil, Verknuepfungen */ }
 		else if (/angelegt|Programm abgelegt/.test(d.art) && /\.(exe|dll|scr|sys|com|pif)$/i.test(p)) fund(2, T("Legt ein Programm ab"), "T1105", p);
+		else if (/\\__PSScriptPolicyTest_[^\\]*$/i.test(p)) { /* legt jede PowerShell beim Start an, um ihre eigenen Regeln zu pruefen */ }
 		else if (d.art === "angelegt" && /\.(ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|lnk)$/i.test(p)) fund(2, T("Legt ein Skript oder eine Verknüpfung ab"), "T1059", p);
 		if (/geloescht/.test(d.art) && p.toLowerCase() === probe) fund(2, T("Löscht sich selbst"), "T1070.004", p);
 	}
+	wer = "";
 	for (const a of b.abgelegt || []) if (a.sha256 && a.sha256 === b.probe?.sha256) fund(2, T("Kopiert sich an einen anderen Ort"), "T1036", a.pfad);
 	for (const p of prozesse) {
 		const k = text(p.befehl), bild = text(p.bild).split("\\").pop().toLowerCase();
+		wer = p.guid || p.bild;
 		if (/schtasks(\.exe)?"?\s+\/create/i.test(k)) fund(2, T("Legt eine geplante Aufgabe an"), "T1053.005", k);
 		if (/vssadmin.*delete|shadowcopy.*delete|bcdedit.*(recoveryenabled|bootstatuspolicy)|wbadmin.*delete/i.test(k)) fund(3, T("Löscht Schattenkopien oder die Wiederherstellung (typisch für Erpresser)"), "T1490", k);
 		if (/\s-e(nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}/i.test(k)) fund(2, T("Startet PowerShell mit verstecktem (kodiertem) Befehl"), "T1027", k);
@@ -2236,20 +2548,27 @@ function verhalten(b) {
 		if (/^(mshta|regsvr32|rundll32|msiexec|installutil|regasm|regsvcs|cmstp|wmic|certutil|bitsadmin|odbcconf)\.exe$/.test(bild)) fund(2, T("Startet ein Windows-Programm, das gern für Schadcode benutzt wird"), "T1218", k);
 		else if (/^(cmd|powershell|pwsh|wscript|cscript)\.exe$/.test(bild)) fund(1, T("Startet eine Befehlszeile oder ein Skript"), "T1059", k);
 	}
+	wer = "";
 	if (prozesse.length > 1) fund(1, T`Startet ${prozesse.length - 1} weitere Prozesse`, "", [...new Set(prozesse.slice(1).map(p => text(p.bild).split("\\").pop()))].slice(0, 8).join(", "));
 	for (const e of b.eingriffe || []) {
+		wer = e.g || e.von;
 		if (e.art === "Thread in fremdem Prozess") fund(3, T("Schleust Code in einen anderen Prozess ein"), "T1055", text(e.von).split("\\").pop() + " → " + text(e.ziel));
 		else if (/lsass\.exe$/i.test(text(e.ziel))) fund(3, T("Greift auf lsass.exe zu (dort liegen Anmeldedaten)"), "T1003.001", text(e.von));
 		else if (e.art === "Prozess manipuliert") fund(3, T("Verändert einen laufenden Prozess (Hollowing)"), "T1055.012", text(e.ziel));
 	}
 	const gruppe = k => funde.filter(f => f.k === k), belege = l => [...new Set(l.map(f => f.pfad))].slice(0, 4).join(" · ");
-	const diebstahl = gruppe("stehlen.browser").filter(f => !vombrowser(f.prozess));
+	const diebstahl = gruppe("stehlen.browser").filter(f => !vombrowser(f.prozess)), namenvon = l => [...new Set(l.map(f => text(f.prozess).toLowerCase()))];
+	wer = namenvon(diebstahl);
 	if (diebstahl.length) fund(3, T("Liest Passwörter, Cookies oder Formulardaten von Browsern"), "T1555.003", belege(diebstahl));
+	wer = namenvon(gruppe("stehlen.geld"));
 	if (gruppe("stehlen.geld").length) fund(3, T("Sucht nach Krypto-Geldbörsen"), "T1005", belege(gruppe("stehlen.geld")));
+	wer = namenvon(gruppe("stehlen.zugang"));
 	if (gruppe("stehlen.zugang").length) fund(3, T("Sucht Zugangsdaten anderer Programme (Mail, FTP, Messenger, Windows-Tresor)"), "T1552.001", belege(gruppe("stehlen.zugang")));
 	const vm = funde.filter(f => /^(vm\.|sandbox|werkzeug|hardware)/.test(f.k));
+	wer = namenvon(vm);
 	if (vm.some(f => f.k !== "hardware")) fund(2, T("Sucht nach Spuren einer VM, Sandbox oder Analysewerkzeugen"), "T1497.001", belege(vm.filter(f => f.k !== "hardware")));
 	else if (vm.length) fund(1, T("Liest die Hersteller-Angaben des PCs (Hersteller, BIOS, Platte)"), "T1497.001", belege(vm));
+	wer = "";
 	if (gruppe("info.sprache").length) fund(1, T("Prüft Sprache oder Tastatur (manche Schadprogramme verschonen bestimmte Länder)"), "T1614.001", belege(gruppe("info.sprache")));
 	if (gruppe("info.rechner").length) fund(1, T("Liest Rechnernamen oder die Kennung des Rechners"), "T1082", belege(gruppe("info.rechner")));
 	if (gruppe("info.programme").length) fund(1, T("Liest, welche Programme installiert sind"), "T1518", belege(gruppe("info.programme")));
@@ -2269,7 +2588,7 @@ function verhalten(b) {
 		else if (x.r === "auffaellig" && art) fund(...art, beleg);
 		else if (x.r === "auffaellig") fund(2, T("Spricht mit einer Adresse von einer Warnliste"), "T1071", `${beleg} · ${x.warum.join(" · ")}`);
 	};
-	for (const d of b.dns || []) if (d.frage) ruffund(rufaus(rf, d.frage), text(d.frage));
+	for (const d of b.dns || []) if (d.frage) wer = d.g || d.prozess, ruffund(rufaus(rf, d.frage), text(d.frage));
 	/* Lokal auch am Namen: Process Monitor schreibt fuer Rundrufe den Namen (mdns.mcast.net statt 224.0.0.251), dazu Namen ohne Punkt
 	 * (Rechner im lokalen Netz, wpad) und .local */
 	const lokalname = n => /(^|\.)mcast\.net$|\.local$|^localhost$|^[^.:]+$/i.test(text(n));
@@ -2277,26 +2596,31 @@ function verhalten(b) {
 		if (/^(10\.0\.2\.|127\.|::1|fe80|ff0|22[4-9]\.|23\d\.|255\.)/i.test(text(v.ziel)) || lokalname(v.ziel)) continue;     /* auch Rundrufe (mDNS, SSDP): die bleiben im lokalen Netz */
 		const x = rufaus(rf, v.name, ipname.get(text(v.ziel)), v.ziel);
 		if (x.r === "lokal") continue;
+		wer = v.g || v.prozess;
 		ruffund(x, `${ipname.get(text(v.ziel)) || v.name || v.ziel}:${v.port}`);
 		if (!v.name && v.ziel && !namen.has(v.ziel) && x.r !== "weiss") fund(2, T("Verbindet sich direkt mit einer Adresse, ohne Namen"), "T1071", `${v.ziel}:${v.port}`);
 		if (v.port && ![53, 80, 443].includes(+v.port)) fund(2, T("Spricht über einen ungewöhnlichen Port"), "T1571", `${v.name || v.ziel}:${v.port}`);
 	}
+	wer = "";
 	const seine = new Set([...(b.verbindungen || []).map(v => text(v.ziel)), ...(b.dns || []).map(d => text(d.frage).toLowerCase())]);
 	for (const d of b.netz?.dns || []) { const x = rufaus(rf, d.name); if (x.r === "boese" && !seine.has(d.name)) fund(2, T("Im Netz der VM: Frage nach einem Namen von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${d.name} · ${x.warum.join(" · ")}`); }
 	for (const v of b.netz?.verbindungen || []) { const x = rufaus(rf, v.ziel); if (x.r === "boese" && !seine.has(v.ziel)) fund(2, T("Im Netz der VM: Verbindung zu einer Adresse von einer Sperrliste (nicht sicher vom Programm)"), "T1071", `${v.ziel}:${v.port} · ${x.warum.join(" · ")}`); }
 	/* Mitgelesen (oder HTTP): nur, was zu einer Verbindung des Programms gehoert */
-	const meine = new Set((b.verbindungen || []).filter(v => !browserintern(text(v.prozess), v.prozess)).map(v => `${v.ziel}:${v.port}`));
+	const meine = new Map((b.verbindungen || []).filter(v => !browserintern(text(v.prozess), v.prozess)).map(v => [`${v.ziel}:${v.port}`, v.g || v.prozess]));
 	for (const w of b.netz?.web || []) {
 		if (!meine.has(w.ziel) || b.probe?.link) continue;
 		const wo = `${w.host || w.ziel}${String(w.anfrage || "").split(" ")[1] || ""}`;
+		wer = meine.get(w.ziel);
 		if (w.programm) fund(2, T("Lädt ein Programm herunter (die Antwort beginnt mit „MZ“)"), "T1105", wo);
 		if (ZERT[w.zert]) fund(2, T("Spricht HTTPS mit einem Server, dessen Zertifikat nicht stimmt"), "T1573", `${w.host || w.ziel}: ${ZERT[w.zert]}`);
 		if (w.gelesen && /^(POST|PUT) /.test(w.anfrage || "") && w.gesendet > 200000) fund(2, T("Schickt viele Daten hinaus"), "T1041", `${wo} · ${bytezahl(w.gesendet)}`);
 	}
-	for (const p of b.netz?.pins || []) if (meine.has(p.ziel)) fund(1, T("Lehnt ein fremdes Zertifikat ab (eingebaute Prüfung): was hier verschlüsselt lief, ist nicht zu sehen"), "", p.host || p.ziel);
+	for (const p of b.netz?.pins || []) if (meine.has(p.ziel)) wer = meine.get(p.ziel), fund(1, T("Lehnt ein fremdes Zertifikat ab (eingebaute Prüfung): was hier verschlüsselt lief, ist nicht zu sehen"), "", p.host || p.ziel);
 	const draussen = (b.verbindungen || []).filter(v => !/^(10\.0\.2\.|127\.|::1|fe80|22[4-9]\.|23\d\.)/.test(text(v.ziel)) && !lokalname(v.ziel));
+	wer = [...new Set(draussen.map(v => v.g || v.prozess))];
 	if (draussen.length) fund(1, T("Verbindet sich mit dem Internet"), "T1071", [...new Set(draussen.map(v => ipname.get(text(v.ziel)) || v.name || v.ziel))].slice(0, 8).join(", "));
 	const pe = b.datei?.pe;
+	wer = "";
 	if (pe) {
 		const imp = new Set((pe.importe || []).flatMap(i => i.funktionen));
 		if ((pe.abschnitte || []).some(a => /^(UPX|\.aspack|\.adata|\.themida|\.vmp|\.MPRESS|\.petite|\.nsp)/i.test(a.name))) fund(2, T("Ist gepackt (ein bekannter Packer)"), "T1027.002", pe.abschnitte.map(a => a.name).join(" "));
@@ -2307,7 +2631,12 @@ function verhalten(b) {
 	if (b.defender?.length) fund(3, T("Windows Defender hat angeschlagen"), "", b.defender.map(d => d.text).join(" · "));
 	/* Gleiches zusammen: ein Installer legt Hunderte Dateien ab, das ist ein Fund, nicht Hunderte. belege: alle, fuer die Live-Ansicht */
 	const zusammen = new Map(), kurz = p => p.replace(/^C:\\Users\\[^\\]+\\/i, "%USERPROFILE%\\").replace(/^HKU\\S-1-5-21-[\d-]+/i, "HKCU");
-	for (const f of out) { const g = zusammen.get(f.stufe + f.was); g ? g.belege.push(f.beleg) : zusammen.set(f.stufe + f.was, { ...f, belege: [f.beleg] }); }
+	for (const f of out) {
+		const g = zusammen.get(f.stufe + f.was) || zusammen.set(f.stufe + f.was, { ...f, von: new Set(), belege: [], belegvon: [] }).get(f.stufe + f.was);
+		g.belege.push(f.beleg);
+		g.belegvon.push(f.von[0]);          /* wer es war, zum Beleg an derselben Stelle (Statuszeile) */
+		for (const v of f.von) g.von.add(v);
+	}
 	for (const g of zusammen.values()) if (g.belege.length > 1) {
 		g.art = g.was;
 		g.was += T` (${g.belege.length} Mal)`;
@@ -2356,6 +2685,16 @@ const schluesselknopf = (c, nr) => Object.assign(button(T("TLS-Schlüssel"), asy
 	const b = await turbo.analysedatei(c.id, nr, "schluessel.log");
 	b ? save(b, `schluessel-${nr}.log`) : note(T("Zu diesem Lauf gibt es keine Schlüssel."));
 }, "leise"), { title: T("Für Wireshark: Einstellungen, Protokolle, TLS, „(Pre)-Master-Secret log filename“. Dann zeigt es das HTTPS im Mitschnitt im Klartext.") });
+/* Die Prozesse eines Berichts fuer den Baum (prozessbaum), mit ihren Zaehlern. Berichte bis Agent 18 sagen nur, welche Datei es war,
+ * nicht welcher Prozess (g): dann zaehlt es beim ersten mit dieser Datei */
+function berichtprozesse(b) {
+	const l = (b.prozesse || []).map(p => ({ g: p.guid || `${p.pid} ${p.zeit}`, pg: p.elternguid, pid: p.pid, bild: p.bild, befehl: p.befehl, eltern: p.elternbild, stufe: p.stufe, eigen: !!p.vomprogramm, z: p.zeit, benutzer: p.benutzer, firma: p.firma, text: p.beschreibung, version: p.version, hashes: p.hashes, dz: 0, rz: 0, nz: 0 }));
+	const je = new Map(l.map(p => [p.g, p])), datei = new Map();
+	for (const p of l) if (p.eigen && !datei.has(p.bild)) datei.set(p.bild, p);
+	for (const e of b.beendet || []) { const p = je.get(e.g) || l.find(p => p.pid === e.pid && !p.ende && p.z <= e.zeit); if (p) p.ende = e.zeit; }
+	for (const [k, x] of [["dz", b.dateien], ["rz", b.registry], ["nz", b.verbindungen], ["nz", b.dns]]) for (const e of x || []) { const p = je.get(e.g) || datei.get(e.prozess); if (p) p[k]++; }
+	return l;
+}
 /* Der Bericht: Uebersicht mit Urteil, Verhalten, VM-Erkennung, Datei, Prozesse als Baum, Dateien, Registry, Netz, Aufrufe, Bilder */
 async function bericht(x, b) {
 	const c = x.c || x;   /* die VM (c) oder ihr Lauf (m): der Lauf ist nach der Analyse weg */
@@ -2386,13 +2725,10 @@ async function bericht(x, b) {
 	b = { ...b, ruf: { ...b.ruf } };
 	for (const [k, v] of Object.entries(frisch?.ruf || {})) if (v.r !== "pruefen" || !b.ruf[k]) b.ruf[k] = v;
 	let rf = b.ruf, lokal = false;
-	/* Prozessbaum: eingerueckt nach Eltern */
-	const kinder = {};
-	for (const p of eigene) (kinder[p.elternguid] ||= []).push(p);
-	const baum = [], tief = (p, t) => { baum.push([uhr(p.zeit), "  ".repeat(t) + (t ? "└ " : "") + String(p.bild || "").split("\\").pop(), p.pid, kurz(p.befehl), p.stufe]); for (const k of kinder[p.guid] || []) tief(k, t + 1); };
-	for (const p of eigene.filter(p => !eigene.some(q => q.guid === p.elternguid))) tief(p, 0);
-	const sonst = alle.filter(p => !p.vomprogramm);
-	const funde = verhalten(b), [stufe, wort] = urteil(funde), vme = vmerkennung(b);
+	const funde = verhalten(b), [stufe, wort] = urteil(funde), vme = vmerkennung(b), pb = prozessbaum();
+	const bp = berichtprozesse(b), vonihm = (p, l) => (l || []).filter(e => e.g ? e.g === p.g : p.eigen && (e.prozess || e.von) === p.bild).map(e => ({ ...e, z: e.zeit }));
+	pb.zeichne({ prozesse: bp, funde, von: Date.parse(b.start) || 0, bis: Date.parse(b.ende) || Date.now(), leer: T("Das Programm hat keinen Prozess gestartet."),
+		ereignisse: p => ({ dateien: vonihm(p, b.dateien), registry: vonihm(p, b.registry), netz: vonihm(p, b.verbindungen), dns: vonihm(p, b.dns), eingriffe: vonihm(p, b.eingriffe) }) });
 	const zahlen = [[T("Prozesse"), eigene.length], [T("Dateien"), (b.dateien || []).length], ["Registry", (b.registry || []).length],
 		[T("Verbindungen"), (b.verbindungen || []).length], [T("DNS-Fragen"), (b.dns || []).length], [T("Aufrufe"), Object.values(b.aufrufzahlen || {}).reduce((a, x) => a + x, 0)],
 		[T("Gefahren im Netz"), netzbild(nz, rf, wer, t0).gefahren.length]];
@@ -2450,9 +2786,7 @@ async function bericht(x, b) {
 			[T("Firma"), pr.firma], [T("Produkt"), pr.produkt], [T("Beschreibung"), pr.beschreibung], [T("Originalname"), pr.original], ["Version", pr.version]]),
 			...(pe ? [make("h4", "", T("Abschnitte")), tabelle(["Name", T("Größe"), T("roh"), T("Rechte"), T("Entropie")], pe.abschnitte.map(a => [a.name, a.groesse, a.roh, a.rechte, a.entropie])),
 				make("h4", "", T("Eingebundene Funktionen (Importe)")), tabelle(["DLL", T("Funktionen")], pe.importe.map(i => [i.dll, i.funktionen.map(f => HEIKEL.includes(f) ? "⚠" + f : f).join(", ")]))] : [])),
-		[T("Prozesse")]: make("div", "", tabelle([T("Zeit"), T("Prozess"), "PID", T("Befehl"), T("Stufe")], baum, T("Das Programm hat keinen Prozess gestartet.")),
-			make("h4", "", T("Andere neue Prozesse in der Zeit (Windows selbst, oder über Dienste gestartet)")),
-			tabelle([T("Zeit"), T("Prozess"), "PID", T("Eltern"), T("Befehl")], sonst.map(p => [uhr(p.zeit), String(p.bild || "").split("\\").pop(), p.pid, String(p.elternbild || "").split("\\").pop(), kurz(p.befehl)]))),
+		[T("Prozesse")]: make("div", "", pb.el),
 		[T("Dateien")]: make("div", "", tabelle([T("Zeit"), T("Was"), T("Datei"), T("Prozess")], (b.dateien || []).map(d => [uhr(d.zeit), d.art, kurz(d.pfad), String(d.prozess || "").split("\\").pop()])),
 			make("h4", "", T("Abgelegt und noch da (mit SHA-256, zum Nachschlagen)")),
 			tabelle([T("Datei"), T("Größe"), "SHA-256", T("Programm")], (b.abgelegt || []).map(a => [kurz(a.pfad), a.groesse, a.sha256, a.programm ? "✓" : ""]))),
@@ -2532,11 +2866,16 @@ async function berichtspeichern(c, b) {
 	const nb = netzbild(b.netz || {}, b.ruf || {}, wer, Date.parse(b.start) / 1000 || 0);
 	const ruf = x => `${(RUFART[x.r] || RUFART.pruefen)[0]} ${x.cc || ""}`;
 	const mit = (z, p) => Object.assign(z, { cls: p?.eigen ? "eigen" : "" });
-	/* der Baum der Prozesse des Programms */
-	const kinder = {};
-	for (const p of eigene) (kinder[p.elternguid] ||= []).push(p);
-	const baum = [], tief = (p, t) => { baum.push([uhr(p.zeit), "  ".repeat(t) + (t ? "└ " : "") + name(p.bild), p.pid, kurz(p.befehl), p.stufe]); for (const k of kinder[p.guid] || []) tief(k, t + 1); };
-	for (const p of eigene.filter(p => !eigene.some(q => q.guid === p.elternguid))) tief(p, 0);
+	/* der Baum der Prozesse, wie auf der Seite, zum Zuklappen auch ohne Skript (details) */
+	const bp = berichtprozesse(b), sb = stammbaum(bp), je = fundeje(funde), t0 = Date.parse(b.start) || 0, nach = z => Math.max(0, Math.round((Date.parse(z) - t0) / 100) / 10);
+	const ast = p => {
+		const l = je(p), k = sb.kinder(p), marke = herkunft(p);
+		const karte = `<span class="pid">${esc(p.pid)}</span>${marke ? ` <span class="marke">${marke}</span>` : ""} <b>${esc(exe(p.bild))}</b>${eigenedatei(p) ? ' <span class="pe">PE</span>' : ""} <span class="arg">${esc(argumente(p))}</span>
+<small>${esc([T`ab ${nach(p.z)} s`, p.ende ? T`bis ${nach(p.ende)} s` : T("lief bis zum Schluss"), p.stufe, `${T("Dateien")} ${p.dz}`, `Registry ${p.rz}`, `${T("Netz")} ${p.nz}`].filter(Boolean).join(" · "))}${l.length ? "<br>" + esc(l.map(f => f.was).join(" · ")) : ""}</small>`;
+		const cls = `proz r${Math.max(0, ...l.map(f => f.stufe))}`;
+		return k.length ? `<details open><summary class="${cls}">${karte}</summary><div class="kinder">${k.map(ast).join("")}</div></details>` : `<div class="${cls}">${karte}</div>`;
+	};
+	const wurzeln = bp.filter(sb.wurzel);
 	/* Bilder: hoechstens 24, gleichmaessig ueber den Lauf, eingebettet */
 	const bilder = [], schritt = Math.max(1, Math.ceil((b.bilder || 0) / 24));
 	for (let n = 0; n < (b.bilder || 0); n += schritt) {
@@ -2559,6 +2898,8 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px}dt{color:#9f9
 ul{list-style:none;padding:0}li{margin:3px 0;padding:3px 8px;border-left:4px solid #0ff;background:#0b130b}li.s2{border-color:#ff9d00}li.s3{border-color:#ff3355}
 li small{display:block;color:#9a9}.nichts{color:#8a8}figure{display:inline-block;margin:6px;width:min(480px,45%)}img{width:100%;border:1px solid #1f5f1f}figcaption{color:#8a8;font-size:11px}
 summary{cursor:pointer;word-break:break-all}pre{margin:2px 0 8px;padding:6px;white-space:pre-wrap;word-break:break-all;background:#0b130b;border:1px solid #1f3f1f}
+.proz{margin:4px 0 4px 18px;padding:4px 8px;border-left:4px solid #2f6f2f;background:#0b130b;word-break:break-all}.proz.r2{border-color:#ff9d00}.proz.r3{border-color:#ff3355}.proz small{display:block;color:#8a8}
+summary.proz{margin-left:0;cursor:pointer}.kinder{margin-left:22px;padding-left:6px;border-left:1px solid #1f5f1f}.pid{padding:0 6px;color:#9f9;background:#000}.pe{padding:0 5px;font-size:11px;color:#0ff;border:1px solid #0ff}.marke{padding:0 5px;font-size:11px;color:#000;background:#0ff}.arg{color:#8a8}
 footer{margin-top:40px;color:#8a8;font-size:11px}`;
 	/* was mitgelesen wurde, zum Aufklappen (hoechstens 200, damit die Datei klein bleibt) */
 	const offene = nb.web.filter(w => w.roh.gelesen && (w.roh.kopf || w.roh.rumpf || w.roh.inhalt)).slice(0, 200);
@@ -2574,8 +2915,8 @@ ${dl([[pr.link ? "Link" : T("Datei"), pr.name], ["SHA-256", pr.sha256], ["MD5", 
 	[T("Lauf"), T`${b.sekunden} s, ${uhr(b.start)} bis ${uhr(b.ende)} (UTC)`], [T("Weg ins Netz"), wegtext(b.verborgen || !b.weg ? b.weg : { ...b.weg, name: "" }, null, b.ruf)], [T("Eingestellt"), einstellungstext(b)], ["Windows", b.windows], [T("Rechner"), [b.umgebung?.hersteller, b.umgebung?.bildschirm].filter(Boolean).join(" · ")]])}
 <h2>${esc(T("Verhalten"))}</h2>${funde.length ? `<ul>${funde.map(f => `<li class="s${f.stufe}">${esc({ 3: "!!!", 2: "!!", 1: "i" }[f.stufe] + " " + f.was + (f.mitre ? " · " + f.mitre : ""))}${f.beleg ? `<small>${esc(kurz(f.beleg))}</small>` : ""}</li>`).join("")}</ul>` : `<p class="nichts">${esc(T("Nichts von dem, worauf geachtet wird."))}</p>`}
 <h2>${esc(T("VM erkannt?"))}</h2><p>${esc(vme.fazit)}</p>${vme.danach ? `<p><b>${esc(vme.danach)}</b></p>` : ""}
-${klicks}<h2>${esc(T("Prozesse"))}</h2>${tab([T("Zeit"), T("Prozess"), "PID", T("Befehl"), T("Stufe")], baum, T("Das Programm hat keinen Prozess gestartet."))}
-<h2>${esc(T("Andere neue Prozesse in der Zeit (Windows selbst, oder über Dienste gestartet)"))}</h2>${tab([T("Zeit"), T("Prozess"), "PID", T("Eltern"), T("Befehl")], alle.filter(p => !p.vomprogramm).map(p => [uhr(p.zeit), name(p.bild), p.pid, name(p.elternbild), kurz(p.befehl)]))}
+${klicks}<h2>${esc(T("Prozesse"))}</h2>${wurzeln.filter(p => p.eigen).map(ast).join("") || `<p class="nichts">${esc(T("Das Programm hat keinen Prozess gestartet."))}</p>`}
+<h2>${esc(T("Andere neue Prozesse in der Zeit (Windows selbst, oder über Dienste gestartet)"))}</h2>${wurzeln.filter(p => !p.eigen).map(ast).join("") || `<p class="nichts">${esc(T("Keine."))}</p>`}
 <h2>${esc(T("Dateien"))}</h2>${tab([T("Zeit"), T("Was"), T("Datei"), T("Prozess")], (b.dateien || []).map(d => [uhr(d.zeit), d.art, kurz(d.pfad), name(d.prozess)]))}
 <h2>${esc(T("Abgelegt und noch da (mit SHA-256, zum Nachschlagen)"))}</h2>${tab([T("Datei"), T("Größe"), "SHA-256", T("Programm")], (b.abgelegt || []).map(x => [kurz(x.pfad), x.groesse, x.sha256, x.programm ? "✓" : ""]))}
 <h2>Registry</h2>${tab([T("Zeit"), T("Was"), T("Schlüssel"), T("Wert"), T("Prozess")], (b.registry || []).map(r => [uhr(r.zeit), r.art, kurz(r.schluessel), r.wert || r.neu || "", name(r.prozess)]))}
@@ -2677,7 +3018,11 @@ function fill(box, head, text, ...more) {
 	box.classList.add("card");
 	box.replaceChildren(make("h3", "", head), make("p", "", text), ...more);
 }
-const card = (m, text, ...btns) => fill(m.el, m.c.name.toUpperCase(), text, ...btns.map(b => button(...b)));
+const card = (m, text, ...btns) => {
+	if (m.live?.laedt && !btns.length) return m.live.laedt(T("Startet"), text === T("Startet …") ? T("Die VM lädt. Gleich steuerst du sie.") : text);    /* die Live-Ansicht der Analyse steht schon da: dort */
+	if (m.live?.laedt) m.live.weg();
+	fill(m.el, m.c.name.toUpperCase(), text, ...btns.map(b => button(...b)));
+};
 /* Laden mit Balken: was geladen wird, darunter wie weit (turbo.hole: Prozent, GB, Tempo, Restzeit), anteil 0 bis 1 (null: weiss
  * man noch nicht), nach: was danach kommt */
 const ladekarte = (m, was, text, anteil, nach) => fill(m.el, m.c.name.toUpperCase(), was,
@@ -2865,6 +3210,7 @@ function start(c, at) {
 		console.error(e);
 		if (on.get(c.id) !== m) return;
 		m.error = e.message;
+		m.live?.weg();
 		say(m, T("startet nicht"));
 		const again = async () => { const at = m.home; await halt(m); open(c, at); };
 		if (e.hilfe) fill(m.el, c.name.toUpperCase(), "", hilfebox(e.hilfe, again), button(T("Nochmal versuchen"), again), button(T("Ausschalten"), () => halt(m), "leise"));
@@ -3032,6 +3378,8 @@ async function startturbo(m) {
 		keep(c);
 	}
 	const alt = sys.basis && !c.fluechtig && !info.laufen[c.id] && info.fassungen?.[c.id], neuer = alt && info.basen[sys.basis] && alt !== info.basen[sys.basis];
+	/* Eine Analyse wartet auf sie: die Live-Ansicht steht gleich da und laedt */
+	if (analyseauftrag.has(c.id)) { const a = analyseauftrag.get(c.id); liveansicht(m, a.name, a.vorher, { surfen: a.surfen }); }
 	card(m, info.laufen[c.id]?.geht ? T("Fährt noch herunter und startet dann neu …") : neuer ? T("Wird aktualisiert, das dauert ein paar Sekunden. Deine Dateien bleiben …") : T("Startet …"));
 	/* Bildschirm so gross wie der Platz im Fenster, dann bleibt kein schwarzer Rand */
 	/* Platz fuer den Bildschirm */
@@ -3069,7 +3417,8 @@ async function startturbo(m) {
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
-		if (gone()) return;
+		/* Waehrend sie startete, zugemacht (oder "Beenden" in der Analyse): sie waere jetzt da und liefe unsichtbar weiter, also gleich wieder aus */
+		if (gone()) { if (r.ok === "gestartet" && !on.has(c.id)) { await turbo.schick("stopp", { id: c.id, hart: true }); setTimeout(() => turbo.frag().then(() => all.forEach(zahlen)), 5000); } return; }
 		if (!r.passwort) break;
 		geheimnisse.delete(c.id);
 		m.falsch = !!c.verschluesselt;        /* von einem anderen Browser uebernommen: da wussten wir noch nicht, dass sie ein Passwort hat */
@@ -3919,7 +4268,7 @@ async function verbinde(m, frisch) {
 	const box = make("div", "vnc");
 	m.el.classList.remove("card");
 	m.desk.durchsichtig = false;              /* wieder verbunden: neues Bild, neue Rahmen (ausschnitt) */
-	m.el.replaceChildren(box);
+	if (m.live) m.live.rein(box); else m.el.replaceChildren(box);
 	if (systems[m.c.os].basis) box.dataset.start = T`„${m.c.name}“ startet …`;   /* steht da, solange nur das BIOS laeuft */
 	m.rfb = await wirt(m.c).bild(box, m.c.id, {
 		ruhe: frisch ? 15000 : 0,
@@ -3936,9 +4285,9 @@ async function verbinde(m, frisch) {
 			ctl(m, "wm fokus 0 " + f.id);
 			return 121;
 		},
-		an: () => { say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
+		an: () => { m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
-		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), fehler: t => hinweis(t),
+		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
 			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;

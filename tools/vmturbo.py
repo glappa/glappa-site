@@ -83,7 +83,11 @@ WIN = sys.platform == 'win32'
 # 21 Fenster "Neue Analyse" wie bei any.run: ein Weg ins Netz je Lauf (WEGE, weg_setzen: Tor mit Land, eigener Proxy, eigenes VPN,
 #    vorgetaeuschtes Netz, HTTPS mitlesen; dafuer der neue Router _docker/glappa-torweg), Agent 17 (Region, Benutzerkontensteuerung,
 #    klickt sich durch Assistenten, was installiert ist), Berichte mit Ablaufdatum, Quelle verbergen
-WERKZEUGE = 21
+# 22 Analyse-VM: der eigene Mauszeiger liegt ueber dem Bild (Agent 27 macht den von Windows durchsichtig und meldet seine Form,
+#    /netz/turbo/zeiger), Kreise dort, wo es von selbst klickt, im Bericht zu jedem Ereignis sein Prozess (g).
+#    Die Zeit eines Laufs zaehlt erst, wenn das Programm da ist, und die Verknuepfung, mit der es startet, bleibt bis zum Ende liegen.
+#    Windows holt nach dem Aufwachen keine Wartung mehr nach (Ruhe), und der saubere Stand entsteht erst, wenn es still ist (ruhe_abwarten)
+WERKZEUGE = 22
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -187,6 +191,7 @@ ANALYSE_WERKZEUGE = (('https://download.sysinternals.com/files/Sysmon.zip', 'Sys
 TARN_FASSUNG = 1
 AGENT_IP, AGENT_PORT = '10.0.2.5', 8080
 TARN_LAUFZEIT = 900                    # s: so lange laeuft Windows mindestens, bevor der saubere Stand entsteht
+RUHE_ZEIT = 180                 # so lange (s) darf Windows brauchen, bis es vor dem sauberen Stand still ist (ruhe_abwarten)
 # Bretter, wie sie in selbst gebauten PCs stecken (passend zur CPU dieses PCs, die die VM sieht): System (Hersteller, Produkt,
 # Fassung, Seriennummer, SKU, Familie), Brett (Hersteller, Produkt, Fassung), BIOS (Hersteller, Fassung, Datum), MAC-Vorsaetze
 TARN_BRETTER = {
@@ -434,7 +439,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 18
+$Fassung = 27
 $Ausstattung = 3                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -442,6 +447,61 @@ New-Item -ItemType Directory -Force -Path $Proben | Out-Null
 
 Add-Type -ReferencedAssemblies System.Core -TypeDefinition @"
 using System; using System.Text; using System.Runtime.InteropServices; using System.Collections; using System.Collections.Generic;
+// Die Maus: wer auf der Seite zusieht, sieht nur seinen eigenen Mauszeiger ueber dem Bild (wie bei any.run). Ohne Grafiktreiber
+// zeichnet Windows seinen Zeiger ins Bild, er hinkte dem eigenen hinterher. Darum sind die Zeiger von Windows hier durchsichtig, und
+// welche Form er gerade haette (Hand, Textmarke, Sanduhr ...), geht als ZEIGER an das Hilfsprogramm: die Seite gibt sie dem eigenen.
+// Hat ein Programm einen selbst gemalten Zeiger, bleibt der sichtbar (eigen), und die Seite nimmt ihren solange weg
+public static class WartungZeiger {
+    public static volatile WartungLeitung L;
+    [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
+    [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr inst, IntPtr id);
+    [DllImport("user32.dll")] static extern IntPtr CreateCursor(IntPtr inst, int x, int y, int b, int h, byte[] und, byte[] oder);
+    [DllImport("user32.dll")] static extern bool SetSystemCursor(IntPtr h, uint id);
+    [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr h, out ICONINFO i);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int n);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+    static readonly int[] Id = { 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651 };
+    static readonly string[] Css = { "default", "text", "wait", "crosshair", "default", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize", "move", "not-allowed", "pointer", "progress", "help" };
+    // Unser durchsichtiger Zeiger, erkennbar an seinem Bezugspunkt (13, 11): laedt Windows seine neu (anderes Design), merkt man es daran
+    static bool Durchsichtig() {
+        ICONINFO i;
+        if (!GetIconInfo(LoadCursor(IntPtr.Zero, (IntPtr)Id[0]), out i)) return false;
+        if (i.hbmMask != IntPtr.Zero) DeleteObject(i.hbmMask);
+        if (i.hbmColor != IntPtr.Zero) DeleteObject(i.hbmColor);
+        return i.xHotspot == 13 && i.yHotspot == 11;
+    }
+    static void Verstecken() {
+        byte[] und = new byte[128], oder = new byte[128];
+        for (int k = 0; k < 128; k++) und[k] = 0xFF;
+        foreach (int id in Id) { IntPtr h = CreateCursor(IntPtr.Zero, 13, 11, 32, 32, und, oder); if (h != IntPtr.Zero) SetSystemCursor(h, (uint)id); }
+    }
+    static string Form() {
+        CURSORINFO c = new CURSORINFO(); c.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        if (!GetCursorInfo(ref c) || c.flags != 1) return "default";      // ausgeblendet (beim Tippen): der eigene bleibt trotzdem da
+        for (int k = 0; k < Id.Length; k++) if (LoadCursor(IntPtr.Zero, (IntPtr)Id[k]) == c.hCursor) return Css[k];
+        return "eigen";
+    }
+    // Von selbst geklickt (WartungKlick): wohin, in Punkten des Bildschirms, damit die Seite dort ihren Kreis zeigt
+    public static void Klick(int x, int y) {
+        var l = L;
+        if (l != null) try { l.Schreib("KLICK " + x + " " + y + " " + GetSystemMetrics(0) + " " + GetSystemMetrics(1)); } catch { }
+    }
+    public static void An() { var t = new System.Threading.Thread(Lauf); t.IsBackground = true; t.Start(); }
+    static void Lauf() {
+        string zuletzt = null; WartungLeitung wem = null; int seit = 0;
+        for (int n = 0; ; n++) {
+            try {
+                if (n % 40 == 0 && !Durchsichtig()) Verstecken();
+                string f = Form(); var l = L;
+                // auch ohne Aenderung alle 2 s: verbindet sich das Hilfsprogramm neu, weiss der Agent das nicht
+                if (l != null && (f != zuletzt || l != wem || ++seit > 65)) { l.Schreib("ZEIGER " + f); zuletzt = f; wem = l; seit = 0; }
+            } catch { }
+            System.Threading.Thread.Sleep(30);
+        }
+    }
+}
 public static class WartungHilfe {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string id, uint art);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfo(uint was, uint a, ref IntPtr b, uint c);
@@ -540,7 +600,7 @@ public static class WartungHilfe {
 // Installer nicht einmal ein Zehntel (66000 Registry-Ereignisse in 70 s: die Live-Ansicht hing Minuten hinterher, der Bericht auch)
 public static class WartungSy {
     public static string Log = "Microsoft-Windows-Sysmon/Operational";
-    static readonly string[] Namen = { "ProcessGuid", "ProcessId", "Image", "CommandLine", "IntegrityLevel", "User", "Hashes", "Company", "Description",
+    static readonly string[] Namen = { "ProcessGuid", "ProcessId", "Image", "CommandLine", "IntegrityLevel", "User", "Hashes", "Company", "Description", "FileVersion",
         "ParentProcessGuid", "ParentProcessId", "ParentImage", "SourceProcessGuid", "SourceImage", "TargetImage", "GrantedAccess", "StartFunction",
         "TargetFilename", "EventType", "TargetObject", "Details", "NewName", "DestinationIp", "DestinationHostname", "DestinationPort", "Protocol",
         "QueryName", "QueryResults", "QueryStatus", "PipeName", "Name", "Destination", "Query" };
@@ -614,7 +674,7 @@ public class WartungLive {
     readonly Dictionary<string, string> vonpid = new Dictionary<string, string>();     // Prozessnummer -> Kennung (ProcessGuid) aus seinem Start
     public Hashtable Daten() { var h = new Hashtable(); h["ereignisse"] = behalten; h["arten"] = arten; h["zahl"] = alle; return h; }
     readonly System.Threading.Thread faden;
-    public int Gelesen, Fehler;
+    public int Gelesen, Fehler; public volatile bool Da;      // Da: das Programm laeuft (oder lief)
     public WartungLive(string probe, string ordner) {
         this.probe = probe; this.ordner = ordner;
         faden = new System.Threading.Thread(Lauf); faden.IsBackground = true; faden.Start();
@@ -655,9 +715,12 @@ public class WartungLive {
             geaendert.Clear();
         }
     }
+    readonly HashSet<string> bau = new HashSet<string>(StringComparer.OrdinalIgnoreCase); readonly string ich = System.Diagnostics.Process.GetCurrentProcess().Id.ToString();
     bool Eigenes(Hashtable f) {
-        string bild = WartungSy.S(f, "Image") ?? "", befehl = WartungSy.S(f, "CommandLine") ?? "";
-        return bild.StartsWith(ordner + "\\", StringComparison.OrdinalIgnoreCase) ||
+        string bild = WartungSy.S(f, "Image") ?? "", befehl = WartungSy.S(f, "CommandLine") ?? "", g = WartungSy.S(f, "ProcessGuid"), pg = WartungSy.S(f, "ParentProcessGuid");
+        // der Uebersetzer, den PowerShell fuer den C#-Teil dieses Agents startet, und was der startet
+        if (g != null && ((pg != null && bau.Contains(pg)) || (bild.EndsWith("\\csc.exe", StringComparison.OrdinalIgnoreCase) && WartungSy.S(f, "ParentProcessId") == ich))) bau.Add(g);
+        return (g != null && bau.Contains(g)) || bild.StartsWith(ordner + "\\", StringComparison.OrdinalIgnoreCase) ||
             (bild.EndsWith("\\wevtutil.exe", StringComparison.OrdinalIgnoreCase) && befehl.IndexOf("Sysmon", StringComparison.OrdinalIgnoreCase) >= 0);
     }
     // Ist ein neuer Prozess das Programm? Es selbst, oder er oeffnet es (rundll32, msiexec, ein Programm fuer Dokumente)
@@ -684,9 +747,10 @@ public class WartungLive {
             if (Eigenes(f)) return;                    // die Werkzeuge der Aufzeichnung selbst
             string pg = F("ParentProcessGuid");
             bool ist = Wurzel(f) || (pg != null && eigen.ContainsKey(pg));
-            if (g != null) { neu[g] = true; if (ist) eigen[g] = true; }
+            if (g != null) { neu[g] = true; if (ist) { eigen[g] = true; Da = true; } }
             raus.Enqueue(Obj("t", "p", "z", zeit, "pid", F("ProcessId"), "ppid", F("ParentProcessId"), "g", g, "pg", pg, "bild", F("Image"),
-                "befehl", F("CommandLine"), "stufe", F("IntegrityLevel"), "eltern", F("ParentImage"), "eigen", ist));
+                "befehl", F("CommandLine"), "stufe", F("IntegrityLevel"), "eltern", F("ParentImage"), "eigen", ist,
+                "benutzer", F("User"), "firma", F("Company"), "text", F("Description"), "version", F("FileVersion"), "hashes", F("Hashes")));
             return;
         }
         string quelle = F("SourceProcessGuid") ?? g;
@@ -755,7 +819,8 @@ public class WartungLeitung {
     }
     // Liegt schon etwas an (eine ganze Zeile im Puffer, oder Bytes auf der Leitung)?
     public bool Wartet { get { return Array.IndexOf(puf, (byte)10, a, e - a) >= 0 || tcp.Available > 0; } }
-    public void Schreib(string t) { byte[] b = Encoding.UTF8.GetBytes(t + "\n"); s.Write(b, 0, b.Length); s.Flush(); }
+    // Zwei schreiben: der Agent selbst und der Faden mit dem Mauszeiger (WartungZeiger), jeder immer eine ganze Zeile
+    public void Schreib(string t) { byte[] b = Encoding.UTF8.GetBytes(t + "\n"); lock (s) { s.Write(b, 0, b.Length); s.Flush(); } }
     // Eine Datei (Base64-Zeilen bis ENDE, jede fuer sich lesbar) gleich auf die Platte. Vorher sammelte PowerShell alles und reichte
     // die Bytes einzeln weiter: rund 54 MB Speicher je MB, ein Installer mit 200 MB kam nie an. null: liegt da, sonst, was schiefging
     // (gelesen wird trotzdem bis ENDE, sonst kaeme der Rest als Befehle an). IOException: getrennt
@@ -884,11 +949,13 @@ function Anrufen {
     $t.NoDelay = $true
     $t.Connect('10.0.2.5', 8080)
     $script:L = [WartungLeitung]::new($t)
+    [WartungZeiger]::L = $script:L
 }
 function Verbinden {
     while ($true) { try { Anrufen; return } catch { Start-Sleep -Seconds 2 } }
 }
 function Trennen {
+    [WartungZeiger]::L = $null
     if ($script:L) { $script:L.Zu() }
     $script:L = $null
 }
@@ -924,7 +991,8 @@ $Muster = [ordered]@{
 
 function Senden([string]$t) { if ($script:L) { try { Zeile $t } catch { Trennen } } }
 # Ein Prozess der Aufzeichnung selbst (Process Monitor, das Leeren des Sysmon-Protokolls): gehoert nicht in den Bericht
-function Eigenes($f) { $f.Image -like "$Ordner\*" -or ($f.Image -like '*\wevtutil.exe' -and $f.CommandLine -like '*Sysmon*') }
+function Eigenes($f) { $f.Image -like "$Ordner\*" -or ($f.Image -like '*\wevtutil.exe' -and $f.CommandLine -like '*Sysmon*') -or
+    ($f.Image -like '*\csc.exe' -and [string]$f.ParentProcessId -eq [string]$PID) -or ($f.Image -like '*\cvtres.exe' -and $f.CommandLine -like "*$env:TEMP\*" -and $f.ParentImage -like '*\csc.exe') }
 function Json($x) { $x | ConvertTo-Json -Depth 4 -Compress }
 # Gehoert ein neuer Prozess zum Programm? Er ist es selbst, oder er oeffnet es (rundll32, msiexec, ein Programm fuer Dokumente)
 function Wurzel($f, [string]$probe) {
@@ -998,7 +1066,7 @@ public class WartungKlick {
         "applicationframehost", "systemsettings", "lockapp", "widgets", "chrome", "msedge", "firefox", "msedgewebview2", "pmlog", "powershell", "conhost", "dwm", "taskmgr", "securityhealthsystray" };
     readonly DateTime seit; readonly Dictionary<int, string> wer = new Dictionary<int, string>(); readonly Dictionary<string, int> schon = new Dictionary<string, int>();
     readonly Queue<string[]> neu = new Queue<string[]>(); volatile bool aus; readonly CacheRequest cr = new CacheRequest();
-    public string Fehler = "";
+    public string Fehler = ""; public Action<int, int> Sag;      // Sag: wohin gleich geklickt wird (WartungZeiger.Klick)
     public WartungKlick(DateTime ab) {
         seit = ab;
         foreach (AutomationProperty p in new[] { AutomationElement.NameProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty, AutomationElement.ControlTypeProperty,
@@ -1056,6 +1124,7 @@ public class WartungKlick {
                 else continue;
                 if (!Noch(h + "/" + name + "/" + titel)) continue;
                 object q = p;
+                Zeig(e);
                 Tun(delegate { var a = q as SelectionItemPattern; if (a != null) a.Select(); else ((TogglePattern)q).Toggle(); });
                 Merk(prozess, pid, titel, name);
                 return;                                     // der Knopf danach geht vielleicht erst jetzt: naechste Runde
@@ -1063,6 +1132,7 @@ public class WartungKlick {
         }
         if (best == null || !Noch(h + "/" + bname + "/" + bild)) return;
         object ip; IntPtr griff = (IntPtr)best.Cached.NativeWindowHandle;
+        Zeig(best);
         if (best.TryGetCurrentPattern(InvokePattern.Pattern, out ip)) Tun(delegate { ((InvokePattern)ip).Invoke(); });
         else if (griff != IntPtr.Zero) PostMessage(griff, 0xF5, IntPtr.Zero, IntPtr.Zero);
         else return;
@@ -1073,6 +1143,10 @@ public class WartungKlick {
     bool Noch(string k) { int n; schon.TryGetValue(k, out n); schon[k] = n + 1; return n < 2; }
     // ein Klick kann haengen, solange das Programm dahinter arbeitet: hoechstens 3 s warten
     static void Tun(ThreadStart f) { var t = new Thread(delegate() { try { f(); } catch (Exception) { } }); t.IsBackground = true; t.Start(); t.Join(3000); }
+    // Der Kreis auf der Seite kommt kurz vor dem Klick: danach ist das Fenster oft schon ein anderes
+    void Zeig(AutomationElement e) {
+        try { var r = e.Current.BoundingRectangle; if (Sag != null && !r.IsEmpty) { Sag((int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2)); Thread.Sleep(150); } } catch (Exception) { }
+    }
     void Merk(string prozess, int pid, string titel, string knopf) {
         lock (neu) neu.Enqueue(new[] { DateTime.UtcNow.ToString("o"), prozess + ".exe", pid.ToString(), titel, knopf });
     }
@@ -1084,7 +1158,9 @@ function Klicker([DateTime]$ab) {
             Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
             Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase, System.Core -TypeDefinition $KlickCode
         }
-        [WartungKlick]::new($ab)
+        $k = [WartungKlick]::new($ab)
+        $k.Sag = [Delegate]::CreateDelegate([Action[int, int]], [WartungZeiger].GetMethod('Klick'))
+        $k
     } catch { Senden ('LIVE ' + (Json @{ t = 'kf'; fehler = ($_.Exception.Message -replace '\s+', ' ') })); $null }
 }
 # Was installiert ist, fuer das Fenster "Neue Analyse" (Programme, Updates, Werkzeuge)
@@ -1104,7 +1180,9 @@ function Software {
 }
 # Etwas starten, wie ein Mensch es doppelklickt: der Explorer oeffnet eine Verknuepfung darauf, und der laeuft gewoehnlich, ohne
 # Adminrechte. Will das Programm mehr, fragt die Benutzerkontensteuerung (oder sagt von selbst Ja, opt.uac). Liefert den Prozess, wenn
-# er zu finden ist
+# er zu finden ist. Die Verknuepfung bleibt bis zum Ende des Laufs liegen ($Reste): nach dem Anfahren braucht der Explorer manchmal
+# laenger als die 8 s hier, und war sie dann schon weg, startete das Programm nie ("keine App zugeordnet")
+$Reste = New-Object System.Collections.Generic.List[string]
 function MitExplorer([string]$ziel, [string]$arg, [string]$ort) {
     $t0 = (Get-Date).AddSeconds(-1); $lnk = "$env:TEMP\$([IO.Path]::GetRandomFileName()).lnk"
     $v = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk); $v.TargetPath = $ziel; $v.Arguments = $arg; $v.WorkingDirectory = $ort; $v.Save()
@@ -1114,7 +1192,7 @@ function MitExplorer([string]$ziel, [string]$arg, [string]$ort) {
         Start-Sleep -Milliseconds 500
         $p = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 -and $_.Path -eq $ziel } catch { $false } } | Select-Object -First 1
     }
-    Remove-Item $lnk -ErrorAction SilentlyContinue
+    $Reste.Add($lnk)
     $script:UeberExplorer = $true
     $p
 }
@@ -1130,7 +1208,7 @@ function Starten([string]$probe, $opt) {
         $vor = if ($probe -like '*\chrome.exe') { '--disable-search-engine-choice-screen --no-first-run --no-default-browser-check ' } else { '' }
         $v = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk); $v.TargetPath = $probe; $v.Arguments = $vor + '"' + ([string]$opt.link -replace '"', '%22') + '"'; $v.Save()
         Start-Process explorer.exe -ArgumentList "`"$lnk`"" -ErrorAction Stop
-        Start-Sleep -Seconds 3; Remove-Item $lnk -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3; $Reste.Add($lnk); $script:UeberExplorer = $true
         return $null
     }
     $endung = [IO.Path]::GetExtension($probe).ToLower()
@@ -1163,18 +1241,22 @@ function Starten([string]$probe, $opt) {
 function Live([string]$probe, [int]$sekunden, $lw, $kl) {
     $ohne = $sekunden -le 0                    # ohne Grenze: bis die Seite STOPP sagt (so lange, wie man ausprobieren will)
     $script:Ende = if ($ohne) { [DateTime]::MaxValue } else { (Get-Date).AddSeconds($sekunden) }
+    # Die Zeit laeuft erst, wenn das Programm da ist (hoechstens 2 min warten): ist der PC ausgelastet, braucht der Explorer dafuer auch
+    # einmal eine Minute, und ein kurzer Lauf waere sonst vorbei, bevor es anfing
+    $seit = Get-Date; $warte = -not $ohne -and $script:UeberExplorer; $dazu = 0
     [void][WartungHilfe]::Last()
     try {
         while ((Get-Date) -lt $script:Ende) {
             try {
                 while ($script:L -and $script:L.Wartet) {
                     $c = Lies
-                    if ($c -eq 'STOPP') { $script:Ende = Get-Date }
-                    elseif ($c -like 'MEHR *' -and -not $ohne) { $script:Ende = $script:Ende.AddSeconds([Math]::Min(900, [int]$c.Substring(5))) }
+                    if ($c -eq 'STOPP') { $script:Ende = Get-Date; $warte = $false }
+                    elseif ($c -like 'MEHR *' -and -not $ohne) { $m = [Math]::Min(900, [int]$c.Substring(5)); $dazu += $m; $script:Ende = $script:Ende.AddSeconds($m) }
                 }
             } catch { Trennen }
             if (-not $script:L) { try { Anrufen } catch { } }
             foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
+            if ($warte) { $script:Ende = (Get-Date).AddSeconds($sekunden + $dazu); $warte = -not $lw.Da -and ((Get-Date) - $seit).TotalSeconds -lt 120 }
             if ($kl) {
                 foreach ($x in $kl.Holen()) {
                     $e = [ordered]@{ zeit = $x[0]; prozess = $x[1]; pid = [int]$x[2]; fenster = $x[3]; knopf = $x[4] }
@@ -1183,11 +1265,12 @@ function Live([string]$probe, [int]$sekunden, $lw, $kl) {
             }
             if (-not $script:PmZu -and ((Get-Date) - $script:PmSeit).TotalSeconds -gt $PmGrenze) { PmZu }
             $last = [WartungHilfe]::Last()
-            Senden ('LIVE ' + (Json @{ t = 's'; rest = $(if ($ohne) { -1 } else { [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds) }); cpu = $last[0]; ram = $last[1]; pm = [bool]$script:PmZu }))
+            Senden ('LIVE ' + (Json @{ t = 's'; rest = $(if ($ohne) { -1 } else { [int][Math]::Max(0, ($script:Ende - (Get-Date)).TotalSeconds) }); cpu = $last[0]; ram = $last[1]; pm = [bool]$script:PmZu; wartet = [bool]$warte }))
             Start-Sleep -Milliseconds 500
         }
     } finally { $lw.Aus(); if ($kl) { $kl.Aus() } }
     foreach ($z in $lw.Holen()) { Senden ('LIVE ' + $z) }
+    foreach ($r in $Reste) { Remove-Item $r -ErrorAction SilentlyContinue }
     Senden 'AUSWERTEN'
 }
 
@@ -1257,18 +1340,18 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     if ($p -and $p.ProcessName -notin 'explorer', 'runas') { $pids[$p.Id] = $true }
 
     $prozesse = @($neu | Where-Object { -not (Eigenes $_) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; eltern = $_.ParentProcessId; guid = $_.ProcessGuid; elternguid = $_.ParentProcessGuid
-        bild = $_.Image; befehl = $_.CommandLine; benutzer = $_.User; stufe = $_.IntegrityLevel; hashes = $_.Hashes; firma = $_.Company; beschreibung = $_.Description
+        bild = $_.Image; befehl = $_.CommandLine; benutzer = $_.User; stufe = $_.IntegrityLevel; hashes = $_.Hashes; firma = $_.Company; beschreibung = $_.Description; version = $_.FileVersion
         elternbild = $_.ParentImage; vomprogramm = (& $drin $_.ProcessGuid) } })
-    $ende = @($alle | Where-Object { $_.id -eq 5 -and (& $drin $_.ProcessGuid) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; bild = $_.Image } })
+    $ende = @($alle | Where-Object { $_.id -eq 5 -and (& $drin $_.ProcessGuid) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; bild = $_.Image; g = $_.ProcessGuid } })
     $dateien = @($alle | Where-Object { $_.id -in 2, 11, 15, 23, 26, 29 -and (& $imBaum $_) } | ForEach-Object {
         [ordered]@{ zeit = $_.zeit; art = @{ 2 = 'Zeitstempel geaendert'; 11 = 'angelegt'; 15 = 'Datenstrom'; 23 = 'geloescht'; 26 = 'geloescht'; 29 = 'Programm abgelegt' }[[int]$_.id]
-                    pfad = $_.TargetFilename; prozess = $_.Image; hashes = $_.Hashes } })
+                    pfad = $_.TargetFilename; prozess = $_.Image; g = $_.ProcessGuid; hashes = $_.Hashes } })
     $registry = @($alle | Where-Object { $_.id -in 12, 13, 14 -and (& $imBaum $_) } | ForEach-Object {
-        [ordered]@{ zeit = $_.zeit; art = $_.EventType; schluessel = $_.TargetObject; wert = $_.Details; neu = $_.NewName; prozess = $_.Image } })
+        [ordered]@{ zeit = $_.zeit; art = $_.EventType; schluessel = $_.TargetObject; wert = $_.Details; neu = $_.NewName; prozess = $_.Image; g = $_.ProcessGuid } })
     $verbindungen = @($alle | Where-Object { $_.id -eq 3 -and (& $imBaum $_) } | ForEach-Object {
-        [ordered]@{ zeit = $_.zeit; protokoll = $_.Protocol; ziel = $_.DestinationIp; name = $_.DestinationHostname; port = $_.DestinationPort; prozess = $_.Image } })
+        [ordered]@{ zeit = $_.zeit; protokoll = $_.Protocol; ziel = $_.DestinationIp; name = $_.DestinationHostname; port = $_.DestinationPort; prozess = $_.Image; g = $_.ProcessGuid } })
     $dns = @($alle | Where-Object { $_.id -eq 22 -and (& $imBaum $_) } | ForEach-Object {
-        [ordered]@{ zeit = $_.zeit; frage = $_.QueryName; antwort = $_.QueryResults; status = $_.QueryStatus; prozess = $_.Image } })
+        [ordered]@{ zeit = $_.zeit; frage = $_.QueryName; antwort = $_.QueryResults; status = $_.QueryStatus; prozess = $_.Image; g = $_.ProcessGuid } })
     # Das Netz der anderen Prozesse (Windows, Dienste): wer welche Verbindung hatte, damit der Bericht jede Zeile einem Prozess zuordnet
     $fremdnetz = @($alle | Where-Object { $_.id -eq 3 -and -not (& $imBaum $_) -and -not (Eigenes $_) } | Select-Object -First 3000 | ForEach-Object {
         [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; prozess = $_.Image; ziel = $_.DestinationIp; port = $_.DestinationPort; protokoll = $_.Protocol } })
@@ -1276,7 +1359,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
         [ordered]@{ zeit = $_.zeit; pid = $_.ProcessId; prozess = $_.Image; frage = $_.QueryName; antwort = $_.QueryResults } })
     $eingriffe = @($alle | Where-Object { $_.id -in 8, 10, 25 -and (& $imBaum $_) } | ForEach-Object {
         [ordered]@{ zeit = $_.zeit; art = @{ 8 = 'Thread in fremdem Prozess'; 10 = 'Zugriff auf Prozess'; 25 = 'Prozess manipuliert' }[[int]$_.id]
-                    von = $(if ($_.SourceImage) { $_.SourceImage } else { $_.Image }); ziel = $_.TargetImage; rechte = $_.GrantedAccess; startfunktion = $_.StartFunction } })
+                    von = $(if ($_.SourceImage) { $_.SourceImage } else { $_.Image }); ziel = $_.TargetImage; rechte = $_.GrantedAccess; startfunktion = $_.StartFunction; g = $(if ($_.SourceProcessGuid) { $_.SourceProcessGuid } else { $_.ProcessGuid }) } })
     $pipes = @($alle | Where-Object { $_.id -in 17, 18 -and (& $imBaum $_) } | ForEach-Object { [ordered]@{ zeit = $_.zeit; pipe = $_.PipeName; prozess = $_.Image } })
     $wmi = @($alle | Where-Object { $_.id -in 19, 20, 21 } | ForEach-Object { [ordered]@{ zeit = $_.zeit; art = $_.EventType; name = $_.Name; ziel = $_.Destination; befehl = $_.Query } })
 
@@ -1553,6 +1636,26 @@ function AblagePruefen {
 }
 
 try { [void][WartungHilfe]::Bildschirm(1920, 1080) } catch { }
+[WartungZeiger]::An()
+# Wacht der saubere Stand auf, ist es fuer Windows auf einmal Stunden oder Tage spaeter, und es holt alles nach, was in der Zeit faellig
+# war: Wartung, Reste von Windows Update, Store, OneDrive, Fehlerberichte, Geraetezaehlung. Eine Minute lang startete dann kein Programm.
+# Diese Aufgaben sind darum aus (einmal, steht dann mit im sauberen Stand). Ueber COM: WMI haengt in genau dieser Minute auch
+function Ruhe {
+    if ([string](Get-Content "$Ordner\ruhe" -ErrorAction SilentlyContinue | Select-Object -First 1) -eq '1') { return }
+    $m = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance'
+    if (-not (Test-Path $m)) { New-Item $m -Force | Out-Null }; Set-ItemProperty $m -Name MaintenanceDisabled -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    $d = New-Object -ComObject Schedule.Service; $d.Connect(); $aus = 0
+    foreach ($o in 'UpdateOrchestrator', 'WindowsUpdate', 'WaaSMedic', 'InstallService', 'PushToInstall', 'Servicing', 'Application Experience', 'Device Information', 'Customer Experience Improvement Program',
+        'Windows Error Reporting', 'Feedback\Siuf', 'Flighting\FeatureConfig', 'Flighting\OneSettings', 'DiskDiagnostic', 'DiskCleanup', 'DiskFootprint', 'Defrag', 'Maintenance', 'Maps', '.NET Framework',
+        'CloudExperienceHost', 'Subscription', 'License Manager', 'Shell', 'StateRepository', 'Chkdsk', 'Diagnosis', 'Power Efficiency Diagnostics', 'RetailDemo', 'Speech', 'SettingSync', 'Sysmain', 'MemoryDiagnostic') {
+        try { foreach ($t in $d.GetFolder("\Microsoft\Windows\$o").GetTasks(1)) { try { if ($t.Enabled) { $t.Enabled = $false; $aus++ } } catch { } } } catch { }
+    }
+    try { foreach ($t in $d.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^(OneDrive|MicrosoftEdgeUpdate|GoogleUpdate)') { try { $t.Enabled = $false; $aus++ } catch { } } } } catch { }
+    foreach ($s in 'wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'DiagTrack') { Stop-Service $s -Force -NoWait -ErrorAction SilentlyContinue; Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue }
+    Set-Content -Path "$Ordner\ruhe" -Value 1
+    Add-Content -Path "$Ordner\ausstatten.log" -Value "$(Get-Date -Format s) Ruhe: $aus Aufgaben aus"
+}
+try { Ruhe } catch { }
 [void](Zustand)                            # fehlt das Ausstatten noch: gleich anfangen, nicht erst beim ersten PING
 while ($true) {
     try {
@@ -2532,16 +2635,17 @@ def notbericht(a, opt, warum):
         'start': zeit(a.get('gestartet')), 'ende': zeit(a.get('auswertung') or time.time()),
         'sekunden': int((a.get('auswertung') or time.time()) - (a.get('gestartet') or time.time())), 'einstellungen': opt or {},
         'prozesse': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'eltern': e.get('ppid'), 'guid': e.get('g'), 'elternguid': e.get('pg'), 'bild': e.get('bild'),
-                      'befehl': e.get('befehl'), 'stufe': e.get('stufe'), 'elternbild': e.get('eltern'), 'vomprogramm': bool(e.get('eigen'))} for e in proz.values()],
-        'beendet': [{'zeit': e.get('z'), 'pid': proz[e['g']].get('pid'), 'bild': proz[e['g']].get('bild')} for e in von('e') if proz.get(e.get('g'), {}).get('eigen')],
-        'dateien': [{'zeit': e.get('z'), 'art': e.get('art'), 'pfad': e.get('pfad'), 'prozess': e.get('bild')} for e in von('d')],
-        'registry': [{'zeit': e.get('z'), 'art': e.get('art'), 'schluessel': e.get('schluessel'), 'wert': e.get('wert'), 'prozess': e.get('bild')} for e in von('r')],
-        'verbindungen': [{'zeit': e.get('z'), 'protokoll': e.get('protokoll'), 'ziel': e.get('ziel'), 'name': e.get('name'), 'port': e.get('port'), 'prozess': e.get('bild')} for e in von('n')],
-        'dns': [{'zeit': e.get('z'), 'frage': e.get('frage'), 'antwort': e.get('antwort'), 'prozess': e.get('bild')} for e in von('q')],
+                      'befehl': e.get('befehl'), 'stufe': e.get('stufe'), 'elternbild': e.get('eltern'), 'vomprogramm': bool(e.get('eigen')), 'benutzer': e.get('benutzer'), 'firma': e.get('firma'),
+                      'beschreibung': e.get('text'), 'version': e.get('version'), 'hashes': e.get('hashes')} for e in proz.values()],
+        'beendet': [{'zeit': e.get('z'), 'pid': proz[e['g']].get('pid'), 'bild': proz[e['g']].get('bild'), 'g': e['g']} for e in von('e') if proz.get(e.get('g'), {}).get('eigen')],
+        'dateien': [{'zeit': e.get('z'), 'art': e.get('art'), 'pfad': e.get('pfad'), 'prozess': e.get('bild'), 'g': e.get('g')} for e in von('d')],
+        'registry': [{'zeit': e.get('z'), 'art': e.get('art'), 'schluessel': e.get('schluessel'), 'wert': e.get('wert'), 'prozess': e.get('bild'), 'g': e.get('g')} for e in von('r')],
+        'verbindungen': [{'zeit': e.get('z'), 'protokoll': e.get('protokoll'), 'ziel': e.get('ziel'), 'name': e.get('name'), 'port': e.get('port'), 'prozess': e.get('bild'), 'g': e.get('g')} for e in von('n')],
+        'dns': [{'zeit': e.get('z'), 'frage': e.get('frage'), 'antwort': e.get('antwort'), 'prozess': e.get('bild'), 'g': e.get('g')} for e in von('q')],
         'fremdnetz': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'prozess': e.get('bild'), 'ziel': e.get('ziel'), 'port': e.get('port'), 'protokoll': e.get('protokoll')}
                       for e in von('w') if e.get('ziel')],
         'fremddns': [{'zeit': e.get('z'), 'pid': e.get('pid'), 'prozess': e.get('bild'), 'frage': e.get('frage'), 'antwort': e.get('antwort')} for e in von('w') if e.get('frage')],
-        'eingriffe': [{'zeit': e.get('z'), 'art': e.get('art'), 'von': e.get('von'), 'ziel': e.get('ziel')} for e in von('x')],
+        'eingriffe': [{'zeit': e.get('z'), 'art': e.get('art'), 'von': e.get('von'), 'ziel': e.get('ziel'), 'g': e.get('g')} for e in von('x')],
         'klicks': [{'zeit': e.get('z'), 'prozess': e.get('bild'), 'pid': e.get('pid'), 'fenster': e.get('fenster'), 'knopf': e.get('knopf')} for e in von('k')],
         'pipes': [], 'wmi': [], 'aufrufe': [], 'aufrufzahlen': {}, 'funde': [], 'aktiv': {}, 'abgelegt': [], 'defender': [], 'ereignisarten': {},
     }
@@ -3959,6 +4063,9 @@ class AgentDraht:
                         except ValueError:
                             pass
                         continue
+                    if z.startswith((b'ZEIGER ', b'KLICK ')):  # Form des Mauszeigers in Windows, und wo es von selbst klickt (zeiger_stand)
+                        self.t.zeiger_neu(self.vm, z)
+                        continue
                     q.put(z)
             except (OSError, ValueError):
                 pass
@@ -4105,6 +4212,7 @@ class Turbo:
 
     def __init__(self):
         self.wirt, self.vms, self.laden, self.lock, self.torgw, self.analysen = None, {}, {}, threading.Lock(), {}, {}
+        self.zeigerneu = threading.Condition()   # ein Mauszeiger einer Analyse-VM hat gewechselt (zeiger_neu, zeiger_stand)
 
     def w(self, neu=False):
         if neu or not self.wirt:
@@ -4943,6 +5051,39 @@ class Turbo:
         k = (self.vms.get(i) or {}).get('kopiert')
         return {'n': k[0], 'text': k[1]} if k and k[0] > n else {'n': k[0] if k else 0}
 
+    def zeiger_neu(self, vm, z):
+        """Vom Agent: ZEIGER <Form> (wie in CSS, eigen: ein Programm malt ihn selbst), KLICK <x> <y> <Breite> <Hoehe>. Wer darauf wartet
+        (zeiger_stand), erfaehrt es gleich"""
+        was, *t = z.decode('ascii', 'replace').split()
+        with self.zeigerneu:
+            s = vm.setdefault('zeiger', {'n': 0, 'form': '', 'klicks': []})
+            if was == 'ZEIGER':
+                form = t[0] if t and re.fullmatch(r'[a-z-]{3,20}', t[0]) else 'default'
+                if form == s['form']:
+                    return
+                s['form'] = form
+            elif len(t) == 4 and all(re.fullmatch(r'-?\d{1,5}', x) for x in t):
+                s['klicks'] = s['klicks'][-19:] + [(s['n'] + 1, [int(x) for x in t])]
+            else:
+                return
+            s['n'] += 1
+            self.zeigerneu.notify_all()
+
+    def zeiger_stand(self, i, n):
+        """Der Mauszeiger der Analyse-VM i, sobald er neuer ist als n (hoechstens 20 s warten): {n, form, klicks: [[x, y, Breite, Hoehe]]}"""
+        ende = time.time() + 20
+        with self.zeigerneu:
+            while True:
+                vm = self.vms.get(i)
+                if not vm:
+                    return {'n': n, 'aus': True}
+                s = vm.get('zeiger')
+                if s and s['n'] != n:
+                    return {'n': s['n'], 'form': s['form'], 'klicks': [k for m, k in s['klicks'] if m > n] if n else []}
+                if (rest := ende - time.time()) <= 0:
+                    return {'n': n}
+                self.zeigerneu.wait(min(rest, 2))
+
     def analyseneu(self, d):
         """Die Analyse-VM frisch einrichten: ihr Windows weg (Platte, sauberer Stand), beim naechsten Einschalten installiert es sich
         neu. Fuer Analyse-VMs aus der Zeit vor der Tarnung (A1), die mit diesem Hilfsprogramm nicht mehr reden koennen"""
@@ -5160,6 +5301,25 @@ class Turbo:
                 return 'Den alten sauberen Stand konnte qemu-img nicht übernehmen: ' + (r.stderr or r.stdout)[-200:]
         return None
 
+    def ruhe_abwarten(self, i, vm, d, halt=lambda: None):
+        """Vor dem sauberen Stand: Windows die richtige Uhrzeit geben, damit es jetzt nachholt, was faellig ist, und warten, bis es still
+        ist (8 s lang unter 12 % seiner Kerne, hoechstens RUHE_ZEIT). Mitten darin aufgenommen, ginge es in jedem Lauf von vorn los, und
+        das Programm startete erst nach einer Minute. Laesst sich die Last nicht messen (last): eine feste Zeit"""
+        try:
+            d.senden(b'ZEIT %d\n' % int(time.time()))
+            d.ping(10)
+        except OSError:
+            return
+        still, blind, ende = 0, 0, time.time() + RUHE_ZEIT
+        for _ in range(4):                      # so lange dauert es, bis alles Faellige anlaeuft
+            halt()
+            time.sleep(2)
+        while still < 4 and blind < 20 and time.time() < ende:
+            halt()
+            time.sleep(2)
+            cpu = (self.last().get(i) or {}).get('cpu')
+            still, blind = (still, blind + 1) if cpu is None else (still + 1 if cpu < 12 else 0, 0)
+
     def vorlage_aufnehmen(self, i, vm, d, vorlaeufig=False):
         """Den sauberen Stand aufnehmen: vorher die DVDs heraus (darin waren Windows und die Antwort-CD mit den Werkzeugen), ein offenes
         Menue zu und die Verbindung des Agents zu (sonst hinge sie im Stand). Dann anhalten, alles Weitere auf eine Wegwerf-Platte
@@ -5307,6 +5467,8 @@ class Turbo:
                 if lz >= TARN_LAUFZEIT:
                     if self.pro_warten(i, vm, d, lz):      # Pro: erst aktiviert, dann der saubere Stand (der bleibt so)
                         continue
+                    vm['einrichtung'] = {'phase': 'aufnahme'}
+                    self.ruhe_abwarten(i, vm, d)
                     self.vorlage_aufnehmen(i, vm, d)
                     vm['einrichtung'] = {'phase': 'fertig', 'laufzeit': lz}
                     fertig = True
@@ -5323,12 +5485,18 @@ class Turbo:
 
     def maus(self, i, vm, weiter):
         """Waehrend das Programm laeuft (weiter()), bewegt sich die Maus wie von Hand: manche Schadprogramme warten darauf, dass
-        jemand da ist"""
+        jemand da ist. Ist wirklich jemand da (bild: Maus oder Tasten in den letzten 15 s), haelt sie still: sonst zoege sie ihm den
+        Zeiger beim Ziehen und Zielen weg"""
+        da = lambda: time.time() - vm.get('hand', 0) < 15
         r = random.Random()
         x, y = r.randrange(9000, 24000), r.randrange(9000, 24000)
         while weiter() and self.vms.get(i) is vm:
             zx, zy, n = r.randrange(1500, 31000), r.randrange(1500, 30000), r.randrange(8, 22)
+            while da() and weiter():
+                time.sleep(0.5)
             for k in range(1, n + 1):
+                if da():
+                    break
                 f = k / n
                 f = f * f * (3 - 2 * f)
                 nx, ny = (max(0, min(32767, int(a + (b - a) * f) + r.randint(-90, 90))) for a, b in ((x, zx), (y, zy)))
@@ -5412,6 +5580,9 @@ class Turbo:
                     if p and not p.get('aktiviert') and p.get('versuche', 0) < 3:
                         schritt('Aktiviert Windows mit deinem Schlüssel …')
                         self.aktivieren(i, d)
+                    if not a.get('eilig'):
+                        schritt('Wartet, bis Windows still ist (nur beim ersten Mal) …')
+                        self.ruhe_abwarten(i, vm, d, halt)
                     schritt('Merkt sich den sauberen Stand (nur beim ersten Mal) …')
                     self.vorlage_aufnehmen(i, vm, d, vorlaeufig=lz < TARN_LAUFZEIT)
                 a['wartet'] = None
@@ -5453,7 +5624,7 @@ class Turbo:
                         raise OSError('Windows hat das Programm nicht angenommen.')
                 # Jetzt laeuft es. Der Agent meldet live (LIVE), bis die Zeit um ist (AUSWERTEN). Alle 4 s ein Bildschirmfoto, das Netz
                 # aus dem Mitschnitt alle 2 s, die Maus bewegt sich wie von Hand
-                a.update(live=[], rest=sek or -1, laeuft=True, gestartet=time.time())
+                a.update(live=[], rest=sek or -1, laeuft=True, gestartet=time.time(), oeffnet=True)
                 lesen = Mitschnitt(mit)
                 if a.get('maus', True):
                     threading.Thread(target=self.maus, args=(i, vm, lambda: a.get('laeuft')), daemon=True).start()
@@ -5476,7 +5647,7 @@ class Turbo:
                             except ValueError:
                                 e = None
                             if isinstance(e, dict) and e.get('t') == 's':
-                                a['rest'] = int(e.get('rest') or 0)
+                                a['rest'], a['oeffnet'] = int(e.get('rest') or 0), bool(e.get('wartet'))
                                 grenze = time.time() + a['rest'] + 180
                                 if 'cpu' in e:        # wie ausgelastet Windows selbst ist (Agent ab Fassung 11)
                                     a['gast'] = {'cpu': e.get('cpu'), 'ram': e.get('ram')}
@@ -5487,7 +5658,7 @@ class Turbo:
                         elif z and z.startswith(b'FEHLER '):
                             raise OSError('Windows meldet: ' + z[7:].decode('utf-8', 'replace'))
                         jetzt = time.time()
-                        schritt(f'Programm läuft: noch {a["rest"]} s …' if a['rest'] >= 0 else 'Programm läuft, bis du beendest …')
+                        schritt('Windows öffnet das Programm, die Zeit läuft erst danach …' if a.get('oeffnet') else f'Programm läuft: noch {a["rest"]} s …' if a['rest'] >= 0 else 'Programm läuft, bis du beendest …')
                         if jetzt >= bild and a['bilder'] < 400:
                             p = self.foto(i)
                             if p:
@@ -7783,7 +7954,10 @@ class Turbo:
         threading.Thread(target=hoch, daemon=True).start()
         try:
             while True:
-                vnc.sendall(ws.recv())
+                b = ws.recv()
+                if b[:1] in (b'\x04', b'\x05'):       # Taste oder Maus: jemand bedient sie gerade (maus wartet solange)
+                    vm['hand'] = time.time()
+                vnc.sendall(b)
         except (OSError, ConnectionError):
             pass
         if ab == 5900 and 'schirme' in vm:
@@ -7835,6 +8009,8 @@ def handle(h, origin, websocket):
             out = {'fehler': 'Der Text kam nicht an.'}
     elif was == 'ablage':
         out = TURBO.ablage_raus(frage.get('id', ''), int(frage['n']) if str(frage.get('n', '')).isdigit() else 0)
+    elif was == 'zeiger':                             # die Analyse-VM: welche Form ihr Mauszeiger hat (wartet, bis sie wechselt)
+        out = TURBO.zeiger_stand(frage.get('id', ''), int(frage['n']) if str(frage.get('n', '')).isdigit() else 0)
     elif was == 'analyse':
         out = TURBO.analyse_stand(frage.get('id', ''), int(frage['ab']) if str(frage.get('ab', '')).isdigit() else 0)
     elif was == 'ruf' and h.command == 'POST':        # Ruf von Namen und Adressen (Whitelist, Sperrlisten, Land, Netzbetreiber)

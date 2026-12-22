@@ -147,6 +147,8 @@ export function probe(id, file, sekunden, sag, einstellungen = {}) {
 export const ablagerein = (id, text) => schick("ablage", { id, text });
 export const kopiert = (id, n) => fetch(base + "ablage?" + new URLSearchParams({ id, n }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ n }));
 export const analyseneu = id => schick("analyseneu", { id });
+/* Der Mauszeiger der Analyse-VM, sobald er neuer ist als n (das Hilfsprogramm wartet damit bis zu 20 s): { n, form (CSS), klicks } */
+export const zeiger = (id, n) => fetch(base + "zeiger?" + new URLSearchParams({ id, n }), { cache: "no-store" }).then(r => r.ok ? r.json() : { fehlt: true }).catch(() => ({ fehlt: true }));
 /* Das Fenster der Analyse-VM ist w x h gross: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst (ab 1280 x 720) */
 export const bildgroesse = (id, w, h) => schick("bildgroesse", { id, w, h });
 /* keinkontakt: das Hilfsprogramm antwortet gerade nicht (nicht dasselbe wie nichts: dort weiss es nichts von einer Analyse) */
@@ -503,6 +505,48 @@ function ablage(box, r, on) {
 	}, 1500);
 	r.addEventListener("disconnect", () => { removeEventListener("blur", weg); clearInterval(kuhr); });
 }
+/* Die Analyse-VM, wie bei any.run: ueber dem Bild liegt der eigene Mauszeiger, nicht der von Windows (der ist dort durchsichtig, sonst
+ * liefe er dem eigenen hinterher). Welche Form er haette (Hand, Textmarke, Sanduhr ...), meldet der Agent, und die bekommt der eigene.
+ * eigen: ein Programm malt seinen Zeiger selbst, der steht dann im Bild und unserer geht solange weg. Solange der Agent nichts meldet
+ * (Windows richtet sich ein), bleibt es bei dem von Windows. Wo man drueckt, waechst ein Kreis und vergeht; klickt sich die Analyse
+ * von selbst durch, kommt dort einer in der anderen Farbe */
+function eigenermaus(box, r, on) {
+	const bildschirm = box.querySelector("canvas");
+	const kreis = (x, y, cls) => {
+		const k = document.createElement("span");
+		k.className = "klickkreis" + cls;
+		k.style.left = x + "px";
+		k.style.top = y + "px";
+		k.onanimationend = () => k.remove();
+		box.append(k);
+	};
+	const mass = () => { const b = box.getBoundingClientRect(), c = bildschirm.getBoundingClientRect(), f = b.width / box.offsetWidth || 1; return { b, c, f }; };
+	const gedrueckt = e => {
+		if (e.target !== bildschirm) return;
+		const { b, c, f } = mass();
+		if (e.clientX < c.left || e.clientX > c.right || e.clientY < c.top || e.clientY > c.bottom) return;
+		kreis((e.clientX - b.left) / f, (e.clientY - b.top) / f, "");
+	};
+	box.addEventListener("pointerdown", gedrueckt, true);
+	let zu = false;
+	r.addEventListener("disconnect", () => { zu = true; box.removeEventListener("pointerdown", gedrueckt, true); box.classList.remove("eigenermaus"); });
+	(async () => {
+		for (let n = 0; !zu;) {
+			const z = await on.zeiger(n);
+			if (zu) return;
+			if (z.fehlt || z.aus) { await warte(3000); continue; }
+			if (z.form) {
+				box.classList.add("eigenermaus");
+				box.style.setProperty("--zeiger", z.form === "eigen" ? "none" : z.form);
+			}
+			for (const [x, y, w, h] of z.klicks || []) {
+				const { b, c, f } = mass();
+				kreis((c.left - b.left + x / w * c.width) / f, (c.top - b.top + y / h * c.height) / f, " selbst");
+			}
+			n = z.n ?? n;
+		}
+	})();
+}
 /* Privat surfen: der Bildschirm hat die Form des Fensters, ist aber mindestens so gross, dass der Tor Browser darin
  * 1400 x 900 zeigen kann (seine Leisten, die Titelleiste und rand drumherum dazu). Auf genau diese Flaeche legt er die
  * Webseiten fest (Letterboxing, die Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine
@@ -558,6 +602,7 @@ export async function schirm(box, url, on, qemu) {
 	}
 	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht); }
 	ablage(box, r, on);
+	if (on.zeiger) eigenermaus(box, r, on);
 	r.addEventListener("connect", () => on.an?.());
 	r.addEventListener("disconnect", e => on.weg?.(e.detail?.clean));
 	return r;

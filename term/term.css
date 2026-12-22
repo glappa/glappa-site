@@ -597,7 +597,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 /* Bericht der Analyse-VM (vm.js bericht) */
 .bericht table, table.bericht { border-collapse: collapse; width: 100%; font-size: 12px; margin: 4px 0 10px; }
 table.bericht th, table.bericht td { border: 1px solid var(--g5, #1f5f3f); padding: 2px 5px; text-align: left; vertical-align: top; word-break: break-all; }
-table.bericht th { position: sticky; top: 0; background: #031; }
+table.bericht th { position: sticky; top: 0; background: #031; white-space: nowrap; }
 table.bericht td:nth-child(2) { white-space: pre; word-break: normal; }
 table.bericht.laeufe :is(th, td) { word-break: normal; overflow-wrap: anywhere; } table.bericht.laeufe :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(6)) { white-space: nowrap; } table.bericht.laeufe td:nth-child(2) { white-space: pre-wrap; }
 .card .vmdaten.ganz:has(table.laeufe) { padding-inline: max(0px, calc((100% - 150ch) / 2)); }
@@ -662,9 +662,9 @@ table.netz button.inhalt { padding: 0 6px; font: inherit; text-align: left; } ta
 .ablagefeld.ueber, .ablagefeld:hover { background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
 .ablagefeld b { font-size: 16px; word-break: break-all; }
 button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /* nicht .gross: so heisst der Maximieren-Knopf der Fenster */
-.maschine.live { display: grid; grid-template-columns: minmax(0, 1fr) min(360px, 32%); grid-template-rows: minmax(0, 1fr) minmax(120px, 28%); }
+.maschine.live { display: grid; grid-template-columns: minmax(0, 1fr) clamp(220px, 32%, 400px); grid-template-rows: minmax(0, 1fr) minmax(120px, 28%); }
 /* Bild gross (⤢): die Tabellen unten weg, rechts schmal; das Bild der VM bekommt den Platz */
-.maschine.live.nurbild { grid-template-columns: minmax(0, 1fr) min(260px, 24%); grid-template-rows: minmax(0, 1fr) 0; }
+.maschine.live.nurbild { grid-template-columns: minmax(0, 1fr) clamp(200px, 24%, 300px); grid-template-rows: minmax(0, 1fr) 0; }
 .maschine.live.nurbild > .liveunten { display: none; }
 .livewarte { display: grid; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--g5); border-bottom: 1px solid var(--g5); }
 .livewarte progress { width: 100%; }
@@ -672,14 +672,53 @@ button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /
 .maschine.live > .vnc { position: relative; grid-area: 1 / 1; width: auto; height: auto; min-height: 0; }
 .liverechts { grid-area: 1 / 2 / 3 / 3; display: flex; flex-direction: column; min-height: 0; overflow: hidden; font-size: 12px; background: var(--grund); border-left: 1px solid var(--g5); }
 .liveunten { grid-area: 2 / 1; display: flex; flex-direction: column; min-height: 0; font-size: 12px; background: var(--grund); border-top: 1px solid var(--g5); }
-.livehinweis { position: absolute; top: 6px; left: 32%; transform: translateX(-50%); z-index: 5; padding: 4px 12px; font-size: 12px; color: var(--neon-green); background: color-mix(in srgb, var(--grund) 85%, transparent); border: 1px solid var(--neon-green); border-radius: 4px; pointer-events: none; }
-.maschine.live { position: relative; }
-.livehinweis b { color: var(--neon-cyan); margin-right: 6px; }
+/* Am Handy untereinander, zum Wischen: das Bild, die Prozesse, die Tabellen */
+@media (max-width: 640px) {
+	.maschine.live { grid-template-columns: minmax(0, 1fr); grid-template-rows: 66vw 460px 300px; overflow-y: auto; } .maschine.live.nurbild { grid-template-columns: minmax(0, 1fr); overflow: hidden; grid-template-rows: minmax(0, 1fr) minmax(0, 36%); }
+	.liverechts { grid-area: 2 / 1; border-left: 0; border-top: 1px solid var(--g5); } .liveunten { grid-area: 3 / 1; }
+}
+/* Oben in der Mitte ueber dem Bild, wie bei any.run: startet (dreht sich), interaktiv (zum Wegklicken), wertet aus. Klicks gehen durch
+ * sie hindurch in die VM, nur das × faengt sie */
+.livehinweis { grid-area: 1 / 1; place-self: start center; position: relative; z-index: 6; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 20px); box-sizing: border-box; margin-top: 8px; padding: 6px 12px; overflow: hidden; font-size: 13px; color: var(--neon-green);
+	background: color-mix(in srgb, var(--grund) 88%, transparent); border: 1px solid color-mix(in srgb, var(--neon-green) 60%, transparent); border-radius: 4px; pointer-events: none; }
+.livehinweis > span:not(.sy, .kreisel) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.livehinweis button { padding: 0 2px; font: inherit; font-size: 16px; line-height: 1; color: inherit; background: none; border: 0; cursor: pointer; pointer-events: auto; } .livehinweis button:hover { color: #fff; }
+.livehinweis .sy { color: var(--neon-cyan); font-size: 16px; } .livehinweis.laedt :is(.sy, button), .livehinweis.frei .kreisel { display: none; }
+.livehinweis .balken { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--g5); } .livehinweis .balken i { display: block; height: 100%; background: var(--neon-cyan); transition: width 0.3s; }
+.kreisel { flex: none; width: 13px; height: 13px; border: 2px solid var(--g5); border-top-color: var(--neon-cyan); border-radius: 50%; animation: kreisel 0.8s linear infinite; }
+@keyframes kreisel { to { transform: rotate(1turn); } }
+/* Bis das Bild da ist: das Logo von Windows. Danach liegt um das Bild ein Rand, solange man die VM steuert */
+.livelogo { grid-area: 1 / 1; z-index: 5; display: grid; place-content: center; background: var(--grund); transition: opacity 0.4s; pointer-events: none; } .livelogo.da { opacity: 0; }
+.winlogo { display: inline-block; width: 1em; height: 1em; } .winlogo svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.livelogo .winlogo { width: 110px; height: 110px; color: var(--neon-cyan); animation: logopuls 2.4s ease-in-out infinite; } .livekopf .winlogo { margin-right: 6px; vertical-align: -0.12em; font-size: 0.9em; }
+@keyframes logopuls { 50% { opacity: 0.45; } }
+.maschine.live.steuerbar > .vnc::after { content: ""; position: absolute; inset: 0; z-index: 4; border: 1px solid var(--neon-green); pointer-events: none; }
+/* Ueber der Analyse-VM der eigene Mauszeiger, in der Form, die Windows gerade haette (turbo.js eigenermaus). noVNC schreibt sonst
+ * "none" an sein Bild */
+.vnc.eigenermaus canvas { cursor: var(--zeiger, default) !important; }
+/* Wo man drueckt, waechst ein duenner Kreis und vergeht (0,27 s, wie bei any.run), rosa, wo es von selbst klickt */
+.klickkreis { position: absolute; z-index: 3; width: 26px; height: 26px; margin: -13px 0 0 -13px; box-sizing: border-box; border: 2px solid #1f9e8c; border-radius: 50%; pointer-events: none; animation: klickkreis 0.27s ease-out both; }
+.klickkreis.selbst { width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 3px solid var(--neon-pink); animation-duration: 0.9s; }
+@keyframes klickkreis { from { transform: scale(0.35); opacity: 1; } 35% { transform: scale(0.88); opacity: 0.95; } to { transform: scale(1); opacity: 0; } }
+/* Leere Karten und Zeilen, bis das Programm laeuft: sie erscheinen nacheinander und schimmern */
+.geruest { display: none; padding: 4px 6px; } .laedt .geruest { display: block; } .laedt :is(.livebaum, .livetabellen > :not(.geruest)) { display: none; } .laedt .livefunde + .geruest { display: none; }
+.geruest .gkarte { position: relative; display: grid; grid-template: 14px 14px / 42px 1fr; gap: 6px 8px; margin: 6px 0; padding: 7px; background: var(--flaeche); } .geruest .gkarte i:last-child { grid-column: 1 / 3; width: 55%; justify-self: end; }
+.geruest .gkarte::before { content: ""; position: absolute; left: -14px; top: -10px; width: 10px; height: 24px; border: solid var(--g5); border-width: 0 0 1px 1px; border-radius: 0 0 0 4px; } .geruest .gkarte:first-child::before { display: none; }
+.geruest .gzeile { display: grid; grid-template-columns: 60px 120px 60px 1fr 90px; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--g5); } .geruest .gzeile i { height: 12px; }
+.geruest :is(.gkarte, .gzeile) { opacity: 0; animation: gda 0.3s calc(var(--n) * 0.12s) forwards; } @keyframes gda { to { opacity: 1; } }
+.geruest i { background: linear-gradient(100deg, var(--g5) 35%, color-mix(in srgb, var(--neon-green) 30%, var(--g5)) 50%, var(--g5) 65%) 0 0 / 300% 100%; border-radius: 2px; opacity: 0.7; animation: schimmer 1.6s linear infinite; } @keyframes schimmer { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .geruest i, .livelogo .winlogo, .liveurteil.offen { animation: none; } }
+.maschine.live { position: relative; } .maschine.live * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
+.livehinweis b { flex: none; color: var(--neon-cyan); }
 .liveurteil { padding: 4px; text-align: center; font-weight: bold; color: #000; background: var(--matt); }
-.liveurteil.u1 { background: var(--neon-green); } .liveurteil.u2 { background: #ff9d00; } .liveurteil.u3 { background: #ff3355; color: #fff; }
+/* noch kein Urteil: gestreift, die Streifen wandern */
+.liveurteil.offen { color: var(--neon-green); background: repeating-linear-gradient(-45deg, var(--flaeche) 0 12px, var(--g5) 12px 24px) 0 0 / 200% 100%; animation: streifen 60s linear infinite; } @keyframes streifen { to { background-position: -1697px 0; } }
+.liveurteil.u1:not(.offen) { background: var(--neon-green); } .liveurteil.u2 { background: #ff9d00; } .liveurteil.u3 { background: #ff3355; color: #fff; }
 .livekopf { padding: 6px 8px 2px; display: grid; } .livekopf b { font-size: 14px; color: var(--neon-cyan); word-break: break-all; } .livekopf small { color: var(--matt); word-break: break-all; }
-.livezeit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; font-size: 14px; white-space: nowrap; } .liveuhr { font-size: 18px; margin-right: auto; }
-.livelast { display: flex; gap: 10px; padding: 2px 8px 6px; } .livelast span { flex: 1; } .livelast i { display: block; height: 4px; background: var(--g5); margin-top: 2px; } .livelast i i { height: 100%; background: var(--neon-green); width: 0; transition: width 0.5s; }
+.livezeit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; font-size: 14px; white-space: nowrap; } .liveuhr { font-size: 18px; margin-right: auto; } .liveuhr.noch { opacity: 0.5; }
+/* CPU und RAM als Verlauf: je Messung ein Balken, gruen, ab 60 % orange, ab 85 % rot */
+.livelast { display: flex; gap: 8px; padding: 2px 8px 6px; min-height: 30px; } .livelast span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column-reverse; gap: 2px; text-align: right; font-size: 11px; line-height: 1; }
+.livelast div { display: flex; align-items: flex-end; justify-content: flex-end; gap: 1px; height: 24px; overflow: hidden; border-bottom: 1px solid var(--g5); } .livelast i { flex: 0 0 3px; background: #2bd47a; } .livelast i.viel { background: #ff9d00; } .livelast i.voll { background: #ff3355; }
 .livereiter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--g5); flex: none; } .livereiter button { padding: 2px 8px; }
 .livereiter button.an { color: #000; background: var(--neon-green); border-color: var(--neon-green); }
 /* Knoepfe und Reiter der Live-Ansicht im Look des Terminals, wie im Fenster "Aussehen": Monospace, eckig, gruener Rahmen, der
@@ -697,23 +736,64 @@ button.analyselos { font-size: 16px; font-weight: bold; padding: 8px 22px; }   /
 .rechner button.oeffnen.ueber { outline: 2px dashed var(--neon-green); outline-offset: -4px; background: color-mix(in srgb, var(--neon-green) 12%, transparent); }
 .ablagefeld small.warn { color: var(--neon-yellow); max-width: 52ch; }
 .livebaum, .livefunde { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 6px; }
-/* Der Prozessbaum in zwei Gruppen (vm.js liveansicht): vom Programm (rosa, immer offen) und Windows im Hintergrund (aufklappbar).
- * Je Prozess zwei Zeilen: Name und PID, darunter die Zaehler und die Befehlszeile; Kinder eingerueckt mit Haken */
-.livebaum .gruppe { display: flex; gap: 6px; align-items: baseline; margin: 4px 0 3px; padding: 2px 0; font-weight: bold; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); }
-.livebaum .gruppe.eigen { color: var(--neon-pink); } .livebaum details { margin-top: 8px; }
+/* Der Prozessbaum (vm.js prozessbaum), wie bei any.run: zwei Gruppen (vom Programm, Windows im Hintergrund), je Prozess eine Karte.
+ * Das Dreieck davor klappt zu, was er gestartet hat; eine Linie fuehrt vom Dreieck zu den Kindern */
+.pbaum { display: flex; flex-direction: column; min-height: 0; } .pbaum[hidden] { display: none; } .liverechts .pbaum { flex: 1; }
+.pfilter { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 6px 2px; } .laedt .pfilter { opacity: 0.4; pointer-events: none; }
+.pfilter input[type=search] { flex: 1 1 110px; min-width: 0; box-sizing: border-box; padding: 3px 8px; font: inherit; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); } .pfilter input[type=search]:focus { outline: 0; border-color: var(--neon-green); } .pfilter input::placeholder { color: var(--matt); }
+.pfilter .haken { display: inline-flex; align-items: center; gap: 2px; margin: 0; white-space: nowrap; color: var(--matt); cursor: pointer; } .pfilter button { flex: none; }
+.livebaum .gruppe { display: flex; gap: 6px; align-items: baseline; margin: 4px 0 3px; padding: 2px 0; font-weight: bold; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); cursor: pointer; list-style: none; }
+.livebaum .gruppe.eigen { color: var(--neon-pink); } .livebaum details + details { margin-top: 10px; }
 .livebaum .gruppe small { margin-left: auto; padding: 0 6px; font-weight: normal; color: var(--matt); border: 1px solid var(--g5); }
-.livebaum summary.gruppe { cursor: pointer; list-style: none; } .livebaum summary.gruppe::-webkit-details-marker { display: none; }
-.livebaum summary.gruppe::before { content: "▸"; width: 1em; } .livebaum details[open] > summary.gruppe::before { content: "▾"; }
-.livebaum summary.gruppe:hover { color: var(--neon-green); }
-.livebaum .proz { position: relative; display: grid; gap: 1px; padding: 3px 6px; margin: 3px 0; border-left: 3px solid var(--g5); background: var(--flaeche); }
-.livebaum .proz.eigen { border-left-color: var(--neon-pink); } .livebaum .proz.ende { opacity: 0.55; }
-.livebaum .proz.kind::before { content: "└"; position: absolute; left: -13px; top: 2px; color: var(--matt); }
-.livebaum .z1, .livebaum .z2 { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
-.livebaum .z1 b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.livebaum .z1 .pid { flex: none; margin-left: auto; font-size: 11px; color: var(--matt); }
-.livebaum .z2 { font-size: 11px; color: var(--matt); } .livebaum .z2 .zahlen { flex: none; }
-.livebaum .z2 .befehl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.livebaum .marke { flex: none; padding: 0 3px; font-size: 10px; color: #000; background: var(--neon-cyan); }
+.livebaum .gruppe::-webkit-details-marker { display: none; } .livebaum .gruppe::before { content: "▸"; width: 1em; } .livebaum details[open] > .gruppe::before { content: "▾"; }
+.livebaum .gruppe:hover { color: var(--neon-green); }
+.livebaum .zeile { display: grid; grid-template-columns: 16px minmax(0, 1fr); padding: 3px 0; }
+.livebaum .tri { grid-column: 1; align-self: start; width: 16px; height: 22px; padding: 0; background: none; border: 0; cursor: pointer; } .livebaum .zeile > div { grid-column: 2; }
+.livebaum .tri::before { content: ""; display: block; margin: 2px auto 0; width: 0; height: 0; border: 5px solid transparent; border-top: 7px solid var(--neon-cyan); border-bottom: 0; transition: transform 0.12s; } .livebaum .zu > .zeile .tri::before { transform: rotate(-90deg); }
+.livebaum .tri:is(:hover, :focus-visible)::before { border-top-color: var(--neon-green); } .liverechts .livebaum button.tri { padding: 0; border: 0; } .liverechts .livebaum button.tri:is(:hover, :focus-visible) { box-shadow: none; }
+.livebaum .kinder { position: relative; margin-left: 7px; padding-left: 13px; } .livebaum .kinder .kinder .kinder .kinder .kinder { padding-left: 4px; }
+/* die Linien: senkrecht bis zum letzten Kind, dort mit runder Ecke hinein */
+.livebaum .kinder > .ast { position: relative; } .livebaum .kinder > .ast::before { content: ""; position: absolute; left: -13px; top: -4px; width: 14px; height: 22px; border: solid color-mix(in srgb, var(--neon-cyan) 55%, transparent); border-width: 0 0 1px 1px; border-radius: 0 0 0 5px; pointer-events: none; }
+.livebaum .kinder > .ast:not(:last-child)::after { content: ""; position: absolute; left: -13px; top: -4px; bottom: 0; border-left: 1px solid color-mix(in srgb, var(--neon-cyan) 55%, transparent); pointer-events: none; }
+.livebaum .proz { display: grid; container-type: inline-size; border-left: 4px solid #5d6f66; background: var(--flaeche); cursor: pointer; } .livebaum .proz:is(:hover, :focus-visible) { outline: 1px solid color-mix(in srgb, var(--neon-green) 55%, transparent); }
+.livebaum .proz.eigen { border-left-color: color-mix(in srgb, var(--neon-green) 60%, transparent); } .livebaum .proz.r2 { border-left-color: #ff9d00; } .livebaum .proz.r3 { border-left-color: #ff3355; }
+.livebaum .proz.ende :is(.z1 b, .prog) { opacity: 0.65; } .livebaum .proz.nurweg { opacity: 0.45; }
+.livebaum .z1, .livebaum .z2 { display: flex; align-items: center; min-width: 0; white-space: nowrap; } .livebaum .z1 { gap: 6px; height: 21px; padding-right: 6px; } .livebaum .z2 { height: 22px; font-size: 11px; }
+.livebaum .pid { flex: none; align-self: stretch; display: grid; place-content: center; padding: 0 6px; font-size: 11px; color: var(--neon-green); background: var(--grund); }
+.livebaum .z1 b { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; } .livebaum .befehl { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--matt); }
+.livebaum .marke, .livebaum .pe { flex: none; padding: 0 4px; font-size: 10px; line-height: 1.4; } .livebaum .marke { color: #000; background: var(--neon-cyan); } .livebaum .pe { color: var(--neon-cyan); border: 1px solid color-mix(in srgb, var(--neon-cyan) 60%, transparent); }
+.livebaum .plus { flex: none; padding: 0 6px; font-size: 11px; color: #000; background: var(--neon-cyan); border-radius: 999px; }
+.sy { flex: none; display: inline-grid; } .sy svg { width: 1em; height: 1em; fill: currentColor; } .livebaum .sy { font-size: 13px; color: var(--neon-cyan); }
+.livebaum .fz { flex: 1; min-width: 0; display: flex; gap: 6px; padding-left: 8px; overflow: hidden; } .livebaum .fz .sy.s0, .livebaum .fz .sy.s1 { color: var(--matt); } .livebaum .fz .sy.s2 { color: #ff9d00; } .livebaum .fz .sy.s3 { color: #ff3355; }
+.livebaum .zahlen { position: relative; flex: none; align-self: stretch; display: grid; grid-template-columns: repeat(3, 56px); gap: 2px; padding-bottom: 3px; } .livebaum .zahl { display: flex; justify-content: space-between; align-items: center; padding: 0 6px; font-weight: bold; color: var(--neon-green); background: color-mix(in srgb, var(--neon-green) 9%, transparent); } .livebaum .zahl .sy { font-size: 11px; }
+@container (max-width: 250px) { .livebaum .zahlen { grid-template-columns: repeat(3, 38px); } .livebaum .zahl { padding: 0 3px; } }
+@container (max-width: 180px) { .livebaum .zahlen { grid-template-columns: repeat(3, 26px); } .livebaum .zahl .sy { display: none; } .livebaum .zahl { justify-content: center; } .livebaum .fz { gap: 3px; padding-left: 4px; } }
+.livebaum .zahl.null { font-weight: normal; color: var(--matt); } .livebaum .zahl.null .sy { color: var(--matt); }
+.livebaum .pzeit { position: absolute; inset: auto 0 0 0; height: 3px; background: var(--grund); overflow: hidden; } .livebaum .pzeit i { position: absolute; top: 0; bottom: 0; } .livebaum .pzeit i.an { background: #2bd47a; } .livebaum .pzeit i.aus { background: #ff3355; }
+.livebaum .proz.gewaehlt { background: color-mix(in srgb, var(--neon-cyan) 22%, var(--flaeche)); outline: 1px solid var(--neon-cyan); }
+/* Die Prozess-Details (vm.js prozessdetails): angedockt unter dem Baum, im Bericht daneben. Die Kopfzeile zieht sie hoeher */
+.pdetails { flex: none; display: flex; flex-direction: column; min-height: 90px; max-height: calc(100% - 90px); box-sizing: border-box; background: var(--grund); border-top: 1px solid var(--neon-cyan); } .pdetails[hidden] { display: none; }
+.pdkopf { position: relative; flex: none; display: flex; align-items: center; gap: 10px; padding: 3px 8px; white-space: nowrap; background: color-mix(in srgb, var(--neon-cyan) 12%, var(--grund)); cursor: ns-resize; touch-action: none; user-select: none; } .pdkopf .luft { flex: 1; } .pdkopf b { color: var(--neon-cyan); }
+.pdkopf::before { content: ""; position: absolute; top: 2px; left: 50%; width: 28px; height: 3px; margin-left: -14px; border: solid var(--matt); border-width: 1px 0; opacity: 0.6; }
+.pdkopf .wort { color: var(--matt); overflow: hidden; text-overflow: ellipsis; } .pdkopf .wort.r2 { color: #ff9d00; } .pdkopf .wort.r3 { color: #ff3355; } .pdkopf button { padding: 0 4px !important; font-size: 16px; line-height: 1 !important; color: inherit; background: none; border: 0 !important; cursor: pointer; }
+.pdinhalt { flex: 1; min-height: 0; overflow: auto; padding: 8px; } .pdinhalt b { color: var(--neon-cyan); font-weight: normal; }
+.pdoben { display: flex; gap: 10px; align-items: flex-start; } .pdoben > div:first-child { flex: 1; min-width: 0; } .pdoben h4 { margin: 0 0 2px; font-size: 15px; font-weight: normal; color: #fff; word-break: break-all; } .pdoben small { display: block; color: var(--matt); } .panzeichen { display: flex; align-items: center; gap: 6px; }
+.panzeichen .sy.s2 { color: #ff9d00; } .panzeichen .sy.s3 { color: #ff3355; }
+.pkreis { --f: var(--neon-cyan); flex: none; display: grid; place-content: center; justify-items: center; width: 74px; height: 74px; border-radius: 50%; background: radial-gradient(closest-side, var(--grund) 84%, transparent 86%), conic-gradient(var(--f) var(--p), color-mix(in srgb, var(--neon-green) 22%, var(--grund)) 0); } .pkreis.r2 { --f: #ff9d00; } .pkreis.r3 { --f: #ff3355; }
+.pdinhalt .pkreis b { font-size: 24px; font-weight: bold; line-height: 1.1; color: #fff; } .pkreis small { font-size: 9px; color: var(--matt); }
+.ptitel { display: block; margin: 6px 0 2px; } .pbefehl { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; background: var(--flaeche); border: 1px solid var(--g5); } .pbefehl code { flex: 1; min-width: 0; max-height: 7.5em; overflow: auto; font: inherit; word-break: break-all; } .pbefehl button { flex: none; padding: 0 4px !important; border: 0 !important; }
+.pdreihe { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; } .pdetails button.pfalten { padding: 0; color: var(--matt); border: 0; } .pdetails button.pfalten:hover { color: var(--neon-green); box-shadow: none; }
+.pstufe { --f: var(--neon-cyan); margin: 8px 0; } .pstufe.s2 { --f: #ff9d00; } .pstufe.s3 { --f: #ff3355; } .pstufe h5 { margin: 0 0 2px; padding: 3px 8px; font-size: 13px; color: #fff; border-left: 4px solid var(--f); background: linear-gradient(90deg, color-mix(in srgb, var(--f) 38%, var(--grund)), color-mix(in srgb, var(--f) 10%, var(--grund))); } .pstufe h5 span { color: var(--f); }
+.ptechnik { margin: 0 0 1px; padding: 4px 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--f) 12%, var(--grund)), var(--grund)); } .ptechnik summary { display: flex; gap: 6px; cursor: pointer; list-style: none; color: var(--matt); } .ptechnik summary::-webkit-details-marker { display: none; } .ptechnik summary::after { content: "◂"; margin-left: auto; } .ptechnik[open] summary::after { content: "▾"; } .ptechnik a { color: var(--neon-cyan); }
+.pfund { color: var(--f); word-break: break-word; } .ptechnik summary ~ .pfund { padding: 3px 0 3px 14px; } .pfund small { display: block; color: var(--matt); word-break: break-all; }
+dialog.pblatt { width: min(1100px, 94vw); } dialog.pblatt dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 10px 0; } dialog.pblatt dt { color: var(--neon-cyan); } dialog.pblatt dd { margin: 0; word-break: break-all; } dialog.pblatt .livereiter { margin: 8px 0; padding: 0 0 6px; } dialog.pblatt td { word-break: break-all; }
+/* Im Bericht (einer .card) haben Knoepfe, Ueberschriften und Code sonst deren grosse Form */
+.bericht .pdetails { font-size: 13px; line-height: 1.4; } .livebaum .z1 b { color: #fff; } .bericht .pdoben h4 { padding: 0; border: 0; } .bericht .pbefehl code { color: var(--neon-green); font-size: 12px; } .bericht .pdoben small { font-size: 12px; }
+.bericht .pdetails button { min-height: 0; margin: 0; padding: 1px 10px; font: inherit; font-weight: normal; line-height: 1.5; color: var(--neon-green); background: none; border: 1px solid var(--g5); border-radius: 0; box-shadow: none; } .bericht .pdetails button:hover { border-color: var(--neon-green); }
+.bericht .pdetails button.pfalten { padding: 0; color: var(--matt); border: 0; }
+.bericht .livebaum { overflow: visible; font-size: 13px; } .bericht .pfilter { max-width: 560px; }
+.bericht .pbaum.mitdetails { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 40%); column-gap: 12px; align-items: start; } .bericht .mitdetails .pfilter { grid-column: 1 / 3; } .bericht .pdetails { position: sticky; top: 0; height: auto !important; max-height: 70vh; border: 1px solid var(--g5); } .bericht .pdkopf { cursor: default; } .bericht .pdkopf::before { display: none; }
+@media (max-width: 760px) { .bericht .pbaum.mitdetails { grid-template-columns: minmax(0, 1fr); } .bericht .mitdetails .pfilter { grid-column: 1; } .bericht .pdetails { position: sticky; top: auto; bottom: 0; z-index: 3; max-height: 45vh; } }
 .liverechts .livereiter button { flex: 1 1 0; min-width: max-content; }
 .liveknoepfe { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; } .liveknoepfe:empty { display: none; }
 .livetabellen { flex: 1; min-height: 0; overflow: auto; padding: 0 4px; }
@@ -725,7 +805,7 @@ table.netz td.zahl, table.netz th.zahl { text-align: right; } table.netz td:last
 table.netz .adressen { display: grid; } table.netz td.rufsp, table.netz th.rufsp { text-align: center; }
 table.netz .status { display: inline-block; min-width: 7.5em; padding: 0 6px; border-radius: 2px; color: var(--matt); border: 1px solid var(--g5); }
 table.netz .status.ok { color: #000; background: #2bd47a; border-color: #2bd47a; } table.netz .status.fehler { color: #fff; background: #c22a44; border-color: #c22a44; }
-table.netz .status.tls { color: var(--neon-cyan); }
+table.netz .status.tls { color: var(--neon-cyan); } table.netz .status.warte { color: #ff9d00; border-color: color-mix(in srgb, #ff9d00 45%, transparent); }
 table.netz .proto { padding: 0 6px; color: var(--neon-cyan); border: 1px solid var(--neon-cyan); border-radius: 2px; }
 button.ruf { min-width: 1.7em; padding: 0 3px; font: inherit; font-weight: bold; line-height: 1.45; text-align: center; border: 1px solid transparent; border-radius: 999px; cursor: pointer; }
 button.ruf.r-weiss { color: #000; background: #2bd47a; } button.ruf.r-boese { color: #fff; background: #ff3355; } button.ruf.r-auffaellig { color: #000; background: #ff9d00; }
@@ -742,7 +822,7 @@ button.ruf:hover, button.ruf:focus-visible { outline: 1px solid var(--neon-cyan)
 .rufblatt textarea { box-sizing: border-box; width: 100%; margin-top: 4px; padding: 6px 8px; font: 13px/1.4 'Cascadia Mono', Consolas, Menlo, monospace; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); resize: vertical; }
 .rufblatt td.fehler { color: var(--neon-yellow); } .rufblatt details { margin: 8px 0; } .rufblatt summary { cursor: pointer; color: var(--neon-cyan); }
 .livestatus { flex: none; padding: 3px 8px; border-top: 1px solid var(--g5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.livestatus b { padding: 0 6px; margin-right: 4px; color: #000; border-radius: 2px; } .livestatus b.s1 { background: var(--neon-cyan); } .livestatus b.s2 { background: #ff9d00; } .livestatus b.s3 { background: #ff3355; color: #fff; }
+.livestatus .wer { color: var(--neon-cyan); } .livestatus b { padding: 0 6px; margin-right: 4px; color: #000; border-radius: 2px; } .livestatus b.s1 { background: var(--neon-cyan); } .livestatus b.s2 { background: #ff9d00; } .livestatus b.s3 { background: #ff3355; color: #fff; }
 p.nichts { color: var(--matt); }
 ul.verhalten { list-style: none; padding: 0; margin: 4px 0; } ul.verhalten li { padding: 3px 6px; margin: 2px 0; border-left: 3px solid var(--neon-cyan); background: var(--flaeche); }
 ul.verhalten li.s2 { border-left-color: #ff9d00; } ul.verhalten li.s3 { border-left-color: #ff3355; }
