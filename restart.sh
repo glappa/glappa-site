@@ -506,7 +506,8 @@ $SUDO docker compose -f "$COMPOSE" down --remove-orphans || true
 # greifen. Also: bauen → unmittelbar davor freiraeumen → starten.
 if [ -n "$BUILD" ]; then
     say "rebuild image..."
-    $SUDO docker compose -f "$COMPOSE" build
+    # YTDLP_STAND: holt hoechstens einmal am Tag das neueste yt-dlp (Dockerfile)
+    $SUDO docker compose -f "$COMPOSE" build --build-arg YTDLP_STAND="$(date +%F)"
     # Gast-Image separat bauen — compose ueberspringt es (Profil), s.o.
     build_shell_guest_image
     # Egress-Proxy-Image separat bauen (steht wie der Gast nicht im Compose).

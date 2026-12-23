@@ -51,6 +51,16 @@ RUN mkdir -p /app/geoip && ( \
  && rm -f /tmp/geo.mmdb.gz \
  || echo "WARNUNG: GeoIP-Download fehlgeschlagen — /s/stats zeigt kein Land."
 
+# yt-dlp bei JEDEM Deploy auf den neuesten Stand. Die pip-Schicht oben kommt
+# aus dem Docker-Cache, solange sich requirements.txt nicht aendert - damit
+# blieb yt-dlp wochenlang alt, waehrend YouTube seine Seite umbaut.
+# restart.sh gibt das Tagesdatum mit: neuer Tag -> diese Zeile laeuft neu.
+# Ohne Netz bleibt einfach die Fassung von oben.
+ARG YTDLP_STAND=
+RUN echo "yt-dlp-Stand: ${YTDLP_STAND:-unbekannt}" \
+ && pip install --no-cache-dir --pre --upgrade "yt-dlp[default]" \
+ || echo "WARNUNG: yt-dlp liess sich nicht aktualisieren - die alte Fassung bleibt."
+
 # Code und statische Seiten in den Container (Build-Context = Projektroot,
 # .dockerignore-Datei hier drueber haelt _docker selbst draussen)
 COPY . /app/glappa-site/

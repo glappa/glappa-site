@@ -583,9 +583,27 @@ let fmt = 'mp3', quality = '1080p';
 let evtSrc = null;
 
 // ── Preview ──────────────────────────────────────────────────────
+// Die Vorschau gehoert immer zu genau einem Link (infoUrl). Frueher blieb sie
+// stehen, wenn der naechste Link scheiterte: Unter einem YouTube-Link hing
+// dann das alte Pinterest-Bild, und MP3/MP4 war nicht mehr waehlbar.
+let infoUrl = '', infoNr = 0;
+
+function clearInfo() {{
+  infoUrl = '';
+  infoNr++;                       // eine noch laufende Antwort gilt nicht mehr
+  document.getElementById('preview').classList.remove('show');
+  document.getElementById('thumb').removeAttribute('src');
+  document.getElementById('pTitle').textContent = '';
+  document.getElementById('pMeta').textContent  = '';
+  showKind('');
+}}
+
 async function fetchInfo() {{
   const url = document.getElementById('urlInput').value.trim();
   if (!url) return;
+  if (url !== infoUrl) clearInfo();
+  infoUrl = url;
+  const nr = ++infoNr;
   setSt('Fetching info…', '');
   try {{
     const r = await fetch('/info', {{
@@ -594,6 +612,7 @@ async function fetchInfo() {{
       body: JSON.stringify({{url}})
     }});
     const d = await r.json();
+    if (nr !== infoNr) return;    // inzwischen steht ein anderer Link im Feld
     if (!r.ok) {{ setSt(d.error || 'Error', 'err'); return; }}
     document.getElementById('thumb').src          = d.thumb;
     document.getElementById('pTitle').textContent = d.title;
@@ -602,7 +621,7 @@ async function fetchInfo() {{
     document.getElementById('preview').classList.add('show');
     showKind(d.kind || '');
     setSt('', '');
-  }} catch(e) {{ setSt('Network error: ' + e.message, 'err'); }}
+  }} catch(e) {{ if (nr === infoNr) setSt('Network error: ' + e.message, 'err'); }}
 }}
 
 function fmtDur(s) {{
@@ -639,6 +658,7 @@ async function startDownload() {{
   const url = document.getElementById('urlInput').value.trim();
   if (!url) {{ setSt('Please enter a URL.', 'err'); return; }}
 
+  if (url !== infoUrl) clearInfo();
   setSt('', '');
   document.getElementById('dlBtn').disabled = true;
   document.getElementById('bar').classList.remove('done');
@@ -708,6 +728,10 @@ document.addEventListener('DOMContentLoaded', () => {{
   const inp = document.getElementById('urlInput');
   inp.addEventListener('keydown', e => {{
     if (e.key === 'Enter') fetchInfo();
+  }});
+  // Anderer Link im Feld -> die alte Vorschau passt nicht mehr dazu.
+  inp.addEventListener('input', () => {{
+    if (infoUrl && inp.value.trim() !== infoUrl) {{ clearInfo(); setSt('', ''); }}
   }});
   // Auto-Preview, sobald ein Link eingefuegt wird (setTimeout, damit der
   // gepastete Wert bereits im Feld steht, wenn fetchInfo liest).
