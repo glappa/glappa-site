@@ -95,7 +95,7 @@ START_TIME = time.time()
 
 # ── Embedded HTML (Glappa Retro Style) ────────────────────────────
 # Basis-URL wird per Request bestimmt -> lokal zeigt's auf localhost:8099,
-# in Production auf https://glappa.de. Siehe _glappa_base() weiter unten.
+# in Production auf https://home.glappa.de. Siehe _glappa_base() weiter unten.
 INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -672,7 +672,7 @@ async function startDownload() {{
     const r = await fetch('/start', {{
       method: 'POST',
       headers: {{'Content-Type':'application/json'}},
-      body: JSON.stringify({{url, format: fmt, quality}})
+      body: JSON.stringify({{url, format: fmt, quality, warten: true}})
     }});
     const d = await r.json();
     if (!r.ok) {{ setSt(d.error || 'Error', 'err'); unlock(); return; }}
@@ -680,13 +680,18 @@ async function startDownload() {{
   }} catch(e) {{ setSt('Network error: ' + e.message, 'err'); unlock(); return; }}
 
   if (evtSrc) evtSrc.close();
-  evtSrc = new EventSource('/progress/' + jobId);
+  const src = evtSrc = new EventSource('/progress/' + jobId);
+  let wartet = false;             // steht das Video in der Warteschlange?
 
   evtSrc.addEventListener('progress', e => {{
     const d = JSON.parse(e.data);
     if (d.title) document.getElementById('progTitle').textContent = d.title;
     // note: Warte-Hinweis bei YouTubes Bot-Check ('' raeumt ihn wieder weg)
     if (d.note !== undefined) setSt(d.note, '');
+    if (d.wartet !== undefined && d.wartet !== wartet) {{
+      wartet = d.wartet;
+      document.getElementById('dlBtn').disabled = !wartet;   // beim Warten darf man einen anderen Link nehmen
+    }}
     setBar(d.percent||0, d.total||'', d.speed||'', d.eta||'');
   }});
 
@@ -710,7 +715,11 @@ async function startDownload() {{
     unlock();
   }});
 
-  evtSrc.onerror = () => {{ evtSrc.close(); setSt('Connection lost.', 'err'); unlock(); }};
+  evtSrc.onerror = () => {{
+    // Beim Warten verbindet sich der Browser nach einem Aussetzer selbst neu.
+    if (wartet && src.readyState !== EventSource.CLOSED) return;
+    src.close(); setSt('Connection lost.', 'err'); unlock();
+  }};
 }}
 
 function setBar(pct, size, speed, eta) {{
@@ -895,8 +904,12 @@ def _bot_error(msg: str) -> bool:
 
 # Was ein Besucher bei der Bot-Sperre liest. Der alte Text ("Setze
 # YT_COOKIE_BROWSER=...") war eine Notiz fuer den Admin und half niemandem.
-BOT_MSG = ('YouTube blockt den Server gerade (Bot-Check). Das geht meist nach '
-           'ein paar Minuten vorbei — bitte gleich nochmal versuchen.')
+BOT_MSG = ('YouTube blockt den Server gerade (Bot-Check). Das geht meist von '
+           'selbst vorbei, manchmal dauert es ein paar Stunden — bitte später '
+           'nochmal versuchen.')
+BOT_INFO_MSG = ('YouTube blockt den Server gerade (Bot-Check). Drück trotzdem auf '
+                'DOWNLOAD: Dein Video kommt in die Warteschlange und lädt von '
+                'selbst, sobald YouTube wieder antwortet.')
 
 # ── Bot-Check: kurz warten und nochmal ────────────────────────────
 # Der VPS steht in einem Rechenzentrum, und solchen IPs misstraut YouTube.
@@ -907,6 +920,81 @@ BOT_MSG = ('YouTube blockt den Server gerade (Bot-Check). Das geht meist nach '
 # mehr gehabt haette. Darum: Pausen zwischen den Versuchen (Sekunden).
 BOT_RETRY_WAITS  = (4, 10, 20)   # Download-Job (laeuft im Hintergrund)
 INFO_RETRY_WAITS = (2, 5)        # /info (der Besucher wartet direkt darauf)
+
+# ── Warteschlange fuer laengere Sperren ───────────────────────────
+# Am 2026-12-23 hielt die Sperre mal 30 Minuten, mal ueber anderthalb
+# Stunden (Log der Mail-Wache). Statt den Besucher wegzuschicken, bleibt sein
+# Video dann vorgemerkt und laedt, sobald YouTube wieder antwortet. Alle
+# Wartenden teilen sich EINEN Versuch pro WARTE_ABSTAND — so fragt der Server
+# waehrend einer Sperre seltener als frueher, nicht oefter.
+# Gewartet wird nur fuer Seiten, die das wollen ('warten' bei /start); die
+# Mail-Wache schickt es nicht und bekommt weiter sofort Bescheid.
+WARTE_ABSTAND = int(os.environ.get('YT_WARTE_ABSTAND', 300))    # Sekunden zwischen zwei Versuchen
+WARTE_MAX     = int(os.environ.get('YT_WARTE_MAX', 4 * 3600))   # danach gibt ein Job auf
+WARTE_JOBS    = 20               # mehr Wartende auf einmal nicht
+WARTE_OHNE    = 120              # Seite so lange zu -> niemand wartet mehr
+_SPERRE       = {'seit': 0.0, 'naechster': 0.0, 'wartende': 0}
+_SPERRE_LOCK  = threading.Lock()
+
+
+class _NiemandDa(Exception):
+    """Die Seite, fuer die ein Job wartet, ist geschlossen."""
+
+
+def _sperre_merken() -> None:
+    with _SPERRE_LOCK:
+        now = time.time()
+        if not _SPERRE['seit']:
+            _SPERRE['seit'] = now
+            print('[yt] Sperre erkannt, Downloads kommen in die Warteschlange', flush=True)
+        _SPERRE['naechster'] = now + WARTE_ABSTAND
+
+
+def _sperre_weg() -> None:
+    with _SPERRE_LOCK:
+        if _SPERRE['seit']:
+            print(f'[yt] Sperre vorbei nach {(time.time() - _SPERRE["seit"]) / 60:.0f} min', flush=True)
+        _SPERRE['seit'] = _SPERRE['naechster'] = 0.0
+
+
+def _sperre_rest(buchen: bool = False) -> float:
+    """Sekunden bis zum naechsten erlaubten Versuch, 0 = jetzt. Mit buchen=True
+    gehoert der freie Versuch dem Aufrufer, alle anderen warten weiter."""
+    with _SPERRE_LOCK:
+        if not _SPERRE['seit']:
+            return 0.0
+        rest = _SPERRE['naechster'] - time.time()
+        if rest > 0:
+            return rest
+        if buchen:
+            _SPERRE['naechster'] = time.time() + WARTE_ABSTAND
+        return 0.0
+
+
+def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float) -> bool:
+    """Haelt einen Job in der Warteschlange. True = jetzt darf er fragen,
+    False = zu lange gewartet. Ist die Seite zu, kommt _NiemandDa."""
+    while True:
+        rest = _sperre_rest(buchen=True)
+        if rest <= 0:
+            return True
+        now = time.time()
+        if now > bis:
+            return False
+        with JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job:
+                job['born'] = now       # wartende Jobs nicht als abgelaufen wegraeumen
+            weg = not job or (not job['hoerer'] and now - job['weg'] > WARTE_OHNE)
+        if weg:
+            raise _NiemandDa()
+        wann = f'{int(rest // 60) + 1} min' if rest > 60 else f'{int(rest) + 1} s'
+        q.put({'type':'progress','percent':0,'title':'','total':'','speed':'','eta':'',
+               'wartet': True,
+               'note': 'YouTube blockt den Server gerade. Dein Video steht in der '
+                       'Warteschlange und lädt von selbst, sobald es wieder geht '
+                       f'(nächster Versuch in {wann}). Lass diese Seite einfach offen.'})
+        time.sleep(min(rest, 20))
 
 # ── Rohdaten aus /info fuer /start aufheben ───────────────────────
 # Die Seite fragt erst /info (Vorschau), dann /start. Bisher holte /start
@@ -1066,9 +1154,11 @@ def _glappa_base() -> str:
     """
     Basis-URL fuer Assets + Nav-Links, abhaengig vom Request-Host:
       localhost / 127.0.0.1 / 192.168.x / 10.x / 172.x -> http://<host>:8099
-      sonst                                            -> https://glappa.de
+      sonst                                            -> https://home.glappa.de
     So zeigt der Downloader im lokalen Setup auf die lokale Static-Seite,
     in Production aber auf die echte Domain - automatisch, ohne env-Var.
+    Nicht mehr https://glappa.de: das leitet jede Unterseite nur noch auf die
+    Startseite von home.glappa.de um, /terminal.html kam also nie an.
     Override via env GLAPPA_BASE_URL moeglich.
     """
     forced = os.environ.get('GLAPPA_BASE_URL', '').strip()
@@ -1077,29 +1167,21 @@ def _glappa_base() -> str:
     try:
         host = request.host.lower()
     except RuntimeError:
-        return 'https://glappa.de'
+        return 'https://home.glappa.de'
     bare = host.split(':', 1)[0]
     if (bare in ('localhost', '127.0.0.1')
             or bare.startswith(('192.168.', '10.'))
             or (bare.startswith('172.') and 16 <= int(bare.split('.')[1] or 0) <= 31)):
         return f'http://{bare}:8099'
-    return 'https://glappa.de'
+    return 'https://home.glappa.de'
 
 
 def _home_url(glappa_base: str) -> str:
-    """
-    Die URL der Home-Seite (Heat-Death-Countdown).
-    Lokal: liegt auf dem Static-Server unter /home/index.html.
-    Production: home.glappa.de ist eine eigene Subdomain.
-    """
-    if glappa_base.startswith(('http://localhost', 'http://127.', 'http://192.168.', 'http://10.', 'http://172.')):
-        return f'{glappa_base}/home/index.html'
-    return 'https://home.glappa.de'
+    """Die Home-Seite (Heat-Death-Countdown). Die Wurzel von home.glappa.de ist die Hauptseite."""
+    return f'{glappa_base}/home/index.html'
 
 def _tunes_url(glappa_base: str) -> str:
-    if glappa_base.startswith(('http://localhost', 'http://127.', 'http://192.168.', 'http://10.', 'http://172.')):
-        return f'{glappa_base}/home/tunes.html'
-    return 'https://home.glappa.de/home/tunes.html'
+    return f'{glappa_base}/home/tunes.html'
 
 
 # ── Routes ────────────────────────────────────────────────────────
@@ -1184,6 +1266,9 @@ def info():
     url = _clean_url(url)
     # noplaylist: zusaetzliche Sicherheit falls die URL die Bereinigung umgeht
     opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **_yt_cookie_opts()}
+    # Bekannte Sperre: nicht noch dazwischenfragen, der Download-Knopf stellt an.
+    if _sperre_rest() > 0:
+        return jsonify({'error': BOT_INFO_MSG}), 503
     for versuch in range(len(INFO_RETRY_WAITS) + 1):
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -1196,8 +1281,10 @@ def info():
                 time.sleep(INFO_RETRY_WAITS[versuch])
                 continue
             if _bot_error(msg):
-                return jsonify({'error': BOT_MSG}), 503
+                _sperre_merken()
+                return jsonify({'error': BOT_INFO_MSG}), 503
             return jsonify({'error': msg}), 500
+    _sperre_weg()
     _info_cache_put(url, data)
     return jsonify({
         'title':    data.get('title') or '',
@@ -1213,6 +1300,7 @@ def start():
     url     = (data.get('url') or '').strip()
     fmt     = data.get('format', 'mp3').lower()
     quality = data.get('quality', '1080p')
+    warten  = data.get('warten') is True
 
     if not url:
         return jsonify({'error': 'No URL provided.'}), 400
@@ -1230,9 +1318,11 @@ def start():
     with JOBS_LOCK:
         _prune_jobs()
         JOBS[job_id] = {'queue': q, 'file_id': file_id, 'filename': None,
-                        'born': time.time()}
+                        'born': time.time(), 'strom': 0, 'hoerer': 0,
+                        'weg': time.time()}
 
     def run():
+        angestellt = False              # zaehlt dieser Job in _SPERRE['wartende']?
         try:
             # Pinterest: Bilder und GIFs holt die App selbst. Ist der Pin ein
             # Video, meldet _pin_job False und es geht unveraendert weiter.
@@ -1316,17 +1406,38 @@ def start():
             meta       = _info_cache_take(url)
             title      = None
             hinweis_an = False
-            for versuch in range(len(BOT_RETRY_WAITS) + 1):
+            versuch    = 0
+            warte_bis  = time.time() + WARTE_MAX
+
+            def anstellen() -> bool:
+                """In die Warteschlange; True, sobald wieder gefragt werden darf."""
+                nonlocal angestellt
+                if not angestellt:
+                    with _SPERRE_LOCK:
+                        if _SPERRE['wartende'] >= WARTE_JOBS:
+                            return False
+                        _SPERRE['wartende'] += 1
+                    angestellt = True
+                    print(f'[yt] In der Warteschlange: {url}', flush=True)
+                return _warte_auf_youtube(job_id, q, warte_bis)
+
+            # Sperre schon bekannt und keine Rohdaten da: gleich anstellen.
+            if warten and meta is None and _SPERRE['seit']:
+                hinweis_an = True
+                if not anstellen():
+                    raise RuntimeError('not a bot')
+            while True:
                 try:
                     with yt_dlp.YoutubeDL(opts) as ydl:
                         if meta is None:
                             meta = ydl.extract_info(url, download=False, process=False)
+                            _sperre_weg()
                         if title is None or hinweis_an:
                             raw_title = meta.get('title') or url
                             title     = safe_title(raw_title)
                             # note '' raeumt einen Warte-Hinweis wieder weg
                             q.put({'type':'progress','percent':0,'title':raw_title,
-                                   'total':'','speed':'','eta':'','note':''})
+                                   'total':'','speed':'','eta':'','note':'','wartet':False})
                             hinweis_an = False
                         ydl.process_ie_result(meta, download=True)
                     break
@@ -1334,18 +1445,25 @@ def start():
                     # Rohdaten nicht wiederverwenden: der naechste Versuch
                     # holt sie frisch (process_ie_result hat sie veraendert).
                     meta = None
-                    if not _bot_error(str(e)) or versuch >= len(BOT_RETRY_WAITS):
+                    if not _bot_error(str(e)):
                         raise
-                    pause = BOT_RETRY_WAITS[versuch]
-                    print(f'[yt] Bot-Check beim Download, Versuch {versuch + 1}/'
-                          f'{len(BOT_RETRY_WAITS) + 1}, neuer Anlauf in {pause} s: {url}',
-                          flush=True)
-                    q.put({'type':'progress','percent':0,'title':'',
-                           'total':'','speed':'','eta':'',
-                           'note': f'YouTube bremst gerade — neuer Versuch '
-                                   f'{versuch + 2}/{len(BOT_RETRY_WAITS) + 1} in {pause} s …'})
                     hinweis_an = True
-                    time.sleep(pause)
+                    # Erst ein paar schnelle Anlaeufe, bei bekannter Sperre keine.
+                    if not angestellt and versuch < len(BOT_RETRY_WAITS):
+                        pause = BOT_RETRY_WAITS[versuch]
+                        versuch += 1
+                        print(f'[yt] Bot-Check beim Download, Versuch {versuch}/'
+                              f'{len(BOT_RETRY_WAITS) + 1}, neuer Anlauf in {pause} s: {url}',
+                              flush=True)
+                        q.put({'type':'progress','percent':0,'title':'',
+                               'total':'','speed':'','eta':'',
+                               'note': f'YouTube bremst gerade — neuer Versuch '
+                                       f'{versuch + 1}/{len(BOT_RETRY_WAITS) + 1} in {pause} s …'})
+                        time.sleep(pause)
+                        continue
+                    _sperre_merken()
+                    if not warten or not anstellen():
+                        raise
 
             # Output finden (Extension haengt vom Postprocessor / merge ab)
             out_path = os.path.join(DOWNLOAD_DIR, f'{file_id}.{target_ext}')
@@ -1363,6 +1481,8 @@ def start():
             size_str = sizeof_fmt(os.path.getsize(out_path))
             q.put({'type':'done','file_id':file_id,'filename':filename,'total':size_str})
 
+        except _NiemandDa:
+            print(f'[yt] Seite geschlossen, nicht mehr in der Warteschlange: {url}', flush=True)
         except Exception as e:
             msg = str(e)
             # Den echten Grund IMMER ins Container-Log — auf der Seite steht
@@ -1371,6 +1491,10 @@ def start():
             if _bot_error(msg):
                 msg = BOT_MSG
             q.put({'type':'done','error':msg})
+        finally:
+            if angestellt:
+                with _SPERRE_LOCK:
+                    _SPERRE['wartende'] -= 1
 
     threading.Thread(target=run, daemon=True).start()
     return jsonify({'job_id': job_id})
@@ -1386,6 +1510,20 @@ def progress(job_id: str):
         return 'Job not found', 404
 
     q = job['queue']
+    with JOBS_LOCK:
+        job['strom'] += 1
+        nr = job['strom']
+
+    def hoeren():
+        # Mitzaehlen, ob noch jemand zuschaut: ohne Seite kein Warten.
+        with JOBS_LOCK:
+            job['hoerer'] += 1
+        try:
+            yield from stream()
+        finally:
+            with JOBS_LOCK:
+                job['hoerer'] -= 1
+                job['weg'] = time.time()
 
     def stream():
         # Jeder offene Stream ist ein eigener Thread im Werkzeug-Server.
@@ -1400,6 +1538,11 @@ def progress(job_id: str):
         while True:
             try:
                 msg = q.get(timeout=60)
+                if job['strom'] != nr:
+                    # Die Seite hat sich inzwischen neu verbunden: Nachricht
+                    # zurueck in die Schlange, der neue Strom liefert sie aus.
+                    q.put(msg)
+                    break
             except queue.Empty:
                 idle += 1
                 if idle > 30:
@@ -1417,7 +1560,7 @@ def progress(job_id: str):
                 yield f"event: done\ndata: {json.dumps(msg)}\n\n"
                 break
 
-    return Response(stream(), mimetype='text/event-stream',
+    return Response(hoeren(), mimetype='text/event-stream',
                     headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
@@ -2252,7 +2395,7 @@ _SHORT_404_HTML = (
     'text-align:center;padding-top:18vh">'
     '<h1>404 — Kurzlink unbekannt</h1>'
     '<p>Diesen Code kennt der GLAPPA-Kuerzer nicht (mehr).</p>'
-    '<p><a style="color:#0ff" href="https://glappa.de/werkzeuge.html">'
+    '<p><a style="color:#0ff" href="https://home.glappa.de/home/werkzeuge.html">'
     '&larr; zurueck zu den Werkzeugen</a></p></body></html>'
 )
 
