@@ -1,5 +1,6 @@
 # _docker selbst nicht ins Image kopieren - Dockerfile holt sich nur was es braucht
 _docker/cookies/
+cookies/*.txt
 _docker/__pycache__/
 _docker/*.log
 

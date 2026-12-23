@@ -19,10 +19,15 @@ als Netscape-Format-Datei hier drin.
 Speicher die heruntergeladene Datei als:
 
 ```
-glappa-site/cookies/youtube.txt
+glappa-site/_docker/cookies/youtube.txt     (VPS, _docker/docker-compose.vps.yml)
+glappa-site/cookies/youtube.txt             (nur lokal, docker-compose.yml)
 ```
 
-(genau dieser Dateiname, sonst greifts nicht).
+(genau dieser Dateiname, sonst greifts nicht). Auf dem VPS nur in `_docker/cookies/`:
+Den anderen Ordner liest der Container dort gar nicht. Danach `chmod 600` auf die Datei.
+
+Am besten ein eigenes Zweitkonto nehmen: YouTube kann Konten sperren, ueber die
+viel heruntergeladen wird.
 
 ### 4) Container neu starten
 

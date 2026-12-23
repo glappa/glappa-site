@@ -109,11 +109,13 @@ fi
 ok "Port $PORT ist frei."
 
 # ── 5) cookies/-Ordner pruefen ──────────────────────────────────────
-mkdir -p cookies
-if [ ! -s cookies/youtube.txt ]; then
-    warn "cookies/youtube.txt fehlt oder ist leer."
+# Der VPS-Container liest _docker/cookies/ (docker-compose.vps.yml), nicht cookies/.
+COOKIE_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/_docker/cookies"
+mkdir -p "$COOKIE_DIR"
+if [ ! -s "$COOKIE_DIR/youtube.txt" ]; then
+    warn "$COOKIE_DIR/youtube.txt fehlt oder ist leer."
     warn "Manche YouTube-Videos werden Bot-Check werfen bis du sie hochlaedst:"
-    warn "  scp dein/cookies.txt ${USER}@$(hostname -I | awk '{print $1}'):${PROJECT}/cookies/youtube.txt"
+    warn "  scp dein/cookies.txt ${USER}@$(hostname -I | awk '{print $1}'):${COOKIE_DIR}/youtube.txt"
 fi
 
 # ── 6) Container bauen + starten ────────────────────────────────────
