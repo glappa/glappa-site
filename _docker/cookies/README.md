@@ -1,53 +1,43 @@
-# YouTube-Cookies fuer yt-dlp
+# YouTube-Cookies fuer den Downloader (Server)
 
-Damit der Downloader im Container Videos laden kann, die YouTube als
-"Bot-Verdacht" markiert hat, brauchst du **deine eingeloggten YouTube-Cookies**
-als Netscape-Format-Datei hier drin.
+YouTube blockt manchmal die Adresse des Servers ("Bot-Check"). Dann warten die
+Videos in der Warteschlange. Mit den Cookies eines angemeldeten Kontos fragt der
+Server als dieses Konto an. Das hilft oft, versprechen kann es niemand.
 
-## So gehts (einmalig, ~1 Minute)
+**Nur ein eigenes Zweitkonto nehmen, nie das Hauptkonto.** YouTube kann Konten,
+ueber die heruntergeladen wird, voruebergehend oder ganz sperren.
 
-### 1) Firefox-Extension installieren
-[**Get cookies.txt LOCALLY**](https://addons.mozilla.org/de/firefox/addon/cookies-txt/) — Open-Source, liest nur lokal, schickt nichts irgendwohin.
+## Einmal einrichten
 
-### 2) Cookies exportieren
-1. Geh in Firefox auf <https://www.youtube.com> und **logge dich ein**.
-2. Klick auf das Extension-Icon (Keks-Symbol oben rechts).
-3. Wähle **"Current Site"** → es wird `youtube.com_cookies.txt` heruntergeladen.
+1. In Firefox die Erweiterung [cookies.txt](https://addons.mozilla.org/firefox/addon/cookies-txt/)
+   installieren und ihr "In privaten Fenstern ausfuehren" erlauben.
+2. Ein **privates Fenster** oeffnen und auf youtube.com mit dem Zweitkonto anmelden.
+3. Im **selben Tab** <https://www.youtube.com/robots.txt> oeffnen. Kein anderer
+   privater Tab darf offen sein.
+4. Mit der Erweiterung die Cookies dieser Seite speichern ("Current Site").
+5. Das private Fenster schliessen. **Nicht abmelden**, sonst gelten die Cookies nicht mehr.
+6. Die Datei in `youtube.txt` umbenennen und auf den Server legen, zum Beispiel per
+   Ziehen in die Dateiliste von MobaXterm:
 
-### 3) Datei hier reinlegen + umbenennen
+   ```
+   ~/glappa-site/_docker/cookies/youtube.txt
+   ```
 
-Speicher die heruntergeladene Datei als:
+   Danach im Server-Terminal: `chmod 600 ~/glappa-site/_docker/cookies/youtube.txt`
 
-```
-glappa-site/_docker/cookies/youtube.txt     (VPS, _docker/docker-compose.vps.yml)
-glappa-site/cookies/youtube.txt             (nur lokal, docker-compose.yml)
-```
+Ein Neustart ist nicht noetig, der naechste Download liest die Datei schon.
 
-(genau dieser Dateiname, sonst greifts nicht). Auf dem VPS nur in `_docker/cookies/`:
-Den anderen Ordner liest der Container dort gar nicht. Danach `chmod 600` auf die Datei.
+Warum das private Fenster: In einem normalen, offenen YouTube-Tab tauscht YouTube
+die Cookies laufend aus. Die gespeicherten sind dann nach kurzer Zeit ungueltig.
 
-Am besten ein eigenes Zweitkonto nehmen: YouTube kann Konten sperren, ueber die
-viel heruntergeladen wird.
+## Wenn es nicht (mehr) geht
 
-### 4) Container neu starten
+- Schritte 2 bis 6 wiederholen, die Cookies laufen irgendwann ab.
+- Steht im Log "keine YouTube-Cookies im Netscape-Format", ist es die falsche
+  Datei (zum Beispiel JSON). Der Downloader laeuft dann ohne Cookies weiter.
+- Zurueck auf ohne Cookies: die Datei loeschen.
 
-In WSL:
+## Privat
 
-```bash
-cd ~/glappa-site
-docker compose restart    # oder: docker compose up -d
-```
-
-Done. Klick im Downloader auf "Preview" — sollte jetzt durchkommen, auch fuer
-Bot-flagged Videos.
-
-## Was wenn die Cookies ablaufen?
-
-YouTube-Session-Cookies halten ein paar Wochen bis Monate. Wenn der Bot-Error
-wiederkommt, einfach Schritt 2-3 wiederholen.
-
-## Privacy
-
-- Die Datei landet **nur im Container** und **nur lesbar (`:ro`)**.
-- Sie wird **nicht ins Git-Repo committed** (siehe `.gitignore`).
-- Sie enthaelt deine YouTube-Session — **nicht teilen, nicht hochladen**.
+Die Datei ist so viel wert wie ein Passwort: nicht teilen, nicht hochladen.
+`.gitignore` haelt sie aus dem Repo, und der Webserver gibt sie nicht heraus.

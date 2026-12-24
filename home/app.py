@@ -1,6 +1,6 @@
 from flask import Flask, Response, request, send_file, jsonify, send_from_directory
 from werkzeug.exceptions import HTTPException
-import os, re, ssl, sys, json, uuid, threading, queue, time, glob, subprocess, zipfile
+import os, re, ssl, sys, json, uuid, threading, time, glob, subprocess, zipfile
 
 # Repo-Wurzel (glappa-site/) — eine Ebene ueber home/. Von hier serviert die
 # App ihre eigenen Assets (img, coursor) same-origin, damit der Downloader nicht
@@ -78,7 +78,39 @@ except (OSError, PermissionError):
 
 Downloader = Flask(__name__)
 
-# job_id → { queue, file_id, filename, born }
+class _Meldungen:
+    """Der neueste Stand eines Downloads. Frueher lagen die Meldungen in einer
+    Schlange, und wer sie abholte, hatte sie allein: Neu laden oder ein zweiter
+    Tab verlor den Rest. Jetzt sieht jede Seite, die zuhoert, den Stand."""
+
+    def __init__(self):
+        self._c     = threading.Condition()
+        self._nr    = 0
+        self._zeit  = 0.0
+        self._stand = {}
+
+    def put(self, msg: dict) -> None:
+        with self._c:
+            alt = self._stand
+            neu = {**alt, **msg, 'title': msg.get('title') or alt.get('title', '')}
+            if 'note' in msg and 'naechster' not in msg:
+                neu.pop('naechster', None)          # der Countdown ist vorbei
+            self._stand, self._zeit = neu, time.time()
+            self._nr += 1
+            self._c.notify_all()
+
+    def warte(self, nr: int, timeout: float):
+        """Wartet auf etwas Neueres als nr. Gibt (nummer, stand oder None)."""
+        with self._c:
+            if not self._c.wait_for(lambda: self._nr != nr, timeout):
+                return nr, None
+            stand = dict(self._stand)
+            if stand.get('naechster'):
+                stand['naechster'] = max(1, round(stand['naechster'] - (time.time() - self._zeit)))
+            return self._nr, stand
+
+
+# job_id → { queue: _Meldungen, file_id, filename, born, bis, abbruch }
 JOBS: dict = {}
 JOBS_LOCK = threading.Lock()
 
@@ -416,11 +448,19 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   #queueBox .q-wann {{ text-align: center; color: var(--neon-cyan); font-size: 0.95rem; }}
   #queueBox .q-text {{ margin-top: 10px; font-size: 0.9rem; color: #fff; }}
   #queueBox .q-mehr {{ margin-top: 6px; font-size: 0.8rem; color: #bbb; }}
+  #queueBox button {{
+    display: block; margin: 12px auto 0; padding: 6px 14px; cursor: pointer;
+    background: #111; color: #ccc; border: 2px outset var(--border);
+    font-family: inherit; font-size: 0.85rem;
+  }}
+  #dateiLink {{ display: none; margin-top: 8px; font-weight: bold; }}
+  #dateiLink.show {{ display: inline-block; }}
   #progressBox.wartet .track, #progressBox.wartet .prog-meta {{ display: none; }}
 
   /* Status */
   #status {{ margin-top: 12px; font-size: 0.85rem; min-height: 1.1rem; color: #ccc; }}
   #status.err {{ color: var(--neon-pink); text-shadow: 0 0 6px var(--neon-pink); }}
+  #status.warte {{ color: var(--neon-yellow); }}
   #status.ok  {{ color: var(--neon-green); text-shadow: 0 0 6px var(--neon-green); }}
 
   /* ---------- Footer ---------- */
@@ -548,12 +588,14 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="q-kopf">&#9733; IN DER WARTESCHLANGE &#9733;</div>
       <div class="q-zeit" id="qZeit" role="timer"></div>
       <div class="q-wann" id="qWann"></div>
-      <div class="q-text">YouTube blockt den Server gerade (Bot-Check). Dein Video l&auml;dt von selbst,
-        sobald es wieder geht. Lass diese Seite einfach offen.</div>
+      <div class="q-text">YouTube blockt den Server gerade. Dein Video l&auml;dt von selbst, sobald es wieder geht.
+        Du kannst die Seite auch zumachen und sp&auml;ter wiederkommen, dann geht es hier weiter.</div>
       <div class="q-mehr" id="qMehr"></div>
+      <button type="button" onclick="nichtWarten()">Nicht mehr warten</button>
     </div>
 
     <div id="status" role="status"></div>
+    <a id="dateiLink" href="#">Nichts passiert? Hier speichern.</a>
     <div id="tunesHint" style="display:none;margin-top:14px;text-align:center">
       <a id="tunesLink" href="#" target="_blank" style="
         display:inline-block;padding:10px 22px;
@@ -629,13 +671,47 @@ function clearInfo() {{
   showKind('');
 }}
 
+// Links ohne https:// davor gehen auch.
+function linkImFeld() {{
+  const v = document.getElementById('urlInput').value.trim();
+  return v && !/^https?:/i.test(v) && /^[\w-]+(\.[\w-]+)+\//.test(v) ? 'https://' + v : v;
+}}
+
+function zeigeVorschau(titel, bild, zeile) {{
+  document.getElementById('thumb').src          = bild;
+  document.getElementById('pTitle').textContent = titel;
+  document.getElementById('pMeta').textContent  = zeile;
+  document.getElementById('preview').classList.add('show');
+}}
+
+// Titel und Bild gibt YouTube jeder Webseite direkt (oEmbed). Das geht sofort
+// und auch dann, wenn YouTube den Server gerade blockt.
+async function schnelleVorschau(url, nr) {{
+  if (!/^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(url)) return;
+  try {{
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url),
+                          {{credentials: 'omit', referrerPolicy: 'no-referrer'}});
+    if (!r.ok) return;
+    const d = await r.json();
+    if (nr === infoNr && !document.getElementById('preview').classList.contains('show'))
+      zeigeVorschau(d.title || '', d.thumbnail_url || '', d.author_name || '');
+  }} catch(e) {{}}
+}}
+
+// Wer schon auf DOWNLOAD gedrueckt hat, sieht dort den Stand des Downloads.
+// Die spaete Antwort auf die Vorschau darf ihn nicht ueberschreiben.
+function infoSt(msg, cls) {{
+  if (!lauf && !document.getElementById('dlBtn').disabled) setSt(msg, cls);
+}}
+
 async function fetchInfo() {{
-  const url = document.getElementById('urlInput').value.trim();
+  const url = linkImFeld();
   if (!url) return;
   if (url !== infoUrl) clearInfo();
   infoUrl = url;
   const nr = ++infoNr;
-  setSt('Video wird gesucht …', '');
+  infoSt('Video wird gesucht …', '');
+  schnelleVorschau(url, nr);
   try {{
     const r = await fetch('/info', {{
       method: 'POST',
@@ -644,15 +720,11 @@ async function fetchInfo() {{
     }});
     const d = await r.json();
     if (nr !== infoNr) return;    // inzwischen steht ein anderer Link im Feld
-    if (!r.ok) {{ setSt(d.error || 'Das hat nicht geklappt.', 'err'); return; }}
-    document.getElementById('thumb').src          = d.thumb;
-    document.getElementById('pTitle').textContent = d.title;
-    document.getElementById('pMeta').textContent  =
-      (d.duration ? fmtDur(d.duration) + ' · ' : '') + (d.channel || '');
-    document.getElementById('preview').classList.add('show');
+    if (!r.ok) {{ infoSt(d.error || 'Das hat nicht geklappt.', r.status === 503 ? 'warte' : 'err'); return; }}
+    zeigeVorschau(d.title, d.thumb, (d.duration ? fmtDur(d.duration) + ' · ' : '') + (d.channel || ''));
     showKind(d.kind || '');
-    setSt('', '');
-  }} catch(e) {{ if (nr === infoNr) setSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); }}
+    infoSt('', '');
+  }} catch(e) {{ if (nr === infoNr) infoSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); }}
 }}
 
 function fmtDur(s) {{
@@ -726,39 +798,70 @@ function warteEnde() {{
 }}
 
 // ── Download ─────────────────────────────────────────────────────
-async function startDownload() {{
-  const url = document.getElementById('urlInput').value.trim();
-  if (!url) {{ setSt('Erst einen Link einfügen.', 'err'); return; }}
+// Der laufende Download steht im Speicher des Browsers. Neu laden oder die
+// Seite zumachen bricht nichts ab: beim naechsten Besuch geht es hier weiter.
+const MERK = 'ytdl';
+let lauf = null;                  // {{id, url, fmt, quality, titel, seit, wartet}}
 
+function gemerkt() {{
+  try {{ return JSON.parse(localStorage.getItem(MERK)) || null; }} catch(e) {{ return null; }}
+}}
+function merke(a) {{
+  try {{ a ? localStorage.setItem(MERK, JSON.stringify(a)) : localStorage.removeItem(MERK); }} catch(e) {{}}
+}}
+
+function startDownload() {{
+  const url = linkImFeld();
+  if (!url) {{ setSt('Erst einen Link einfügen.', 'err'); return; }}
   if (url !== infoUrl) clearInfo();
+  stelleAn({{url, fmt, quality, titel: document.getElementById('pTitle').textContent, seit: Date.now()}});
+}}
+
+function nichtWarten() {{
+  if (evtSrc) evtSrc.close();
+  if (lauf) fetch('/cancel/' + lauf.id, {{method: 'POST'}}).catch(() => {{}});
+  merke(lauf = null);
+  warteEnde(); unlock();
+  document.getElementById('progressBox').classList.remove('show');
+  setSt('', '');
+}}
+
+function zeigeLauf(a) {{
   setSt('', '');
   warteEnde();
-  if (evtSrc) evtSrc.close();     // ein wartendes Video macht dem neuen Platz
+  document.getElementById('dateiLink').classList.remove('show');
   document.getElementById('dlBtn').disabled = true;
   document.getElementById('bar').classList.remove('done');
   setBar(0,'','','');
-  document.getElementById('progTitle').textContent =
-    document.getElementById('pTitle').textContent || url;
+  document.getElementById('progTitle').textContent = a.titel || a.url;
   document.getElementById('progressBox').classList.add('show');
+}}
 
-  let jobId;
+async function stelleAn(a) {{
+  const alt = lauf && lauf.id;
+  if (evtSrc) evtSrc.close();     // ein wartendes Video macht dem neuen Platz
+  zeigeLauf(a);
   try {{
     const r = await fetch('/start', {{
       method: 'POST',
       headers: {{'Content-Type':'application/json'}},
-      body: JSON.stringify({{url, format: fmt, quality, warten: true}})
+      body: JSON.stringify({{url: a.url, format: a.fmt, quality: a.quality, warten: true, ersetzt: alt || undefined}})
     }});
     const d = await r.json();
-    if (!r.ok) {{ setSt(d.error || 'Das hat nicht geklappt.', 'err'); unlock(); return; }}
-    jobId = d.job_id;
+    if (!r.ok) {{ merke(lauf = null); setSt(d.error || 'Das hat nicht geklappt.', 'err'); unlock(); return; }}
+    a.id = d.job_id;
   }} catch(e) {{ setSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); unlock(); return; }}
+  merke(lauf = a);
+  hoere(a);
+}}
 
-  const src = evtSrc = new EventSource('/progress/' + jobId);
+function hoere(a) {{
+  const src = evtSrc = new EventSource('/progress/' + a.id);
   let wartet = false;             // steht das Video in der Warteschlange?
 
   evtSrc.addEventListener('progress', e => {{
     const d = JSON.parse(e.data);
-    if (d.title) document.getElementById('progTitle').textContent = d.title;
+    if (d.title) document.getElementById('progTitle').textContent = a.titel = d.title;
     // Beim Warten steht alles im Kasten, sonst zeigt note den kurzen Hinweis
     // ("neuer Versuch in 4 s"); '' raeumt ihn wieder weg.
     if (d.wartet && d.naechster !== undefined) {{ zeigeWarte(d); setSt('', ''); }}
@@ -769,6 +872,8 @@ async function startDownload() {{
     if (d.wartet !== undefined && d.wartet !== wartet) {{
       wartet = d.wartet;
       document.getElementById('dlBtn').disabled = !wartet;   // beim Warten darf man einen anderen Link nehmen
+      a.wartet = wartet;
+      if ((gemerkt() || {{}}).id === a.id) merke(a);
     }}
     setBar(d.percent||0, d.total||'', d.speed||'', d.eta||'');
   }});
@@ -777,13 +882,18 @@ async function startDownload() {{
     const d = JSON.parse(e.data);
     src.close();
     warteEnde();
+    // In zwei Tabs offen? Dann laedt nur der erste die Datei herunter.
+    const zuerst = (gemerkt() || {{}}).id === a.id;
+    if (zuerst) merke(null);
+    lauf = null;
     if (d.error) {{ setSt(d.error, 'err'); unlock(); return; }}
     setBar(100, d.total||'', '', '');
     document.getElementById('bar').classList.add('done');
-    setSt('✓ Fertig! Download startet…', 'ok');
-    const a = document.createElement('a');
-    a.href = '/file/' + d.file_id; a.download = d.filename;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setSt(zuerst ? '✓ Fertig! Download startet…' : '✓ Fertig!', 'ok');
+    const datei = document.getElementById('dateiLink');
+    datei.href = '/file/' + d.file_id; datei.download = d.filename;
+    datei.classList.add('show');
+    if (zuerst) datei.click();
     // Tunes-Link nur, wenn wirklich eine MP3 herauskam: ein Pinterest-Bild
     // kommt als .jpg an, da passt der Hinweis nicht.
     if ((d.filename || '').toLowerCase().endsWith('.mp3')) {{
@@ -795,13 +905,20 @@ async function startDownload() {{
   }});
 
   evtSrc.onerror = () => {{
-    // Beim Warten verbindet sich der Browser nach einem Aussetzer selbst neu.
-    if (wartet && src.readyState !== EventSource.CLOSED) return;
-    const war = wartet;
-    src.close(); warteEnde(); unlock();
-    setSt('Verbindung zum Server verloren. Drück nochmal auf DOWNLOAD'
-          + (war ? ', dann steht dein Video wieder in der Warteschlange.' : '.'), 'err');
+    if (src.readyState !== EventSource.CLOSED) return;   // der Browser verbindet sich selbst neu
+    // Auch beim Neuladen und Zumachen kommt hier ein Abbruch an. Darum erst
+    // eine Sekunde spaeter handeln: Dann ist eine verlassene Seite weg.
+    setTimeout(() => {{ if (lauf === a) verloren(a); }}, 1000);
   }};
+}}
+
+function verloren(a) {{
+  warteEnde();
+  // Der Server kennt den Download nicht mehr (Neustart oder laenger her).
+  // Wer gewartet hat, wird von selbst wieder angestellt.
+  if (a.wartet && !a.nochmal) {{ lauf = null; stelleAn({{...a, id: '', nochmal: true}}); return; }}
+  merke(lauf = null); unlock();
+  setSt('Der Download wurde unterbrochen. Drück nochmal auf DOWNLOAD.', 'err');
 }}
 
 function setBar(pct, size, speed, eta) {{
@@ -814,15 +931,30 @@ function setBar(pct, size, speed, eta) {{
 function setSt(msg, cls) {{ const e = document.getElementById('status'); e.textContent=msg; e.className=cls; }}
 function unlock() {{ document.getElementById('dlBtn').disabled = false; }}
 
+// Beim Oeffnen der Seite: Lief hier noch ein Download? Dann weitermachen.
+function weiter() {{
+  const a = gemerkt();
+  if (!a || !a.id || !a.url || Date.now() - a.seit > 12 * 3600e3) {{ merke(null); return; }}
+  document.getElementById('urlInput').value = infoUrl = a.url;
+  const f = document.querySelector('[data-fmt="' + a.fmt + '"]'), q = document.querySelector('[data-q="' + a.quality + '"]');
+  if (f) setFmt(f);
+  if (q) setQ(q);
+  a.nochmal = false;
+  zeigeLauf(lauf = a);
+  schnelleVorschau(a.url, infoNr);
+  hoere(a);
+}}
+
 document.addEventListener('DOMContentLoaded', () => {{
   document.getElementById('year').textContent = new Date().getFullYear();
+  weiter();
   const inp = document.getElementById('urlInput');
   inp.addEventListener('keydown', e => {{
     if (e.key === 'Enter') fetchInfo();
   }});
   // Anderer Link im Feld -> die alte Vorschau passt nicht mehr dazu.
   inp.addEventListener('input', () => {{
-    if (infoUrl && inp.value.trim() !== infoUrl) {{ clearInfo(); setSt('', ''); }}
+    if (infoUrl && linkImFeld() !== infoUrl) {{ clearInfo(); setSt('', ''); }}
   }});
   // Auto-Preview, sobald ein Link eingefuegt wird (setTimeout, damit der
   // gepastete Wert bereits im Feld steht, wenn fetchInfo liest).
@@ -939,7 +1071,8 @@ def _prune_jobs() -> None:
     Abruf durch.
     """
     now = time.time()
-    for jid in [j for j, v in JOBS.items() if now - (v.get('born') or 0) > JOB_TTL]:
+    for jid in [j for j, v in JOBS.items()
+                if now - (v.get('born') or 0) > JOB_TTL and now > v.get('bis', 0)]:
         JOBS.pop(jid, None)
 
 
@@ -962,7 +1095,14 @@ def _yt_cookie_opts() -> dict:
     """
     cf = os.environ.get('YT_COOKIE_FILE')
     if cf and os.path.isfile(cf):
-        return {'cookiefile': cf}
+        # Eine Datei im falschen Format (JSON) wuerde JEDEN Download abbrechen,
+        # auch die, die gar keine Cookies brauchen. Dann lieber ohne weiter.
+        with open(cf, encoding='utf-8', errors='replace') as fh:
+            if re.search(r'^(#HttpOnly_)?\.?([\w-]+\.)*youtube\.com\t', fh.read(), re.M):
+                return {'cookiefile': cf}
+        print('[yt] cookies/youtube.txt hat keine YouTube-Cookies im Netscape-Format, '
+              'ich lasse sie weg.', flush=True)
+        return {}
     cb = os.environ.get('YT_COOKIE_BROWSER', '').strip().lower()
     if cb and cb != 'none':
         return {'cookiesfrombrowser': (cb,)}
@@ -994,9 +1134,8 @@ def _bot_error(msg: str) -> bool:
 BOT_MSG = ('YouTube blockt den Server gerade (Bot-Check). Das geht meist von '
            'selbst vorbei, manchmal dauert es ein paar Stunden — bitte später '
            'nochmal versuchen.')
-BOT_INFO_MSG = ('YouTube blockt den Server gerade (Bot-Check). Drück trotzdem auf '
-                'DOWNLOAD: Dein Video kommt in die Warteschlange und lädt von '
-                'selbst, sobald YouTube wieder antwortet.')
+BOT_INFO_MSG = ('YouTube blockt den Server gerade. Drück trotzdem auf DOWNLOAD: '
+                'Dein Video lädt dann von selbst, sobald es wieder geht.')
 
 # Haeufige yt-dlp-Meldungen in Klartext. Der Originaltext steht immer im
 # Container-Log ("[yt] Download fehlgeschlagen ...").
@@ -1044,13 +1183,28 @@ INFO_RETRY_WAITS = (2, 5)        # /info (der Besucher wartet direkt darauf)
 WARTE_ABSTAND = int(os.environ.get('YT_WARTE_ABSTAND', 300))    # Sekunden zwischen zwei Versuchen
 WARTE_MAX     = int(os.environ.get('YT_WARTE_MAX', 4 * 3600))   # danach gibt ein Job auf
 WARTE_JOBS    = 20               # mehr Wartende auf einmal nicht
-WARTE_OHNE    = 120              # Seite so lange zu -> niemand wartet mehr
-_SPERRE       = {'seit': 0.0, 'naechster': 0.0, 'wartende': 0}
+WARTE_LUECKE  = 8                # Sekunden zwischen zwei Wartenden, wenn es wieder geht
+_SPERRE       = {'seit': 0.0, 'naechster': 0.0, 'wartende': 0, 'frei': 0.0}
 _SPERRE_LOCK  = threading.Lock()
 
 
-class _NiemandDa(Exception):
-    """Die Seite, fuer die ein Job wartet, ist geschlossen."""
+# So lange liegt eine fertige Datei bereit. Wer gewartet hat, darf die Seite
+# zumachen und spaeter wiederkommen; grosse Dateien raeumen den Platz frueher.
+HALTEN       = 3 * 3600
+HALTEN_GROSS = 900
+GROSS_AB     = 300 * 1024 * 1024
+
+
+class _Abgebrochen(Exception):
+    """Der Besucher will auf dieses Video nicht mehr warten."""
+
+
+def _abbrechen(job_id: str) -> None:
+    """Nimmt ein wartendes Video aus der Warteschlange (laufende laufen durch)."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job:
+            job['abbruch'] = True
 
 
 def _sperre_merken() -> None:
@@ -1083,9 +1237,10 @@ def _sperre_rest(buchen: bool = False) -> float:
         return 0.0
 
 
-def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float, versuche: int = 0) -> bool:
+def _warte_auf_youtube(job_id: str, q: _Meldungen, bis: float, versuche: int = 0) -> bool:
     """Haelt einen Job in der Warteschlange. True = jetzt darf er fragen,
-    False = zu lange gewartet. Ist die Seite zu, kommt _NiemandDa.
+    False = zu lange gewartet. Die Seite muss dafuer nicht offen bleiben.
+    Will der Besucher nicht mehr, kommt _Abgebrochen.
 
     Die Seite bekommt Sekunden (naechster, sperre, rest) und zaehlt selbst
     herunter; Uhrzeiten rechnet sie mit ihrer eigenen Uhr aus. 'note' ist
@@ -1096,6 +1251,13 @@ def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float, versuche: int = 
             q.put({'type':'progress','percent':0,'title':'','total':'','speed':'','eta':'',
                    'wartet': True, 'naechster': 0, 'versuche': versuche,
                    'note': 'Neuer Versuch bei YouTube läuft …'})
+            # Ist die Sperre vorbei, nicht alle Wartenden auf einmal loslassen.
+            with _SPERRE_LOCK:
+                pause = 0.0
+                if not _SPERRE['seit']:
+                    pause = max(0.0, _SPERRE['frei'] - time.time())
+                    _SPERRE['frei'] = time.time() + pause + WARTE_LUECKE
+            time.sleep(pause)
             return True
         now = time.time()
         if now > bis:
@@ -1104,16 +1266,16 @@ def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float, versuche: int = 
             job = JOBS.get(job_id)
             if job:
                 job['born'] = now       # wartende Jobs nicht als abgelaufen wegraeumen
-            weg = not job or (not job['hoerer'] and now - job['weg'] > WARTE_OHNE)
+            weg = not job or job.get('abbruch')
         if weg:
-            raise _NiemandDa()
+            raise _Abgebrochen()
         wann = f'{int(rest // 60) + 1} min' if rest > 60 else f'{int(rest) + 1} s'
         q.put({'type':'progress','percent':0,'title':'','total':'','speed':'','eta':'',
                'wartet': True, 'naechster': round(rest), 'versuche': versuche,
                'sperre': round(now - (_SPERRE['seit'] or now)), 'rest': max(0, round(bis - now)),
                'note': 'YouTube blockt den Server gerade. Dein Video steht in der '
                        'Warteschlange und lädt von selbst, sobald es wieder geht '
-                       f'(nächster Versuch in {wann}). Lass diese Seite einfach offen.'})
+                       f'(nächster Versuch in {wann}).'})
         time.sleep(min(rest, 20))
 
 # ── Rohdaten aus /info fuer /start aufheben ───────────────────────
@@ -1186,7 +1348,7 @@ def _pin_resolve(url: str):
     return pin
 
 
-def _pin_download(media, out_path: str, q: queue.Queue) -> None:
+def _pin_download(media, out_path: str, q: _Meldungen) -> None:
     """Bild oder GIF laden und dabei denselben Fortschritt melden wie der
     yt-dlp-Hook, damit die Oberflaeche nichts davon merkt.
 
@@ -1231,7 +1393,7 @@ def _pin_download(media, out_path: str, q: queue.Queue) -> None:
                 })
 
 
-def _pin_job(url: str, file_id: str, job_id: str, q: queue.Queue) -> bool:
+def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen) -> bool:
     """Einen Bild- oder GIF-Pin komplett abwickeln.
 
     True  = erledigt, die Datei liegt bereit.
@@ -1431,6 +1593,9 @@ def start():
     fmt     = data.get('format', 'mp3').lower()
     quality = data.get('quality', '1080p')
     warten  = data.get('warten') is True
+    # Neuer Link statt des wartenden: der alte macht Platz.
+    if isinstance(data.get('ersetzt'), str):
+        _abbrechen(data['ersetzt'])
 
     if not url:
         return jsonify({'error': 'No URL provided.'}), 400
@@ -1443,13 +1608,12 @@ def start():
 
     job_id  = str(uuid.uuid4())
     file_id = str(uuid.uuid4())
-    q: queue.Queue = queue.Queue()
+    q = _Meldungen()
 
     with JOBS_LOCK:
         _prune_jobs()
         JOBS[job_id] = {'queue': q, 'file_id': file_id, 'filename': None,
-                        'born': time.time(), 'strom': 0, 'hoerer': 0,
-                        'weg': time.time()}
+                        'born': time.time()}
 
     def run():
         angestellt = False              # zaehlt dieser Job in _SPERRE['wartende']?
@@ -1613,15 +1777,17 @@ def start():
                     target_ext = os.path.splitext(out_path)[1].lstrip('.') or target_ext
 
             filename = f'{title}.{target_ext}'
-            cleanup_later(out_path)
+            halten = HALTEN if os.path.getsize(out_path) < GROSS_AB else HALTEN_GROSS
+            cleanup_later(out_path, halten)
             with JOBS_LOCK:
-                JOBS[job_id]['filename'] = filename
+                JOBS[job_id].update(filename=filename, bis=time.time() + halten)
 
             size_str = sizeof_fmt(os.path.getsize(out_path))
             q.put({'type':'done','file_id':file_id,'filename':filename,'total':size_str})
 
-        except _NiemandDa:
-            print(f'[yt] Seite geschlossen, nicht mehr in der Warteschlange: {url}', flush=True)
+        except _Abgebrochen:
+            print(f'[yt] Nicht mehr in der Warteschlange: {url}', flush=True)
+            q.put({'type':'done','error':'Nicht mehr in der Warteschlange.'})
         except Exception as e:
             msg = str(e)
             # Den echten Grund IMMER ins Container-Log — auf der Seite steht
@@ -1637,6 +1803,12 @@ def start():
     return jsonify({'job_id': job_id})
 
 
+@Downloader.route('/cancel/<job_id>', methods=['POST'])
+def cancel(job_id: str):
+    _abbrechen(job_id)
+    return jsonify({'ok': True})
+
+
 @Downloader.route('/progress/<job_id>')
 def progress(job_id: str):
     if not re.fullmatch(r'[0-9a-f\-]{36}', job_id):
@@ -1647,40 +1819,20 @@ def progress(job_id: str):
         return 'Job not found', 404
 
     q = job['queue']
-    with JOBS_LOCK:
-        job['strom'] += 1
-        nr = job['strom']
-
-    def hoeren():
-        # Mitzaehlen, ob noch jemand zuschaut: ohne Seite kein Warten.
-        with JOBS_LOCK:
-            job['hoerer'] += 1
-        try:
-            yield from stream()
-        finally:
-            with JOBS_LOCK:
-                job['hoerer'] -= 1
-                job['weg'] = time.time()
 
     def stream():
         # Jeder offene Stream ist ein eigener Thread im Werkzeug-Server.
         # Verschwindet ein Client ohne sauberes FIN (Handy im Funkloch,
         # zugeklapptes Notebook), merkt der Server das erst beim naechsten
         # Schreibfehler — und wenn der Job dazu laengst tot ist, kommt nie
-        # wieder etwas in die Queue: der Thread haengt dann FUER IMMER.
+        # wieder eine Meldung: der Thread haengt dann FUER IMMER.
         # Genau so sammeln sich ueber Wochen Threads an, bis der Server
         # keine neuen Verbindungen mehr annimmt. Nach 30 stillen Minuten
         # ist hier Schluss.
-        idle = 0
+        idle = nr = 0
         while True:
-            try:
-                msg = q.get(timeout=60)
-                if job['strom'] != nr:
-                    # Die Seite hat sich inzwischen neu verbunden: Nachricht
-                    # zurueck in die Schlange, der neue Strom liefert sie aus.
-                    q.put(msg)
-                    break
-            except queue.Empty:
+            nr, msg = q.warte(nr, 60)
+            if msg is None:
                 idle += 1
                 if idle > 30:
                     yield ('event: done\ndata: '
@@ -1691,13 +1843,11 @@ def progress(job_id: str):
                 yield 'event: ping\ndata: {}\n\n'
                 continue
             idle = 0
-            if msg['type'] == 'progress':
-                yield f"event: progress\ndata: {json.dumps(msg)}\n\n"
-            elif msg['type'] == 'done':
-                yield f"event: done\ndata: {json.dumps(msg)}\n\n"
+            yield f"event: {msg['type']}\ndata: {json.dumps(msg)}\n\n"
+            if msg['type'] == 'done':
                 break
 
-    return Response(hoeren(), mimetype='text/event-stream',
+    return Response(stream(), mimetype='text/event-stream',
                     headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
