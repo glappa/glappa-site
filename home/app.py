@@ -969,6 +969,11 @@ def _yt_cookie_opts() -> dict:
     return {}
 
 
+# YouTube-Seiten brauchen eine JS-Laufzeit. Im Container liegt Deno, auf einem
+# PC (tools/downloader-pc.py) oft nur Node. yt-dlp nimmt, was davon da ist.
+JS_LAUFZEIT = {'js_runtimes': {'deno': {}, 'node': {}}}
+
+
 def _bot_error(msg: str) -> bool:
     """
     Erkennt YouTubes Bot-Sperre. Die echte Meldung (Log vom 2026-12-10):
@@ -1387,7 +1392,7 @@ def info():
         return jsonify({'error': 'yt-dlp nicht installiert'}), 503
     url = _clean_url(url)
     # noplaylist: zusaetzliche Sicherheit falls die URL die Bereinigung umgeht
-    opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **_yt_cookie_opts()}
+    opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **JS_LAUFZEIT, **_yt_cookie_opts()}
     # Bekannte Sperre: nicht noch dazwischenfragen, der Download-Knopf stellt an.
     if _sperre_rest() > 0:
         return jsonify({'error': BOT_INFO_MSG}), 503
@@ -1488,6 +1493,7 @@ def start():
                 'progress_hooks': [hook],
                 'noplaylist': True,
                 'restrictfilenames': False,
+                **JS_LAUFZEIT,
                 **cookie_opts,
             }
 
