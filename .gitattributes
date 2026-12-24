@@ -4,5 +4,3 @@ _docker/** text=auto eol=lf
 *.ttf binary
 *.png binary
 *.woff2 binary
-# cmd.exe stolpert ueber Batch-Dateien ohne CR
-tools/yt-dl-einrichten.cmd text eol=crlf

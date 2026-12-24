@@ -1,6 +1,6 @@
 from flask import Flask, Response, request, send_file, jsonify, send_from_directory
 from werkzeug.exceptions import HTTPException
-import os, re, ssl, sys, json, uuid, threading, time, glob, subprocess, zipfile
+import io, os, re, ssl, sys, json, uuid, threading, time, glob, subprocess, zipfile
 
 # Repo-Wurzel (glappa-site/) — eine Ebene ueber home/. Von hier serviert die
 # App ihre eigenen Assets (img, coursor) same-origin, damit der Downloader nicht
@@ -275,17 +275,10 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   }}
   .nav .sep {{ color: var(--neon-yellow); }}
 
-  /* ---------- Raketen links und rechts vom Downloader ---------- */
-  .buehne {{
-    display: grid; grid-template-columns: 1fr minmax(0, 620px) 1fr;
-    align-items: center; justify-items: center; margin: 24px 0;
-  }}
-  .rakete {{ width: clamp(70px, 9vw, 130px); height: auto; }}
-  .rakete--rechts {{ transform: scaleX(-1); }}
-
   /* ---------- Downloader Card ---------- */
   .card {{
-    width: 100%;
+    max-width: 620px; width: 100%;
+    margin: 24px auto;
     background: var(--bg-card);
     border: 4px ridge var(--neon-pink);
     padding: 24px;
@@ -448,20 +441,6 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     background: #111; color: #ccc; border: 2px outset var(--border);
     font-family: inherit; font-size: 0.85rem;
   }}
-  #queueBox .sofort {{
-    font-size: 1.05rem; font-weight: bold; padding: 10px 18px; color: var(--neon-green);
-    background: #000; border-color: var(--neon-green); text-shadow: 0 0 6px var(--neon-green);
-  }}
-  #pcBox {{ display: none; margin-top: 16px; padding: 14px; border: 3px double var(--neon-green); background: #000; }}
-  #pcBox.show {{ display: block; }}
-  #pcBox .q-kopf {{ color: var(--neon-green); font-weight: bold; letter-spacing: 1px; text-align: center; }}
-  #pcBox ol {{ margin: 10px 0 10px 1.3em; padding: 0; color: #fff; font-size: 0.95rem; }}
-  #pcBox li {{ margin-top: 6px; }}
-  #pcBox p {{ margin: 8px 0 0; font-size: 0.8rem; color: #bbb; }}
-  #pcBox #pcStand {{ text-align: center; font-size: 0.95rem; color: var(--neon-cyan); }}
-  #pcZeile {{ display: none; margin-top: 14px; font-size: 0.8rem; color: #bbb; text-align: center; }}
-  #pcZeile.show {{ display: block; }}
-  #pcZeile button {{ background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }}
   #dateiLink {{ display: none; margin-top: 8px; font-weight: bold; }}
   #dateiLink.show {{ display: inline-block; }}
   #progressBox.wartet .track, #progressBox.wartet .prog-meta {{ display: none; }}
@@ -491,12 +470,6 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     100% {{ transform: scale(0.2) translateY(-30px) rotate(180deg); opacity: 0; }}
   }}
 
-  /* Neben dem Downloader kein Platz: Raketen links und rechts darueber */
-  @media (max-width: 860px) {{
-    .buehne {{ grid-template-columns: 1fr 1fr; gap: 10px 0; margin: 14px 0 24px; }}
-    .buehne .card {{ grid-column: 1 / -1; grid-row: 2; max-width: 620px; }}
-    .rakete {{ width: 64px; }}
-  }}
   @media (max-width: 600px) {{
     .badges img {{ height: 24px; }}
     .card {{ padding: 16px; }}
@@ -548,8 +521,6 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     <a href="{glappa}/secret/pilzskip.html">SUPER Secret Page</a>
   </nav>
 
-  <div class="buehne">
-  <img class="rakete" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
   <main class="card">
     <span class="lbl">&#9733; YOUTUBE / PINTEREST URL &#9733;</span>
     <div class="url-row">
@@ -601,28 +572,14 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="q-kopf">&#9733; IN DER WARTESCHLANGE &#9733;</div>
       <div class="q-zeit" id="qZeit" role="timer"></div>
       <div class="q-wann" id="qWann"></div>
-      <div class="q-text" id="qText"></div>
+      <div class="q-text">YouTube blockt den Server gerade. Dein Video l&auml;dt von selbst, sobald es wieder geht.
+        Du kannst die Seite auch zumachen und sp&auml;ter wiederkommen, dann geht es hier weiter.</div>
       <div class="q-mehr" id="qMehr"></div>
-      <button type="button" class="sofort" id="sofortBtn" onclick="pcEinrichten()">&#9733; SOFORT LADEN &#9733;</button>
       <button type="button" onclick="nichtWarten()">Nicht mehr warten</button>
-    </div>
-
-    <div id="pcBox">
-      <div class="q-kopf">&#9733; NUR DIESES EINE MAL &#9733;</div>
-      <ol>
-        <li>&Ouml;ffne die Datei, die dein Browser gerade geladen hat: <b>YT-DL einrichten</b>.
-          Warnt Windows: &bdquo;Weitere Informationen&ldquo;, dann &bdquo;Trotzdem ausf&uuml;hren&ldquo;.</li>
-        <li>Fragt dein Browser, ob diese Seite auf dein Ger&auml;t zugreifen darf: <b>Zulassen</b>.</li>
-      </ol>
-      <p id="pcStand" role="status"></p>
-      <p>YouTube blockt nur den Server, nicht dich. Darum l&auml;dt ein kleines Programm auf deinem PC (etwa 100&nbsp;MB Download)
-        ab jetzt &uuml;ber deine eigene Leitung. Es startet mit Windows, h&ouml;rt nur auf diese Seite, und du kannst es
-        hier jederzeit wieder entfernen. Keine Datei bekommen? <a href="/einrichten">Nochmal laden</a>.</p>
     </div>
 
     <div id="status" role="status"></div>
     <a id="dateiLink" href="#">Nichts passiert? Hier speichern.</a>
-    <div id="pcZeile">YouTube l&auml;dt &uuml;ber deine eigene Leitung &middot; <button type="button" onclick="pcEntfernen()">entfernen</button></div>
     <div id="tunesHint" style="display:none;margin-top:14px;text-align:center">
       <a id="tunesLink" href="#" target="_blank" style="
         display:inline-block;padding:10px 22px;
@@ -637,8 +594,6 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
   </main>
-  <img class="rakete rakete--rechts" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
-  </div>
 
   <footer class="footer">
     <div class="footer-actions">
@@ -678,100 +633,6 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 let fmt = 'mp3', quality = '1080p';
 let evtSrc = null;
 
-// ── Ueber die eigene Leitung ─────────────────────────────────────
-// YouTube blockt den Server, aber nicht den Besucher. Eine Webseite darf die
-// Videodaten nicht lesen, ein Programm auf dem PC schon: der Helfer
-// (tools/yt-dl-helfer.py), dieselbe App wie hier. Ist er einmal eingerichtet,
-// gehen alle YouTube-Links an ihn, und DOWNLOAD bleibt der einzige Knopf.
-const PC = 'http://127.0.0.1:8095';
-const WINDOWS = /Windows NT/.test(navigator.userAgent);
-let pcAn = false, pcSuche = null, pcRichtet = false;
-try {{ pcAn = WINDOWS && localStorage.getItem('ytdl-pc') === '1'; }} catch(e) {{}}
-
-const istYT = url => /^https?:\\/\\/([\\w-]+\\.)?(youtube\\.com|youtu\\.be)\\//i.test(url);
-const schlaf = ms => new Promise(f => setTimeout(f, ms));
-
-function pcSetze(an) {{
-  pcAn = an;
-  try {{ an ? localStorage.setItem('ytdl-pc', '1') : localStorage.removeItem('ytdl-pc'); }} catch(e) {{}}
-  document.getElementById('pcZeile').classList.toggle('show', an);
-}}
-
-// Antwortet der Helfer? Fragt der Browser gerade erst um Erlaubnis, braucht
-// die Antwort so lange wie der Mensch davor.
-async function pcDa(ms = 3000) {{
-  try {{ return (await fetch(PC + '/healthz', {{signal: AbortSignal.timeout(ms)}})).ok; }} catch(e) {{ return false; }}
-}}
-
-// Helfer bereit? Laeuft er nicht, weckt ihn der Link, den er beim Einrichten
-// angemeldet hat. Mehrere Fragen zugleich teilen sich eine Suche.
-function pcWach() {{
-  return pcSuche ||= (async () => {{
-    if (await pcDa()) return true;
-    const a = document.createElement('a');
-    a.href = 'glappa-dl://start';
-    document.body.appendChild(a); a.click(); a.remove();
-    for (const bis = Date.now() + 25000; Date.now() < bis;) {{
-      await schlaf(500);
-      if (await pcDa()) return true;
-    }}
-    return false;
-  }})().finally(() => pcSuche = null);
-}}
-
-// Wohin mit diesem Link: an den eigenen PC oder ('') an den Server.
-// Laesst er sich nicht wecken, ist er wohl weg: dann ohne ihn weiter.
-async function wohin(url) {{
-  if (!pcAn || !istYT(url)) return '';
-  if (await pcWach()) return PC;
-  pcSetze(false);
-  return '';
-}}
-
-async function pcErlaubnis() {{
-  for (const name of ['loopback-network', 'local-network-access'])
-    try {{ return (await navigator.permissions.query({{name}})).state; }} catch(e) {{}}
-  return 'granted';
-}}
-
-async function pcEinrichten() {{
-  document.getElementById('sofortBtn').style.display = 'none';
-  document.getElementById('pcBox').classList.add('show');
-  document.getElementById('pcBox').scrollIntoView({{block: 'nearest', behavior: 'smooth'}});
-  const stand = t => document.getElementById('pcStand').textContent = t;
-  stand('Warte auf deinen PC …');
-  if (pcRichtet) return;
-  pcRichtet = true;
-  // Vielleicht laeuft er schon, nur dieser Browser weiss es noch nicht.
-  if (await pcErlaubnis() !== 'granted' || !await pcDa()) {{
-    const a = document.createElement('a');
-    a.href = '/einrichten'; a.download = '';
-    document.body.appendChild(a); a.click(); a.remove();
-  }}
-  while (!await pcDa(120000)) {{
-    if (await pcErlaubnis() === 'denied')
-      stand('Dein Browser verbietet den Zugriff auf dein Gerät. Klick links neben der Adresse auf das Symbol und erlaube ihn.');
-    await schlaf(1500);
-  }}
-  pcRichtet = false;
-  pcSetze(true);
-  document.getElementById('pcBox').classList.remove('show');
-  setSt('✓ Eingerichtet!', 'ok');
-  if (lauf && lauf.wartet && istYT(lauf.url)) stelleAn({{...lauf, id: '', wartet: false}});
-}}
-
-async function pcEntfernen() {{
-  if (!confirm('Das Programm von deinem PC entfernen? YouTube-Videos lädt dann wieder der Server.')) return;
-  let weg = false;
-  setSt('Wird entfernt …', '');
-  try {{ weg = await pcWach() && (await fetch(PC + '/entfernen', {{method: 'POST'}})).ok; }} catch(e) {{}}
-  if (weg) {{ pcSetze(false); setSt('Entfernt.', ''); }}
-  else setSt('Das Programm antwortet nicht und ist darum noch nicht entfernt. Starte den PC neu und versuch es nochmal.', 'err');
-}}
-
-// Dieselben Meldungen, nur blockt YouTube dann nicht den Server.
-const satz = (t, basis) => basis ? t.replace('den Server', 'auch deine Leitung') : t;
-
 // ── Preview ──────────────────────────────────────────────────────
 // Die Vorschau gehoert immer zu genau einem Link (infoUrl). Frueher blieb sie
 // stehen, wenn der naechste Link scheiterte: Unter einem YouTube-Link hing
@@ -804,7 +665,7 @@ function zeigeVorschau(titel, bild, zeile) {{
 // Titel und Bild gibt YouTube jeder Webseite direkt (oEmbed). Das geht sofort
 // und auch dann, wenn YouTube den Server gerade blockt.
 async function schnelleVorschau(url, nr) {{
-  if (!istYT(url)) return;
+  if (!/^https?:\\/\\/([\\w-]+\\.)?(youtube\\.com|youtu\\.be)\\//i.test(url)) return;
   try {{
     const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url),
                           {{credentials: 'omit', referrerPolicy: 'no-referrer'}});
@@ -829,17 +690,15 @@ async function fetchInfo() {{
   const nr = ++infoNr;
   infoSt('Video wird gesucht …', '');
   schnelleVorschau(url, nr);
-  const basis = await wohin(url);
-  if (nr !== infoNr) return;
   try {{
-    const r = await fetch(basis + '/info', {{
+    const r = await fetch('/info', {{
       method: 'POST',
       headers: {{'Content-Type':'application/json'}},
       body: JSON.stringify({{url}})
     }});
     const d = await r.json();
     if (nr !== infoNr) return;    // inzwischen steht ein anderer Link im Feld
-    if (!r.ok) {{ infoSt(satz(d.error || 'Das hat nicht geklappt.', basis), r.status === 503 ? 'warte' : 'err'); return; }}
+    if (!r.ok) {{ infoSt(d.error || 'Das hat nicht geklappt.', r.status === 503 ? 'warte' : 'err'); return; }}
     zeigeVorschau(d.title, d.thumb, (d.duration ? fmtDur(d.duration) + ' · ' : '') + (d.channel || ''));
     showKind(d.kind || '');
     infoSt('', '');
@@ -892,13 +751,6 @@ function zeigeWarte(d) {{
   if (d.sperre >= 60) mehr.push('YouTube blockt seit ' + uhrzeit(jetzt - d.sperre * 1000) + ' Uhr');
   if (d.rest) mehr.push('Gewartet wird bis ' + uhrzeit(jetzt + d.rest * 1000) + ' Uhr');
   if (d.naechster) document.getElementById('qMehr').textContent = mehr.join(' · ');
-  const pc = !!(lauf && lauf.basis);
-  document.getElementById('qText').textContent = pc
-    ? 'YouTube blockt gerade auch deine Leitung. Ist ein VPN an, hilft oft ein anderer VPN-Server. Dein Video lädt sonst von selbst, sobald es wieder geht.'
-    : 'YouTube blockt den Server gerade. Dein Video lädt von selbst, sobald es wieder geht. '
-      + 'Du kannst die Seite auch zumachen und später wiederkommen, dann geht es hier weiter.';
-  document.getElementById('sofortBtn').style.display =
-    WINDOWS && !pc && !pcRichtet && lauf && istYT(lauf.url) ? '' : 'none';
   document.getElementById('queueBox').classList.add('show');
   document.getElementById('progressBox').classList.add('wartet');
   clearInterval(warteUhr);
@@ -927,7 +779,7 @@ function warteEnde() {{
 // Der laufende Download steht im Speicher des Browsers. Neu laden oder die
 // Seite zumachen bricht nichts ab: beim naechsten Besuch geht es hier weiter.
 const MERK = 'ytdl';
-let lauf = null;                  // {{id, basis, url, fmt, quality, titel, seit, wartet}}
+let lauf = null;                  // {{id, url, fmt, quality, titel, seit, wartet}}
 
 function gemerkt() {{
   try {{ return JSON.parse(localStorage.getItem(MERK)) || null; }} catch(e) {{ return null; }}
@@ -943,17 +795,11 @@ function startDownload() {{
   stelleAn({{url, fmt, quality, titel: document.getElementById('pTitle').textContent, seit: Date.now()}});
 }}
 
-// Nimmt ein wartendes Video aus der Warteschlange.
-function raeume(a) {{
-  if (a) fetch((a.basis || '') + '/cancel/' + a.id, {{method: 'POST'}}).catch(() => {{}});
-}}
-
 function nichtWarten() {{
   if (evtSrc) evtSrc.close();
-  raeume(lauf);
+  if (lauf) fetch('/cancel/' + lauf.id, {{method: 'POST'}}).catch(() => {{}});
   merke(lauf = null);
   warteEnde(); unlock();
-  document.getElementById('pcBox').classList.remove('show');
   document.getElementById('progressBox').classList.remove('show');
   setSt('', '');
 }}
@@ -971,16 +817,14 @@ function zeigeLauf(a) {{
 }}
 
 async function stelleAn(a) {{
+  const alt = lauf && lauf.id;
   if (evtSrc) evtSrc.close();     // ein wartendes Video macht dem neuen Platz
-  raeume(lauf);
-  merke(lauf = null);
   zeigeLauf(a);
-  a.basis = await wohin(a.url);
   try {{
-    const r = await fetch(a.basis + '/start', {{
+    const r = await fetch('/start', {{
       method: 'POST',
       headers: {{'Content-Type':'application/json'}},
-      body: JSON.stringify({{url: a.url, format: a.fmt, quality: a.quality, warten: true}})
+      body: JSON.stringify({{url: a.url, format: a.fmt, quality: a.quality, warten: true, ersetzt: alt || undefined}})
     }});
     const d = await r.json();
     if (!r.ok) {{ merke(lauf = null); setSt(d.error || 'Das hat nicht geklappt.', 'err'); unlock(); return; }}
@@ -991,7 +835,7 @@ async function stelleAn(a) {{
 }}
 
 function hoere(a) {{
-  const src = evtSrc = new EventSource((a.basis || '') + '/progress/' + a.id);
+  const src = evtSrc = new EventSource('/progress/' + a.id);
   let wartet = false;             // steht das Video in der Warteschlange?
 
   evtSrc.addEventListener('progress', e => {{
@@ -1002,7 +846,7 @@ function hoere(a) {{
     if (d.wartet && d.naechster !== undefined) {{ zeigeWarte(d); setSt('', ''); }}
     else {{
       if (d.wartet === false) warteEnde();
-      if (d.note !== undefined) setSt(satz(d.note, a.basis), '');
+      if (d.note !== undefined) setSt(d.note, '');
     }}
     if (d.wartet !== undefined && d.wartet !== wartet) {{
       wartet = d.wartet;
@@ -1021,12 +865,12 @@ function hoere(a) {{
     const zuerst = (gemerkt() || {{}}).id === a.id;
     if (zuerst) merke(null);
     lauf = null;
-    if (d.error) {{ setSt(satz(d.error, a.basis), 'err'); unlock(); return; }}
+    if (d.error) {{ setSt(d.error, 'err'); unlock(); return; }}
     setBar(100, d.total||'', '', '');
     document.getElementById('bar').classList.add('done');
     setSt(zuerst ? '✓ Fertig! Download startet…' : '✓ Fertig!', 'ok');
     const datei = document.getElementById('dateiLink');
-    datei.href = (a.basis || '') + '/file/' + d.file_id; datei.download = d.filename;
+    datei.href = '/file/' + d.file_id; datei.download = d.filename;
     datei.classList.add('show');
     if (zuerst) datei.click();
     // Tunes-Link nur, wenn wirklich eine MP3 herauskam: ein Pinterest-Bild
@@ -1071,11 +915,9 @@ function unlock() {{
 }}
 
 // Beim Oeffnen der Seite: Lief hier noch ein Download? Dann weitermachen.
-async function weiter() {{
+function weiter() {{
   const a = gemerkt();
   if (!a || !a.id || !a.url || Date.now() - a.seit > 12 * 3600e3) {{ merke(null); return; }}
-  // Laeuft der Helfer nicht mehr, kennt er auch den Download nicht mehr.
-  if (a.basis && !await pcDa()) {{ merke(null); return; }}
   document.getElementById('urlInput').value = infoUrl = a.url;
   const f = document.querySelector('[data-fmt="' + a.fmt + '"]'), q = document.querySelector('[data-q="' + a.quality + '"]');
   if (f) setFmt(f);
@@ -1088,7 +930,6 @@ async function weiter() {{
 
 document.addEventListener('DOMContentLoaded', () => {{
   document.getElementById('year').textContent = new Date().getFullYear();
-  pcSetze(pcAn);
   weiter();
   const inp = document.getElementById('urlInput');
   inp.addEventListener('keydown', e => {{
@@ -1226,33 +1067,66 @@ def cleanup_later(path: str, delay: int = 900):
     threading.Thread(target=_rm, daemon=True).start()
 
 
-def _yt_cookie_opts() -> dict:
-    """
-    yt-dlp Cookie-Optionen aus env. Wichtig, weil YouTube ohne Cookies
-    immer oefter Bot-Checks triggert ('Sign in to confirm you're not a bot').
+# ── Zweitkonto: erst wenn YouTube eine Anmeldung verlangt ─────────
+# "Sign in to confirm you're not a bot" heisst: ohne Anmeldung gibt es hier
+# gerade nichts. Dann meldet sich der Server mit dem Konto an, das der Betreiber
+# dafuer hinterlegt hat (scripts/zweitkonto.py + zweitkonto.sh). Sonst laeuft
+# alles ohne Konto: Jede Anfrage damit kann das Konto bei YouTube auffallen
+# lassen, und ohne Not muss das nicht sein. Nach KONTO_DAUER versucht er es
+# wieder ohne.
+KONTO_DAUER = 6 * 3600
+_KONTO      = {'bis': 0.0}
 
-    YT_COOKIE_FILE     -> Pfad zu cookies.txt (Netscape-Format). Bevorzugt.
-    YT_COOKIE_BROWSER  -> 'firefox' | 'chrome' | 'edge' | 'brave' | 'none'
-                          ('none' = ausdruecklich keine Cookies)
+
+def _konto_cookies() -> str:
+    """Inhalt der hinterlegten Cookie-Datei (YT_COOKIE_FILE), '' ohne Konto."""
+    try:
+        with open(os.environ.get('YT_COOKIE_FILE') or '', encoding='utf-8', errors='replace') as fh:
+            text = fh.read()
+    except OSError:
+        return ''
+    # Eine Datei im falschen Format (JSON) wuerde JEDEN Download abbrechen, und
+    # Cookies ohne Anmeldung helfen nicht. Dann lieber ohne weiter.
+    if re.search(r'^(#HttpOnly_)?\.?([\w-]+\.)*youtube\.com\t.*\tLOGIN_INFO\t', text, re.M):
+        return text
+    if text.strip():
+        print('[yt] In cookies/youtube.txt steckt keine YouTube-Anmeldung (Netscape-Format '
+              'mit LOGIN_INFO), ich lasse sie weg.', flush=True)
+    return ''
+
+
+def _konto_nehmen(gefragt_mit: dict) -> bool:
+    """Nach einer Bot-Sperre: True, wenn es jetzt mit Konto weitergehen kann.
+    gefragt_mit: die Optionen aus _yt_cookie_opts() des gescheiterten Versuchs."""
+    if gefragt_mit:
+        print('[yt] Auch mit Anmeldung gesperrt.', flush=True)
+        return False
+    if not _konto_cookies():
+        return False
+    _KONTO['bis'] = time.time() + KONTO_DAUER
+    print('[yt] YouTube verlangt eine Anmeldung, weiter mit dem Zweitkonto.', flush=True)
+    return True
+
+
+def _yt_cookie_opts() -> dict:
+    """yt-dlp-Optionen zur Anmeldung, fuer jeden Versuch frisch zu holen.
+
+    YT_COOKIE_FILE     -> das Zweitkonto, siehe oben
+    YT_COOKIE_BROWSER  -> beim Entwickeln: 'firefox' | 'chrome' | 'edge' | 'brave' | 'none'
     """
-    cf = os.environ.get('YT_COOKIE_FILE')
-    if cf and os.path.isfile(cf):
-        # Eine Datei im falschen Format (JSON) wuerde JEDEN Download abbrechen,
-        # auch die, die gar keine Cookies brauchen. Dann lieber ohne weiter.
-        with open(cf, encoding='utf-8', errors='replace') as fh:
-            if re.search(r'^(#HttpOnly_)?\.?([\w-]+\.)*youtube\.com\t', fh.read(), re.M):
-                return {'cookiefile': cf}
-        print('[yt] cookies/youtube.txt hat keine YouTube-Cookies im Netscape-Format, '
-              'ich lasse sie weg.', flush=True)
-        return {}
+    if os.environ.get('YT_COOKIE_FILE'):
+        text = _konto_cookies() if time.time() < _KONTO['bis'] else ''
+        # Als Text statt als Datei: yt-dlp schreibt die Datei sonst nach jedem
+        # Lauf neu, und zwei Downloads zugleich machen sie einander kaputt.
+        return {'cookiefile': io.StringIO(text)} if text else {}
     cb = os.environ.get('YT_COOKIE_BROWSER', '').strip().lower()
     if cb and cb != 'none':
         return {'cookiesfrombrowser': (cb,)}
     return {}
 
 
-# YouTube-Seiten brauchen eine JS-Laufzeit. Im Container und beim PC-Helfer
-# (tools/yt-dl-helfer.py) liegt Deno, beim Entwickeln oft nur Node.
+# YouTube-Seiten brauchen eine JS-Laufzeit. Im Container liegt Deno, beim
+# Entwickeln oft nur Node. yt-dlp nimmt, was davon da ist.
 JS_LAUFZEIT = {'js_runtimes': {'deno': {}, 'node': {}}}
 
 
@@ -1666,15 +1540,6 @@ def serve_favicon():
     return send_from_directory(SITE_ROOT, 'favicon.ico', max_age=86400)
 
 
-@Downloader.route('/einrichten')
-def einrichten():
-    """Die Datei, mit der ein Besucher den Helfer fuer seine eigene Leitung
-    einrichtet (tools/yt-dl-einrichten.cmd, tools/yt-dl-helfer.py)."""
-    return send_file(os.path.join(SITE_ROOT, 'tools', 'yt-dl-einrichten.cmd'),
-                     mimetype='application/octet-stream', as_attachment=True,
-                     download_name='YT-DL einrichten.cmd')
-
-
 @Downloader.route('/info', methods=['POST'])
 def info():
     url = (request.get_json(force=True).get('url') or '').strip()
@@ -1705,22 +1570,27 @@ def info():
         return jsonify({'error': 'yt-dlp nicht installiert'}), 503
     url = _clean_url(url)
     # noplaylist: zusaetzliche Sicherheit falls die URL die Bereinigung umgeht
-    opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **JS_LAUFZEIT, **_yt_cookie_opts()}
+    opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True, **JS_LAUFZEIT}
     # Bekannte Sperre: nicht noch dazwischenfragen, der Download-Knopf stellt an.
     if _sperre_rest() > 0:
         return jsonify({'error': BOT_INFO_MSG}), 503
     # Sperre bekannt, aber der naechste Versuch ist wieder erlaubt: nur einer.
     pausen = () if _SPERRE['seit'] else INFO_RETRY_WAITS
-    for versuch in range(len(pausen) + 1):
+    versuch = 0
+    while True:
+        konto = _yt_cookie_opts()
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            with yt_dlp.YoutubeDL({**opts, **konto}) as ydl:
                 data = ydl.extract_info(url, download=False, process=False)
             break
         except Exception as e:
             msg = str(e)
+            if _bot_error(msg) and _konto_nehmen(konto):
+                continue
             if _bot_error(msg) and versuch < len(pausen):
                 print(f'[yt] Bot-Check bei /info, Versuch {versuch + 1}: {url}', flush=True)
                 time.sleep(pausen[versuch])
+                versuch += 1
                 continue
             if _bot_error(msg):
                 _sperre_merken()
@@ -1744,6 +1614,9 @@ def start():
     fmt     = data.get('format', 'mp3').lower()
     quality = data.get('quality', '1080p')
     warten  = data.get('warten') is True
+    # Neuer Link statt des wartenden: der alte macht Platz.
+    if isinstance(data.get('ersetzt'), str):
+        _abbrechen(data['ersetzt'])
 
     if not url:
         return jsonify({'error': 'No URL provided.'}), 400
@@ -1773,7 +1646,6 @@ def start():
 
             if yt_dlp is None:
                 raise RuntimeError('yt-dlp nicht installiert')
-            cookie_opts = _yt_cookie_opts()
 
             # Progress-Hook -> queue (laeuft im Worker-Thread)
             def hook(d):
@@ -1806,7 +1678,6 @@ def start():
                 'noplaylist': True,
                 'restrictfilenames': False,
                 **JS_LAUFZEIT,
-                **cookie_opts,
             }
 
             if fmt == 'mp3':
@@ -1876,8 +1747,9 @@ def start():
                 if not (anstellen() if warten else _sperre_rest(buchen=True) <= 0):
                     raise RuntimeError('not a bot')
             while True:
+                konto = _yt_cookie_opts()
                 try:
-                    with yt_dlp.YoutubeDL(opts) as ydl:
+                    with yt_dlp.YoutubeDL({**opts, **konto}) as ydl:
                         if meta is None:
                             meta = ydl.extract_info(url, download=False, process=False)
                             _sperre_weg()
@@ -1896,6 +1768,8 @@ def start():
                     meta = None
                     if not _bot_error(str(e)):
                         raise
+                    if _konto_nehmen(konto):
+                        continue
                     hinweis_an = True
                     # Erst ein paar schnelle Anlaeufe, bei bekannter Sperre keine.
                     fehlschlaege += 1
