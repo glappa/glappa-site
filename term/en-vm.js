@@ -1863,7 +1863,7 @@ export default {
 	"Diese Analyse läuft noch.": "This analysis is still running.",
 	"Grüner Hügel": "Green hill",
 	"Mini-XP braucht kein BIOS": "Mini-XP needs no BIOS",
-	"fest, die Auflösung stellst du in Mini-XP ein (Eigenschaften von Anzeige)": "fixed, set the resolution inside Mini-XP (Display Properties)",
+	"fest, folgt der Größe des Fensters oder dem, was du in Mini-XP einstellst (Eigenschaften von Anzeige)": "fixed, follows the size of the window or whatever you set inside Mini-XP (Display Properties)",
 	" im Betrieb: ein ISO ins Fenster ziehen, es liegt dann im Laufwerk D:": " while it runs: drag an ISO into the window, it then sits in drive D:",
 	" (landen in Eigene Dateien)": " (they end up in My Documents)",
 	"Was der Linux-Kern darunter meldet, gut zur Fehlersuche.": "What the Linux kernel underneath reports, useful for troubleshooting.",

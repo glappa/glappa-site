@@ -423,6 +423,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .neuerung button.leise { font-weight: normal; color: var(--neon-green); background: none; }
 .neuerung button:hover, .neuerung button:focus-visible { box-shadow: 0 0 12px var(--neon-green); outline: 0; }
 .vnc.bios::after { content: attr(data-start); position: absolute; inset: 0; display: grid; place-content: center; background: var(--grund); color: var(--neon-green); }
+.vnc.genau canvas { image-rendering: pixelated; }   /* turbo.js schirm: jeder Punkt der VM auf ganzen Punkten des Monitors */
 .vnc .video { position: absolute; pointer-events: none !important; }   /* turbo.js videoweg */
 .ablage { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }   /* turbo.js: hier landet Strg+V */
 .maschine > .vnc { flex: 1; min-height: 0; width: 100%; height: 100%; background: var(--flaeche); }

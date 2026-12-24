@@ -912,7 +912,7 @@ async function editfast(c, auf = "Allgemein") {
 			[T("Hardware-Uhr"), ...(anon ? fest("UTC", T("verrät keine Zeitzone")) : [auswahl("uhr", [["utc", "UTC (Linux, macOS)"], ["ort", T("Ortszeit (Windows)")]], T("Hardware-Uhr")), nachher])],
 			[T("Zeigergerät"), auswahl("maus", [["tablet", T("USB-Tablet: die Maus folgt ohne Einfangen")], ["ps2", T("PS/2-Maus: für sehr alte Systeme")]], T("Zeigergerät")), nachher]),
 		Anzeige: teil(T("Anzeige"),
-			[T("Grafikkarte"), ...(basis || anon ? fest("virtio-vga", xp ? T("fest, die Auflösung stellst du in Mini-XP ein (Eigenschaften von Anzeige)") : T("fest, folgt der Größe des Fensters")) : [vgawahl, nachher])],
+			[T("Grafikkarte"), ...(basis || anon ? fest("virtio-vga", xp ? T("fest, folgt der Größe des Fensters oder dem, was du in Mini-XP einstellst (Eigenschaften von Anzeige)") : T("fest, folgt der Größe des Fensters")) : [vgawahl, nachher])],
 			[T("3D-Beschleunigung"), gpuzeile, klein(gpukann ? T(" für Desktops mit Effekten, Spiele, Videos. Nur mit virtio-vga. Macht ein System damit Ärger, abschalten.") : T(" geht nur mit der schnellen Grafik von Glappa")), nachher],
 			i.schnell ? [T("Bildwiederholrate"), auswahl("hz", [[0, T("wie dein Monitor")], ...[30, 60, 75, 120, 144, 165, 240].map(h => [h, h + " Hz"])], T("Bildwiederholrate")), klein(T(" so oft schickt die VM ein neues Bild")), nachher] : null,
 			anon ? null : [T("Grafikkarte durchreichen"), durchwahl, nachher, make("br"),
@@ -1300,7 +1300,7 @@ function einrichtungstext(e, mb, seit) {
 		const a = Math.min(0.99, mb / EINRICHTEN_MB);
 		return T`Schritt 1 von 3: Windows kopiert sich auf die Platte (${Math.round(a * 100)} %) · bereit in etwa ${min((1 - a) * 7 + 17)} min`;
 	}
-	if (e.phase === "installiert" || e.phase === "startet" && seit < 1500)
+	if (e.phase === "installiert" || e.phase === "startet" && e.frisch !== false && seit < 1500)
 		return T`Schritt 2 von 3: Windows richtet sich ein (Neustarts, Konto, Werkzeuge) · bereit in etwa ${min(Math.max(14, 24 - seit / 60))} min`;
 	if (e.phase === "startet") return T("Windows startet …");
 	if (e.phase === "aktivieren") return e.versuche ? T`Schritt 3 von 3: aktiviert Windows mit deinem Schlüssel (Versuch ${e.versuche + 1} von 3, zuletzt: ${e.text || "?"})`

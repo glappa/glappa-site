@@ -90,7 +90,8 @@ WIN = sys.platform == 'win32'
 # 23 Mini-XP (minixp): ein eigenes System im Aussehen von Windows XP. Seine Grundplatte wird auf dem PC selbst gebaut und ist nirgends
 #    veroeffentlicht (BASEN, aber nicht FERTIG): die Seite bietet es nur an, wenn sie hier liegt. Dateien kommen in Eigene Dateien, ein ISO
 #    kommt als CD in ihr Laufwerk, im Betrieb oder schon beim Start (iso)
-WERKZEUGE = 23
+# 24: die Titelleiste einer Analyse-VM zeigt auch bei wartender Analyse die richtige Restzeit
+WERKZEUGE = 24
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -5433,7 +5434,9 @@ class Turbo:
         startet sie erst wieder, wenn eine Datei kommt (die erste Analyse muss nicht warten)"""
         d = vm.setdefault('draht', AgentDraht(self, vm))
         neu = agent_fassung()
-        vm['einrichtung'] = {'phase': 'installiert' if vm.get('frisch') else 'startet'}
+        # frisch: gerade erst installiert, also richtet sich Windows noch ein. Sonst startet es nur, das dauert eine Minute
+        startet = {'phase': 'startet', 'frisch': bool(vm.get('frisch'))}
+        vm['einrichtung'] = {'phase': 'installiert'} if vm.get('frisch') else startet
         while self.vms.get(i) is vm:
             time.sleep(8)
             if self.vms.get(i) is not vm or vm.get('proc') and vm['proc'].poll() is not None:
@@ -5445,7 +5448,7 @@ class Turbo:
                 p = d.ping(3)
                 if not p:
                     if vm['einrichtung'].get('phase') not in ('installiert', 'startet'):
-                        vm['einrichtung'] = {'phase': 'startet'}
+                        vm['einrichtung'] = startet
                     continue
                 fassung, lz, zustand = p
                 self.tarn_merken(i)
@@ -5535,6 +5538,12 @@ class Turbo:
             """Stopp auf der Seite, bevor das Programm laeuft: die Analyse endet hier"""
             if a.get('abbruch'):
                 raise OSError('Abgebrochen.')
+        def weit():
+            """Die Titelleiste der VM sagt auch dann, wie weit sie ist, wenn schon eine Analyse wartet: analyse_wache haelt so lange still"""
+            if not vm.get('wegwerf'):
+                vm['einrichtung'] = ({**zustand_lesen(zustand), 'laufzeit': lz} if zustand.startswith(('richtet', 'pausiert')) else
+                                     {'phase': 'wartet', 'laufzeit': lz, 'noch': TARN_LAUFZEIT - lz} if lz < TARN_LAUFZEIT and not a.get('eilig') else
+                                     {'phase': 'aufnahme', 'laufzeit': lz})
         pausiert = False
         with d.schloss:
             try:
@@ -5551,6 +5560,7 @@ class Turbo:
                 while zustand.startswith(('richtet', 'pausiert')) and not vm.get('wegwerf'):
                     z = a['fortschritt'] = zustand_lesen(zustand)
                     a['wartet'] = 'ausstatten'
+                    weit()
                     if a.get('eilig') and z.get('pause'):
                         pausiert = True
                         break
@@ -5573,12 +5583,14 @@ class Turbo:
                 else:
                     while lz < TARN_LAUFZEIT and not a.get('eilig'):
                         a['wartet'] = 'laufzeit'
+                        weit()
                         schritt(f'Windows soll vor dem ersten Lauf {TARN_LAUFZEIT // 60} Minuten laufen (Programme prüfen, wie lange der PC schon an ist): '
                                 f'noch {-(-(TARN_LAUFZEIT - lz) // 60)} min …')
                         time.sleep(5)
                         halt()
                         fassung, lz, zustand = agent(a['schritt'])
                     a['wartet'] = None
+                    weit()
                     p = self.pro_lesen(i)
                     if p and not p.get('aktiviert') and p.get('versuche', 0) < 3:
                         schritt('Aktiviert Windows mit deinem Schlüssel …')

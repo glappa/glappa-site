@@ -584,6 +584,16 @@ export async function schirm(box, url, on, qemu) {
 		if (box.clientWidth && (w !== r._fbWidth || h !== r._fbHeight)) RFB.messages.setDesktopSize(r._sock, w, h, r._screenID, r._screenFlags);
 	};
 	r.passend = passend;
+	/* Punkt fuer Punkt: Viele Systeme runden ihre Breite auf Vielfache von 8. Dann fehlen ein paar Punkte bis zum Rand, und
+	 * noVNC zoege das ganze Bild um ein halbes Prozent auseinander, alles waere ein wenig unscharf. Lieber ein schmaler
+	 * Rand. Dasselbe beim Doppelten (sehr feine Bildschirme), dann jeder Punkt als ganzes Kaestchen. */
+	const d = r._display, zoom = d.autoscale.bind(d);
+	d.autoscale = (w, h) => {
+		const dicht = devicePixelRatio, m = Math.min(w / d.width, h / d.height) * dicht, n = Math.max(1, Math.floor(m + 0.001));
+		const genau = d.width > 0 && w > 0 && m >= 0.999 && m / n < 1.03;
+		genau ? d.scale = n / dicht : zoom(w, h);
+		box.classList.toggle("genau", genau);
+	};
 	new ResizeObserver(passend).observe(box);
 	passend();
 	r.background = "#000";
