@@ -567,7 +567,9 @@ export async function schirm(box, url, on, qemu) {
 	if (ruhe) setTimeout(() => { ruhe = false; passend(); }, on.ruhe);
 	const passend = () => {
 		const da = box.clientWidth > 0;
-		if (r.scaleViewport !== da) r.scaleViewport = da;
+		/* Bei jeder Aenderung neu setzen, das rechnet den Massstab neu. noVNC laesst das aus, wenn das Fenster wieder so gross
+		 * ist wie beim Verbinden: war es dazwischen kleiner, bliebe das Bild einer VM mit fester Aufloesung klein. */
+		if (da || r.scaleViewport) r.scaleViewport = da;
 		clearTimeout(passend.t);
 		if (da && !ruhe) passend.t = setTimeout(melden, 200, 40);
 		/* Ohne Grafiktreiber (Analyse-VM) stellt die VM selbst eine passende Aufloesung ein (on.groesse), in Punkten der Seite:
@@ -590,12 +592,28 @@ export async function schirm(box, url, on, qemu) {
 	 * der Grafiktreiber da ist (vmturbo.py laedt ihn zuerst) und das Bild so gross ist wie das Fenster. */
 	if (box.dataset.start) {
 		const schirm = box.querySelector("canvas");
-		let wecker = 0;
+		const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+		probe.canvas.width = probe.canvas.height = 32;
+		probe.globalCompositeOperation = "copy";      /* sonst bliebe unter einem leeren Bild das vorige stehen */
+		/* Bis zum ersten Bild des Treibers steht der alte Text noch da, oben auf Schwarz. Der untere Teil sagt, ob schon etwas kommt */
+		const leer = () => {
+			try { probe.drawImage(schirm, 0, 0, 32, 32); return probe.getImageData(0, 6, 32, 26).data.every((w, i) => i % 4 === 3 || w < 24); }
+			catch { return false; }
+		};
+		const start = box.dataset.start;
+		let wecker = 0, da = false;
 		const bios = () => {
 			const text = schirm.width < 100 || schirm.width === 720 && schirm.height === 400 || schirm.width === 640 && schirm.height === 480;
-			box.classList.toggle("bios", text);
+			box.dataset.start = text && da ? box.dataset.ende || "" : start;   /* der Desktop war schon da: jetzt geht sie aus oder faengt neu an */
+			if (text) box.classList.add("bios");
+			const ende = performance.now() + 8000;                         /* haengt es, will man sehen, woran */
+			const sehen = () => {
+				const bild = !text && !leer();
+				da ||= bild;
+				if (bild || performance.now() > ende) box.classList.remove("bios"); else wecker = setTimeout(sehen, 120);
+			};
 			clearTimeout(wecker);
-			if (text) wecker = setTimeout(() => box.classList.remove("bios"), 8000);   /* haengt es, will man sehen, woran */
+			sehen();
 		};
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();

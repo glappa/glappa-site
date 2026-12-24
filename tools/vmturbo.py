@@ -87,12 +87,15 @@ WIN = sys.platform == 'win32'
 #    /netz/turbo/zeiger), Kreise dort, wo es von selbst klickt, im Bericht zu jedem Ereignis sein Prozess (g).
 #    Die Zeit eines Laufs zaehlt erst, wenn das Programm da ist, und die Verknuepfung, mit der es startet, bleibt bis zum Ende liegen.
 #    Windows holt nach dem Aufwachen keine Wartung mehr nach (Ruhe), und der saubere Stand entsteht erst, wenn es still ist (ruhe_abwarten)
-WERKZEUGE = 22
+# 23 Mini-XP (minixp): ein eigenes System im Aussehen von Windows XP. Seine Grundplatte wird auf dem PC selbst gebaut und ist nirgends
+#    veroeffentlicht (BASEN, aber nicht FERTIG): die Seite bietet es nur an, wenn sie hier liegt. Dateien kommen in Eigene Dateien, ein ISO
+#    kommt als CD in ihr Laufwerk, im Betrieb oder schon beim Start (iso)
+WERKZEUGE = 23
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
     ('https://home.glappa.de/tools/', 'https://raw.githubusercontent.com/glappa/glappa-site/main/tools/')
-BASEN, FLUECHTIG = ('glappa64', 'privat64'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
+BASEN, FLUECHTIG = ('glappa64', 'privat64', 'minixp'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
 ROUTER = ('torweg',)                    # der Tor-Router der VMs (torweg_an): liegt wie die Grundplatten in basis/
 ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
@@ -4240,7 +4243,7 @@ class Turbo:
                 schluessel = self.relais(k[1], n, None, neu=False)
                 m = schluessel and ('', k[1], str(n), str(4400 + n))     # wie ein Treffer oben: ID, n, QMP-Port
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
-                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
+                self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'scheibe': 'if=none,id=post' in z and ('name=glappa.post' in z or 'opt/glappa/alt' in z), 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
                                        'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'sig': stand_kennung(z), 'wegwerf': 'wegwerf.qcow2' in z,
                                        'vga': 'virtio' if 'virtio-vga' in z else 'std' if ' -device VGA,' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
                                        **({'schluessel': schluessel, 'lauf': True} if k else {})}
@@ -5901,7 +5904,7 @@ class Turbo:
                     out[i] = json.load(k)
             except (OSError, ValueError):
                 if os.path.exists(w.p(f'{i}.basis')):
-                    out[i] = {'os': 'glappa64'}
+                    out[i] = {'os': self.basis_art(i)}
         return out
 
     def befehl(self):
@@ -5923,7 +5926,12 @@ class Turbo:
     # ── Betriebssystem holen ──
     def fertig_da(self, art):
         """Liegt die veroeffentlichte Fassung dieser Grundplatte (FERTIG) schon hier?"""
-        return os.path.exists(self.wirt.p('basis', f'{art}-{FERTIG[art][0]}', 'vmlinuz'))
+        return art in FERTIG and os.path.exists(self.wirt.p('basis', f'{art}-{FERTIG[art][0]}', 'vmlinuz'))
+
+    def basis_art(self, i):
+        """Zu welcher Grundplatte eine VM ohne Karte gehoert (ihre .basis nennt nur die Fassung)"""
+        v = open(self.wirt.p(f'{i}.basis')).read().strip()
+        return next((n for n in BASEN if os.path.exists(self.wirt.p('basis', f'{n}-{v}'))), 'glappa64')
 
     def holen_los(self, art):
         """Laedt art im Hintergrund (holen), den Stand gibt info() unter laden. False: das kennt dieses Hilfsprogramm nicht"""
@@ -6081,7 +6089,7 @@ class Turbo:
             self.umzug(i, d['basis'], geheim)
         # Gibt es eine neuere veroeffentlichte Grundplatte, kommt sie jetzt im Hintergrund, diese VM startet noch mit ihrer.
         # Beim naechsten Start zieht sie um (umzug). Ohne das bekam, wer schon eine hatte, nie eine neue.
-        if d.get('basis') in BASEN and self.fassung(d['basis']) and not self.fertig_da(d['basis']):
+        if d.get('basis') in BASEN and self.fassung(d['basis']) and d['basis'] in FERTIG and not self.fertig_da(d['basis']):
             self.holen_los(d['basis'])
         with self.lock:
             if i in self.vms and self.lebt(self.vms[i]):
@@ -6321,6 +6329,10 @@ class Turbo:
                              *([] if w.ablage else ['-device', 'virtio-serial-pci']), '-device', 'virtserialport,chardev=draht,name=glappa.draht']
                 if os.path.exists(w.p('basis', f'{basis}-{v}', 'post')):
                     argv += ['-chardev', f'socket,id=post,{lauscht("post", 4200 + n)},server=on,wait=off', '-device', 'virtserialport,chardev=post,name=glappa.post']
+                if basis == 'minixp' and nic == 'virtio':   # ihr Kernel startet direkt: das Startprogramm der Netzwerkkarte kostet nur Zeit
+                    argv += ['-global', 'virtio-net-pci.romfile=']
+                if basis == 'minixp':           # sein Laufwerk D: leer oder mit dem ISO aus dem Blatt Bearbeiten, im Betrieb wechselbar (datei_rein)
+                    argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on' + (f',file={w.q("iso", iso)}' if iso else ''), '-device', 'ide-cd,drive=post,id=post,bus=ide.5']
                 iso = None
             elif analyse:                   # zwei DVD-Brenner, immer dieselben (der saubere Stand passt dann vor und nach dem Einrichten):
                 # beim Einrichten im einen das Windows, im anderen die Antwort-CD (darin die Werkzeuge), danach leer. Im zweiten kommen
@@ -6339,6 +6351,8 @@ class Turbo:
                 iso = None
             else:                           # ein leeres Laufwerk: darin kommen Dateien vom PC als CD
                 argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if chip == 'pc' else 'ide.5')]
+                if alt:                     # daran erkennt es ein neu gestartetes Hilfsprogramm: hier ist ein ISO vom PC selbst die CD (datei_rein)
+                    argv += ['-fw_cfg', 'name=opt/glappa/alt,string=1']
             if iso:                         # die CD: ist auf der Platte schon ein System, startet das, sonst die CD (Esc im BIOS: Auswahl)
                 argv += ['-drive', f'if=none,id=cd,media=cdrom,readonly=on,file={w.q("iso", iso)}',
                          '-device', 'ide-cd,drive=cd,bus=' + ('ide.1,unit=0' if chip == 'pc' else 'ide.4') + f',bootindex={"1" if zuerst_cd else "2"}']
@@ -6387,7 +6401,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis == 'minixp' or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
                            'analyse': bool(agent), 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':
@@ -7115,7 +7129,7 @@ class Turbo:
             with open(w.p(f'{i}.karte'), encoding='utf-8') as f:
                 karte = json.load(f)
         except (OSError, ValueError):
-            karte = {'os': 'glappa64'} if os.path.exists(w.p(f'{i}.basis')) else {}
+            karte = {'os': self.basis_art(i)} if os.path.exists(w.p(f'{i}.basis')) else {}
         karte['name'] = (str(d.get('name') or '').strip() or (str(karte.get('name') or 'VM') + ' (Kopie)'))[:30]
         if isinstance(karte.get('hw'), dict):
             karte['hw'].pop('mac', None)     # die Kopie bekommt eine eigene Netzwerkadresse
@@ -7308,11 +7322,18 @@ class Turbo:
                 dr.schloss.release()
         try:
             with vm.setdefault('postlock', threading.Lock()):
-                if vm['post']:
+                iso = bool(vm.get('scheibe')) and name.lower().endswith('.iso')      # Mini-XP und alte Systeme (32 Bit): ein ISO ist eine CD
+                if vm['post'] and not iso:
                     s, f, r = self.auftrag(vm, f'rein MARKE {n} {name}', lambda s: rumpf(s.sendall))
                     f.close()
                     s.close()
                     return {'ok': 'vm', 'name': r[3:]} if r.startswith('da ') else {'fehler': 'Auf der Platte der VM ist kein Platz mehr.'}
+                if iso:
+                    os.makedirs(self.wirt.p('post', i), exist_ok=True)
+                    neu = f'{secrets.token_hex(4)}.iso'
+                    with open(self.wirt.p('post', i, neu), 'wb') as f:
+                        rumpf(f.write)
+                    return self.cd_wechseln(i, vm, neu)
                 if n >= 1 << 32:
                     return {'fehler': 'Auf eine CD passen nur Dateien bis 4 GB.'}
                 ort, nr, von = self.wirt.p('post', i), int(d.get('nr', 0)), int(d.get('von', 1))
@@ -7332,10 +7353,20 @@ class Turbo:
         vm['cdnr'] = vm.get('cdnr', 0) + 1
         neu = f'{vm["cdnr"]}-{secrets.token_hex(3)}.iso'
         cd_abbild(self.wirt.p('post', i, neu), vm['dateien'])
-        # Erst auswerfen (auch wenn das System darin die alte CD noch haelt), dann die neue hinein
-        self.qmp(vm, ('blockdev-open-tray', {'id': 'post', 'force': True}))
-        time.sleep(1.5)
-        r = self.qmp(vm, ('blockdev-change-medium', {'id': 'post', 'filename': self.wirt.q('post', i, neu), 'format': 'raw', 'read-only-mode': 'read-only'}))
+        return self.cd_wechseln(i, vm, neu)
+
+    def cd_wechseln(self, i, vm, neu):
+        """Die CD post/ID/neu ins Laufwerk, was vorher dort lag, weg"""
+        # Erst auswerfen (auch wenn das System darin die alte CD noch haelt), dann die neue hinein. Die alte gleich ganz heraus:
+        # Linux schliesst die Schublade gern von selbst, haette sie dann wieder und verriegelte das Laufwerk
+        self.qmp(vm, ('blockdev-open-tray', {'id': 'post', 'force': True}), ('blockdev-remove-medium', {'id': 'post'}))
+        r = None
+        for _ in range(3):
+            time.sleep(1.5)
+            r = self.qmp(vm, ('blockdev-open-tray', {'id': 'post', 'force': True}),
+                         ('blockdev-change-medium', {'id': 'post', 'filename': self.wirt.q('post', i, neu), 'format': 'raw', 'read-only-mode': 'read-only'}))
+            if r is not None:
+                break
         for f in os.listdir(self.wirt.p('post', i)):
             if f != neu:
                 try:

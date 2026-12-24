@@ -1,6 +1,6 @@
 /* bilder.js - das Gesicht jeder VM: ein Logo aus icons.png oder das Icon aus ihrer ISO.
  * icons.png ist eine Reihe aus 16 x 16 Pixel grossen Bildern, pc.png der PC drumherum. */
-export const sheet = ["glappa", "ubuntu", "debian", "arch", "alpine", "tux", "windows", "dos", "haiku", "bsd", "cd", "floppy", "bombe", "neu", "mint", "fedora"];
+export const sheet = ["glappa", "ubuntu", "debian", "arch", "alpine", "tux", "windows", "dos", "haiku", "bsd", "cd", "floppy", "bombe", "neu", "mint", "fedora", "huegel"];
 /* Ohne eigenes Logo: das ihres Systems. Linux 64 Bit ist ein Alpine, kein Glappa-Linux. */
 const vom = { linux64: "alpine", eigenes: "cd", mint: "mint", ubuntu64: "ubuntu", debian64: "debian", iso64: "cd" };
 const marks = [                               /* Name der Datei oder der CD -> Logo */
