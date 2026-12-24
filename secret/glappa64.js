@@ -1483,7 +1483,7 @@
   })();
 
   /* ═══════════ Anruf vom Alien-Hund (Wunsch 2026-12-03) ═══════════
-     Wer mit Zip laenger herumsteht (RING_IDLE s - dann schlaeft er schon), dem klingelt das Handy: Moopsi, ein Alien-Hund
+     Wer mit Zip laenger herumsteht (RING_IDLE s - dann schlaeft er schon), dem klingelt das Handy: Ben, ein Alien-Hund
      (die Alien-Hunde sind die Gegner der Alien-Katzen), ruft an und beleidigt ihn nach Strich und Faden - komplett in
      Aliensprache. Ablauf: Handy brummt, die Handy-Oberflaeche federt unten rechts herein, Zip schreckt hoch und haelt das
      Handy vor sich (pose, gezeichnet in drawPlayer). Annehmen (A / Leertaste / Enter / Klick auf Gruen) -> Videoanruf: das
@@ -1493,12 +1493,14 @@
      "Anruf beendet", das Handy faehrt weg, Zip droht mit der Faust. Ablehnen (B / Esc / Klick auf Rot): er ruft sofort noch
      einmal an (hartnaeckiger); beim zweiten Mal (oder ohne Annehmen) kommt oben eine wuetende Nachricht als Banner. Selbst
      auflegen geht auch (dann ebenfalls ein Banner). Treffer, Sturz, Pause oder Tab-Wechsel brechen den Anruf ab.
-     Bild: Meme-Bild des Users (secret/glappa64-hund.jpg, 479x640, Anrufbildschirm mit Knoepfen). Fuer den Videoanruf malt
-     dogFx die weisse Schrift weg und animiert Maul/Brauen direkt im Bild (Masse fuer das 479x640-Original).
+     Bens Profilbild (Klingeln + Banner, Wunsch 2026-12-24): die gruene Alien-Katze des Users (secret/glappa64-ben.jpg, nur
+     das Foto; Name und Knoepfe liegen als HTML darueber). Im Videoanruf ist weiter Ben selbst zu sehen: Meme-Bild des Users
+     (secret/glappa64-hund.jpg, 479x640, Anrufbildschirm mit Knoepfen), dogFx malt die weisse Schrift weg und animiert
+     Maul/Brauen direkt im Bild (Masse fuer das 479x640-Original).
      Alien-Schrift = Geheimschrift: jeder Buchstabe ein eigenes Zeichen (GLYPH), die Saetze (RANTS) sind echte deutsche
-     Beleidigungen. Der Name auf dem Bild (Dreieck, Zickzack, Zickzack, Kreis-Stiel, Dreizack, V) liest sich so als MOOPSI. */
+     Beleidigungen. Auch der Name ueber dem Profilbild (NAME) steht in dieser Schrift da, darunter lesbar "BEN ruft an". */
   const Phone = (() => {
-    const RING_IDLE = 28, COOL = 75, RING_CYCLE = 2.4, RING_MAX = 13, IMG = 'glappa64-hund.jpg?v=1';
+    const RING_IDLE = 28, COOL = 75, RING_CYCLE = 2.4, RING_MAX = 13, IMG = 'glappa64-hund.jpg?v=1', PIC = 'glappa64-ben.jpg?v=1';   // PIC auch im CSS (.pm-av)
     const el = $('#phone'), ringImg = el.querySelector('.ph-ringimg'), video = el.querySelector('.ph-video'), vx = video.getContext('2d');
     const timerEl = el.querySelector('.ph-timer'), subs = el.querySelector('.ph-subs'), keysEl = el.querySelector('.ph-keys');
     const bAcc = el.querySelector('.ph-accept'), bDec = el.querySelector('.ph-decline'), bHang = el.querySelector('.ph-hang'), rage = el.querySelector('.ph-rage');
@@ -1540,11 +1542,11 @@
     // Beschimpfungen ('!' vorn = gebruellt, '~' = Knurren, '*n' = n-mal bellen); werden der Reihe nach benutzt
     const RANTS = [
       ['Na, Zip? Stehst du schon wieder nur rum?', '!Du faules Fellknäuel!', 'Deine Ohren sind viel zu groß!', 'Wir Alienhunde lachen über euch Katzen!', '!Miau, miau, du Milchschlürfer!', '~', '*2'],
-      ['Hier spricht Moopsi vom Hundeplaneten!', 'Deine Antenne empfängt nur Katzenmusik!', '!Dein Ufo ist ein fliegender Kratzbaum!', 'Und du riechst nach Thunfisch aus der Dose!', '~', '*3'],
+      ['Hier spricht Ben vom Hundeplaneten!', 'Deine Antenne empfängt nur Katzenmusik!', '!Dein Ufo ist ein fliegender Kratzbaum!', 'Und du riechst nach Thunfisch aus der Dose!', '~', '*3'],
       ['Hallo, Glatzkatze!', 'Wo ist denn dein Fell? Verloren?', '!Mein Floh springt höher als du!', 'Bald gehört das Schloss uns Hunden!', '~', '*2'],
       ['Ich sehe dich, Zip!', 'Du jagst ja sogar deinen eigenen Schwanz!', '!Peinlich! Total peinlich!', 'Die Galaxis gehört den Hunden!', '!Tschüss, Kratzbürste!', '*2'],
     ];
-    const MSG_DECLINE = 'Feigling! Ich rufe wieder an!', MSG_HANG = 'Du legst einfach auf?! Unverschämt!', NAME = 'Moopsi';
+    const MSG_DECLINE = 'Feigling! Ich rufe wieder an!', MSG_HANG = 'Du legst einfach auf?! Unverschämt!', NAME = 'Ben';
     function parse(lines) {
       return lines.map((l) => {
         if (l === '~') return { kind: 'growl', text: 'Grrrr!' };
@@ -1559,9 +1561,10 @@
     function ensureImg() {
       if (img) return;
       Snd.phone.preload();   // Klingelton gleich mit
-      img = new Image(); img.decoding = 'async'; img.src = IMG; ringImg.src = IMG;
+      img = new Image(); img.decoding = 'async'; img.src = IMG; ringImg.src = PIC;
+      el.querySelector('.ph-glyphs').replaceChildren(glyphWord(NAME));
       img.decode().then(() => {
-        try { fx = dogFx(img); msg.querySelector('.pm-av').style.background = `url(${fx.avatar}) center / cover`; }
+        try { fx = dogFx(img); }
         catch (e) { console.warn('[glappa64] Hundebild:', e && e.message); }
       }).catch(() => {});
     }
@@ -1671,10 +1674,7 @@
         }
         return work;
       }
-      // rundes Profilbild fuers Banner: Gesicht aus dem bereinigten Bild
-      const av = mk(96, 96);
-      av.getContext('2d').drawImage(clean, S(90), S(105), S(170), S(170), 0, 0, 96, 96);
-      return { render, W, H, avatar: av.toDataURL('image/jpeg', 0.85) };
+      return { render, W, H };
     }
 
     // ── Ablauf ──

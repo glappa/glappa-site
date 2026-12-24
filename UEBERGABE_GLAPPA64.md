@@ -9,7 +9,7 @@
   Peer-to-Peer-Umbau (Mehrspieler ohne eigenen Server, siehe 1.8). `3b37241` (Raumserver `mpgate`) ist damit wieder
   rückgebaut: `_docker/mpgate/`, Compose-Dienst, Apache-Abschnitte und `launch.json`-Eintrag sind raus.
 - Live: https://home.glappa.de/secret/glappa64.html (VPS: `cd ~/glappa-site && git pull --ff-only`, DocumentRoot = Repo,
-  **kein root nötig**). Aktuell **JS `?v=178`** (2026-12-03), Modelle `?v=15` (`MODEL_BYTES = 230816`).
+  **kein root nötig**). Aktuell **JS `?v=179`** (2026-12-24), Modelle `?v=15` (`MODEL_BYTES = 230816`).
 
 **Nicht von dieser Arbeit, NICHT mit committen** (liegen offen im Baum, gehören dem User): der `/backup/`-Block und die
 `.py`-Sperre in `_docker/apache/home.glappa.de.conf`, `_docker/glappa-watchdog.sh`, `scripts/README.md`,
@@ -453,7 +453,7 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   127.0.0.1:9000) und `ctx.route` auf `vendor/peerjs-1.5.5.min.js`, das `window.Peer` mit `{ host, port, path: '/' }` umhuellt;
   Chromium mit `--disable-features=WebRtcHideLocalIpsWithMdns`. Zwei Seiten im selben Kontext, Frames abwechselnd treiben.
 
-### 1.29 Anruf vom Alien-Hund (2026-12-03, `?v=177`; Klingelton + „Ben?“ `?v=178`)
+### 1.29 Anruf vom Alien-Hund (2026-12-03, `?v=177`; Klingelton + „Ben?“ `?v=178`; Bens Profilbild `?v=179`)
 - **Wunsch:** Wer mit Zip länger herumsteht, bekommt einen Anruf von einem Alien-Hund (Gegner der Alien-Katzen), der
   ihn komplett in Aliensprache beleidigt. Modul `Phone` (direkt hinter `Dialog`), Ton in `Snd.phone`, Pose in `drawPlayer`.
 - **Auslöser:** nur Figur Zip (`CAT.id === 'sphinx'`), `pl.idleT >= RING_IDLE` (28 s, Zip schläft dann schon), `mode ===
@@ -470,12 +470,16 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   droht mit der Faust. **Ablehnen** (B/Esc/Linksklick oder Klick auf Rot): ruft sofort nochmal an (`ph-urgent`), beim
   zweiten Mal oder ohne Annehmen (13 s) kommt oben ein Wut-Banner (`#phoneMsg`). **Selbst auflegen** → ebenfalls Banner.
   Abbruch (Handy fährt weg, Figur sofort frei): Gegner < 5,5 m, Treffer, Sturz, Dialog geht auf, Pause, Tab-Wechsel.
-- **Bild:** Meme-Bild des Users (Anrufbildschirm) → `secret/glappa64-hund.jpg` (479×640, 48 KB). Klingelnd wird es so
-  gezeigt (Klickflächen liegen genau auf den Knöpfen im Bild; Gehäuse `aspect-ratio 479/629` + 3,4 % Rand = Bildschirm
-  479:640 – nicht ändern, sonst verrutschen sie). Für den Videoanruf malt `dogFx` die weiße Schrift weg (Inpainting) und
+- **Profilbild (2026-12-24, `?v=179`):** Der Anrufer heißt **Ben** (`NAME`), sein Profilbild beim Klingeln und im Banner ist
+  die grüne Alien-Katze des Users → `secret/glappa64-ben.jpg` (718×959, nur das Foto; Pfad steht in `PIC` **und** im CSS
+  `.pm-av`). Name (Alien-Schrift + „BEN ruft an…“, `.ph-name`, zwischen den Fühlern) und die Knöpfe Ablehnen/Annehmen
+  (`.ph-hit`) sind HTML darüber. Im Videoanruf ist weiter Ben selbst (der grüne Hund) zu sehen, „Ben?“ und Stimme bleiben.
+- **Videobild:** Meme-Bild des Users (Anrufbildschirm) → `secret/glappa64-hund.jpg` (479×640, 48 KB); Gehäuse
+  `aspect-ratio 479/629` + 3,4 % Rand = Bildschirm 479:640. Die alten Zeichen oben im Bild (lesen sich als MOOPSI) sind
+  eingebrannt. Für den Videoanruf malt `dogFx` die weiße Schrift weg (Inpainting) und
   rechnet Maul (Kiefer-Verzerrung im Ausschnitt), Brauen, Zornesader und Zähne je Bild hinein (Maße fürs 479×640-Original).
 - **Alien-Schrift** = Geheimschrift: `GLYPH` (ein Zeichen je Buchstabe, SVG-Striche, schreiben sich per CSS `ph-write`).
-  Die Sätze sind echte (harmlose) deutsche Beleidigungen; der Name im Bild liest sich damit als **MOOPSI**.
+  Die Sätze sind echte (harmlose) deutsche Beleidigungen; der Name über dem Profilbild liest sich damit als **BEN**.
 - **Ton:** Klingelton + „Ben?“ = **Clip des Users** im Stil von Talking Ben (`N:\Downloads\Video Project 3.m4a`, Clipchamp,
   2,9 s; ersetzt seit `?v=178` die erste Aufnahme `Aufzeichnung 2026-12-03 224125.mp3`). Zwei Schnitte:
   `secret/glappa64-klingel.mp3` (22 KB) = das Klingeln des alten Telefons (0,145–1,42 s, mono, +16,5 dB → −23,5 LUFS wie
