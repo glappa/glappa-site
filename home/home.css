@@ -4,7 +4,12 @@
 
 /* Web-Font: Comic Neue als Comic-Sans-Ersatz fuer Clients ohne
    "Comic Sans MS" (Linux/Android/iOS) -> gleicher Look wie Firefox Desktop. */
-@import url('https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap');
+/* Eigene Datei statt @import von Google: der hielt die ganze Seite auf, bis Google
+   geantwortet hatte. Geladen wird sie nur, wo Comic Sans MS fehlt. */
+@font-face { font-family: 'Comic Neue'; font-weight: 400; font-display: swap;
+  src: url('../img/schrift/ComicNeue-Regular.woff') format('woff'); }
+@font-face { font-family: 'Comic Neue'; font-weight: 700; font-display: swap;
+  src: url('../img/schrift/ComicNeue-Bold.woff') format('woff'); }
 
 :root {
   --neon-green:  #00ff00;

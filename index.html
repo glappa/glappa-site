@@ -2,12 +2,15 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
+  <!-- Die Seite ist schon dunkel. Ohne diese Zeile faerbt die Erweiterung "Dark Reader" sie um und legt
+       beim Laden kurz graue Balken ueber alles. Steht darum auf jeder Seite. -->
+  <meta name="darkreader-lock">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Glappa</title>
   <meta name="keywords" content="90's Glappa Webseite, Terminal, Hacker">
   <meta name="description" content="Kleine 90's Webseite mit Retro Terminal Simulator">
   <link rel="icon" href="favicon.ico">
-  <link rel="stylesheet" href="style.css?v=18">
+  <link rel="stylesheet" href="style.css?v=19">
   <style>
     /* ── Bingus Popup ── */
     #bingus-popup {
@@ -80,9 +83,9 @@
 
   <!-- Kopfbereich -->
   <header class="header">
-    <img class="alien" src="img/gif/alien-dance.gif" alt="tanzender Alien" width="70" height="98">
-    <img class="welcome-img" id="welcomeImg" src="img/gif/welcome.gif" alt="Welcome" title="Klick mich!">
-    <img class="alien" src="img/gif/alien-dance.gif" alt="tanzender Alien" width="70" height="98">
+    <img class="alien" src="img/gif/alien-dance-klein.gif" alt="tanzender Alien" width="70" height="98">
+    <img class="welcome-img" id="welcomeImg" src="img/gif/welcome.gif" alt="Welcome" title="Klick mich!" width="600" height="173">
+    <img class="alien" src="img/gif/alien-dance-klein.gif" alt="tanzender Alien" width="70" height="98">
   </header>
 
   <h1 class="title" id="title">Willkommen auf Glappa.de</h1>
@@ -99,25 +102,25 @@
   </nav>
 
   <div class="construction">
-    <img class="rocket" src="img/gif/rocket3.gif" alt="" aria-hidden="true">
-    <img src="img/gif/Under_Construction.gif" alt="Under Construction">
-    <img class="rocket rocket--flip" src="img/gif/Rocket.gif" alt="" aria-hidden="true">
+    <img class="rocket" src="img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
+    <img src="img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
+    <img class="rocket rocket--flip" src="img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
   </div>
 
   <main>
     <section class="featured-stage">
-      <img class="tux-offset" src="img/gif/tux_computer_dig_md_clr.gif" alt="Tux am Computer">
+      <img class="tux-offset" src="img/gif/tux_computer_dig_md_clr.gif" alt="Tux am Computer" width="150" height="150">
       <img class="mario-combo" id="bingusTrigger"
            src="img/gif/mario-bingus.gif?v=9"
            alt="Bingus im Mario-Rahmen mit Spiney"
-           title="psst...">
+           title="psst..." width="712" height="709">
     </section>
 
     <!-- Isaac-Zeile: 4D-Struktur | Isaac | 4D-Struktur -->
     <div class="isaac-row">
-      <img id="gif3d1" src="img/gif/3dspace.gif" alt="4D Struktur">
-      <img id="gifIsaac" src="img/gif/tboi-isaac.gif" alt="Isaac">
-      <img id="gif3d2" src="img/gif/3dspace.gif" alt="4D Struktur">
+      <img id="gif3d1" src="img/gif/3dspace.gif" alt="4D Struktur" width="240" height="240">
+      <img id="gifIsaac" src="img/gif/tboi-isaac.gif" alt="Isaac" width="417" height="498">
+      <img id="gif3d2" src="img/gif/3dspace.gif" alt="4D Struktur" width="240" height="240">
     </div>
   </main>
 
@@ -130,9 +133,9 @@
   <!-- Footer -->
   <footer class="footer">
     <div class="construction">
-      <img class="rocket" src="img/gif/rocket3.gif" alt="" aria-hidden="true">
-      <img src="img/gif/Under_Construction.gif" alt="Under Construction">
-      <img class="rocket rocket--flip" src="img/gif/Rocket.gif" alt="" aria-hidden="true">
+      <img class="rocket" src="img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
+      <img src="img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
+      <img class="rocket rocket--flip" src="img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
     </div>
 
     <div class="footer-actions">
@@ -148,19 +151,19 @@
 
     <div class="firefox">
       <a href="https://www.firefox.com">
-        <img src="img/gif/userlovefirefox7dm4aroh2dt9.gif" alt="GO DOWNLOAD FIREFOX!">
+        <img src="img/gif/userlovefirefox7dm4aroh2dt9.gif" alt="GO DOWNLOAD FIREFOX!" width="405" height="25">
       </a>
     </div>
 
     <div class="badges">
-      <img src="img/gif/allbrowsers.gif" alt="">
-      <img src="img/gif/blinktastic_spongebob.gif" alt="">
-      <img src="img/gif/browser1.gif" alt="">
-      <img src="img/gif/browsers.gif" alt="">
-      <img src="img/gif/counter3.gif" alt="">
-      <img src="img/gif/external-content.duckduckgo.com.gif" alt="">
-      <img src="img/gif/hacker.gif" alt="">
-      <img src="img/gif/hugsnotdrugs.gif" alt="">
+      <img src="img/gif/allbrowsers.gif" alt="" width="109" height="31">
+      <img src="img/gif/blinktastic_spongebob.gif" alt="" width="150" height="20">
+      <img src="img/gif/browser1.gif" alt="" width="88" height="31">
+      <img src="img/gif/browsers.gif" alt="" width="264" height="31">
+      <img src="img/gif/counter3.gif" alt="" width="88" height="31">
+      <img src="img/gif/external-content.duckduckgo.com.gif" alt="" width="568" height="200">
+      <img src="img/gif/hacker.gif" alt="" width="88" height="31">
+      <img src="img/gif/hugsnotdrugs.gif" alt="" width="150" height="20">
     </div>
 
     <div class="marquee marquee--bottom">
@@ -170,18 +173,6 @@
 
   <script src="script.js?v=21"></script>
   <script>
-    // ── 3D/4D GIF Fix: erzwingt Neustart der Animation ──────────
-    // Entfernt ?v=9 und hängt einen Timestamp an um Browser-Cache
-    // zu umgehen der manchmal nur ein einziges Frame cached.
-    (function restartGifs() {
-      ['gif3d1','gif3d2','gifIsaac'].forEach(id => {
-        const img = document.getElementById(id);
-        if (!img) return;
-        const base = img.src.split('?')[0];
-        img.src = base + '?t=' + Date.now();
-      });
-    })();
-
     // ── Bingus Hover Easter Egg ─────────────────────────────────
     // GIFs lokal in img/ ablegen mit diesen Namen:
     //   img/gif/bingus-dance.gif   → tanzende Nacktkatze

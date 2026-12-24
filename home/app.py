@@ -100,13 +100,17 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="de">
 <head>
 <meta charset="UTF-8">
+<meta name="darkreader-lock">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT.DL &mdash; Glappa</title>
 <link rel="icon" href="/img/favicon.ico">
 <style>
   /* Web-Font: Comic Neue als Comic-Sans-Ersatz fuer Clients ohne
      "Comic Sans MS" (Android/iOS/Linux) -> Look wie Firefox Desktop. */
-  @import url('https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap');
+  @font-face {{ font-family: 'Comic Neue'; font-weight: 400; font-display: swap;
+    src: url('/img/schrift/ComicNeue-Regular.woff') format('woff'); }}
+  @font-face {{ font-family: 'Comic Neue'; font-weight: 700; font-display: swap;
+    src: url('/img/schrift/ComicNeue-Bold.woff') format('woff'); }}
   :root {{
     --neon-green: #00ff00;
     --neon-pink:  #ff00ff;
@@ -435,7 +439,7 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
 
   <header class="header">
-    <img class="alien" src="/img/gif/alien-dance.gif" alt="" width="70" height="98">
+    <img class="alien" src="/img/gif/alien-dance-klein.gif" alt="" width="70" height="98">
     <div class="page-banner yellow">
       <h2>YT ▸ RIP ▸ MP3</h2>
 <pre>
@@ -445,7 +449,7 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
    '--------------------'
 </pre>
     </div>
-    <img class="alien" src="/img/gif/alien-dance.gif" alt="" width="70" height="98">
+    <img class="alien" src="/img/gif/alien-dance-klein.gif" alt="" width="70" height="98">
   </header>
 
   <h1 class="title">YT<em>.</em>DL</h1>
@@ -470,9 +474,9 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   </nav>
 
   <div class="construction">
-    <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true">
-    <img src="/img/gif/Under_Construction.gif" alt="Under Construction">
-    <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true">
+    <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
+    <img src="/img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
+    <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
   </div>
 
   <main class="card">
@@ -540,9 +544,9 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <footer class="footer">
     <div class="construction">
-      <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true">
-      <img src="/img/gif/Under_Construction.gif" alt="Under Construction">
-      <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true">
+      <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
+      <img src="/img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
+      <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
     </div>
 
     <div class="footer-actions">
@@ -558,19 +562,19 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="firefox">
       <a href="https://www.firefox.com">
-        <img src="/img/gif/userlovefirefox7dm4aroh2dt9.gif" alt="GO DOWNLOAD FIREFOX!">
+        <img src="/img/gif/userlovefirefox7dm4aroh2dt9.gif" alt="GO DOWNLOAD FIREFOX!" width="405" height="25">
       </a>
     </div>
 
     <div class="badges">
-      <img src="/img/gif/allbrowsers.gif" alt="">
-      <img src="/img/gif/blinktastic_spongebob.gif" alt="">
-      <img src="/img/gif/browser1.gif" alt="">
-      <img src="/img/gif/browsers.gif" alt="">
-      <img src="/img/gif/counter3.gif" alt="">
-      <img src="/img/gif/external-content.duckduckgo.com.gif" alt="">
-      <img src="/img/gif/hacker.gif" alt="">
-      <img src="/img/gif/hugsnotdrugs.gif" alt="">
+      <img src="/img/gif/allbrowsers.gif" alt="" width="109" height="31">
+      <img src="/img/gif/blinktastic_spongebob.gif" alt="" width="150" height="20">
+      <img src="/img/gif/browser1.gif" alt="" width="88" height="31">
+      <img src="/img/gif/browsers.gif" alt="" width="264" height="31">
+      <img src="/img/gif/counter3.gif" alt="" width="88" height="31">
+      <img src="/img/gif/external-content.duckduckgo.com.gif" alt="" width="568" height="200">
+      <img src="/img/gif/hacker.gif" alt="" width="88" height="31">
+      <img src="/img/gif/hugsnotdrugs.gif" alt="" width="150" height="20">
     </div>
 
     <div class="marquee marquee--bottom">
@@ -1220,15 +1224,22 @@ def healthz():
 # ── Same-origin Assets (Bilder, Cursor, Favicon) ──────────────────
 # Werden direkt aus der Repo-Wurzel ausgeliefert. send_from_directory
 # schuetzt automatisch gegen Path-Traversal. Lange Cache-Zeit, da statisch.
+# "immutable": beim Aktualisieren (F5) nicht fuer jedes Bild einzeln nachfragen,
+# hier waere das jedes Mal eine neue TLS-Verbindung.
+def _fest(resp):
+    if resp.status_code == 200:
+        resp.headers['Cache-Control'] = 'public, max-age=86400, immutable'
+    return resp
+
 @Downloader.route('/img/<path:subpath>')
 def serve_img(subpath):
-    return send_from_directory(os.path.join(SITE_ROOT, 'img'), subpath,
-                               max_age=86400)
+    return _fest(send_from_directory(os.path.join(SITE_ROOT, 'img'), subpath,
+                                     max_age=86400))
 
 @Downloader.route('/coursor/<path:subpath>')
 def serve_coursor(subpath):
-    return send_from_directory(os.path.join(SITE_ROOT, 'coursor'), subpath,
-                               max_age=86400)
+    return _fest(send_from_directory(os.path.join(SITE_ROOT, 'coursor'), subpath,
+                                     max_age=86400))
 
 @Downloader.route('/favicon.ico')
 def serve_favicon():
