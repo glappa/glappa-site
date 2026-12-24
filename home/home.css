@@ -135,6 +135,17 @@ body {
   opacity: 0.75;
 }
 
+/* Haus statt HOME-Schrift: die Schrift bleibt unsichtbar als Platzhalter, das Haus fuellt genau ihre Flaeche */
+.page-banner--haus { position: relative; }
+.page-banner--haus h2,
+.page-banner--haus pre { visibility: hidden; }
+.banner-haus {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
 /* ---------- Navigation ---------- */
 .nav {
   text-align: center;
