@@ -1495,12 +1495,12 @@
      auflegen geht auch (dann ebenfalls ein Banner). Treffer, Sturz, Pause oder Tab-Wechsel brechen den Anruf ab.
      Bens Profilbild (Klingeln + Banner, Wunsch 2026-12-24): die gruene Alien-Katze des Users (secret/glappa64-ben.jpg, nur
      das Foto; Name und Knoepfe liegen als HTML darueber). Im Videoanruf ist weiter Ben selbst zu sehen: Meme-Bild des Users
-     (secret/glappa64-hund.jpg, 479x640, Anrufbildschirm mit Knoepfen), dogFx malt die weisse Schrift weg und animiert
-     Maul/Brauen direkt im Bild (Masse fuer das 479x640-Original).
+     (secret/glappa64-hund.jpg, 479x640, Anrufbildschirm mit Knoepfen; die Zeichen ueber dem Gesicht sind seit ?v=2 aus dem
+     Bild entfernt), dogFx malt die restliche weisse Schrift weg und animiert Maul/Brauen direkt im Bild (Masse fuer 479x640).
      Alien-Schrift = Geheimschrift: jeder Buchstabe ein eigenes Zeichen (GLYPH), die Saetze (RANTS) sind echte deutsche
      Beleidigungen. Auch der Name ueber dem Profilbild (NAME) steht in dieser Schrift da, darunter lesbar "BEN ruft an". */
   const Phone = (() => {
-    const RING_IDLE = 28, COOL = 75, RING_CYCLE = 2.4, RING_MAX = 13, IMG = 'glappa64-hund.jpg?v=1', PIC = 'glappa64-ben.jpg?v=1';   // PIC auch im CSS (.pm-av)
+    const RING_IDLE = 28, COOL = 75, RING_CYCLE = 2.4, RING_MAX = 13, IMG = 'glappa64-hund.jpg?v=2', PIC = 'glappa64-ben.jpg?v=1';   // PIC auch im CSS (.pm-av)
     const el = $('#phone'), ringImg = el.querySelector('.ph-ringimg'), video = el.querySelector('.ph-video'), vx = video.getContext('2d');
     const timerEl = el.querySelector('.ph-timer'), subs = el.querySelector('.ph-subs'), keysEl = el.querySelector('.ph-keys');
     const bAcc = el.querySelector('.ph-accept'), bDec = el.querySelector('.ph-decline'), bHang = el.querySelector('.ph-hang'), rage = el.querySelector('.ph-rage');
@@ -1573,8 +1573,8 @@
       const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
       const clean = mk(W, H), cx = clean.getContext('2d', { willReadFrequently: true });
       cx.drawImage(im, 0, 0);
-      // weisse Schrift des Anruf-Bildschirms weg: "calling...", Wecker + "Remind Me", Sprechblase + "Message"
-      for (const r of [[182, 138, 300, 172], [26, 348, 164, 448], [320, 348, 444, 448]]) inpaint(cx, r.map(S));
+      // weisse Schrift des Anruf-Bildschirms weg: Wecker + "Remind Me", Sprechblase + "Message"
+      for (const r of [[26, 348, 164, 448], [320, 348, 444, 448]]) inpaint(cx, r.map(S));
       function inpaint(c, [x0, y0, x1, y1]) {
         const w = x1 - x0, h = y1 - y0, id = c.getImageData(x0, y0, w, h), d = id.data, n = w * h;
         let m = new Uint8Array(n);
