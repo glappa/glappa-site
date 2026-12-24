@@ -9,7 +9,7 @@
   Peer-to-Peer-Umbau (Mehrspieler ohne eigenen Server, siehe 1.8). `3b37241` (Raumserver `mpgate`) ist damit wieder
   rückgebaut: `_docker/mpgate/`, Compose-Dienst, Apache-Abschnitte und `launch.json`-Eintrag sind raus.
 - Live: https://home.glappa.de/secret/glappa64.html (VPS: `cd ~/glappa-site && git pull --ff-only`, DocumentRoot = Repo,
-  **kein root nötig**). Aktuell **JS `?v=180`** (2026-12-24), Modelle `?v=15` (`MODEL_BYTES = 230816`).
+  **kein root nötig**). Aktuell **JS `?v=180`** (2026-12-24), Modelle `?v=16` (`MODEL_BYTES = 331904`).
 
 **Nicht von dieser Arbeit, NICHT mit committen** (liegen offen im Baum, gehören dem User): der `/backup/`-Block und die
 `.py`-Sperre in `_docker/apache/home.glappa.de.conf`, `_docker/glappa-watchdog.sh`, `scripts/README.md`,
@@ -51,7 +51,8 @@ Commit nur auf ausdrücklichen Wunsch (Arbeitsweise: direkt auf `main`, siehe Me
 
 ### 1.3 Figuren
 - **Katzen** (Knuddel, Sphinx, Astro, Neon): Arme, Beine, Schweife aus Blender (durchgehende Flächen statt Kugel-Stapel,
-  Manschetten mit harter Kante, Stiefel mit flacher Sohle). **Köpfe und Körper sind noch prozedural.**
+  Manschetten mit harter Kante, Stiefel mit flacher Sohle). Köpfe, Körper und Lider seit 2026-12-24
+  ebenfalls aus Blender (`catskin.py`, siehe 1.30).
 - **Kappi** (5. Figur, `blenderOnly: true` in `CAT_DEFS`): nach den Maßen eines SM64-Referenzmodells (Kopf 43 % der Höhe),
   Dicken nach Front-/Seitenbild. Rig: `legX .155, legY .672, bodyY .887, armX .32, armY 1.078, headY 1.63, headZ .03,
   tailY .66, tailZ -.24`. Nur in der Figurenwahl, wenn die Modelldatei geladen ist. Figurenwahl-Raster: `--n = CATS.length`.
@@ -498,6 +499,16 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   kleiner, damit Zip sichtbar bleibt). `?v=178`: beim Klingeln läuft nur die 2,1-s-Schleife, „Ben?“ startet ~60 ms nach
   dem Annehmen, Maul öffnet sich ~0,7 s danach (= Wort), Auflegen mitten im „Ben?“ und ohne Ton geprüft.
 
+### 1.30 Katzen: Köpfe und Körper aus Blender (2026-12-24, Modelle `?v=16`)
+- **`tools/blender/catskin.py`**: dieselben Kugelmaße wie in `CAT_DEFS`, aber weich vereinigt (`Field`, Abstandsfeld) und mit
+  EINER geschlossenen Haut überzogen (`skin_head`: Ringe um die Schnauzenachse, `skin_body`: waagrechte Ringe bis in den
+  Hals). Keine Nähte mehr an Hüfte, Hals und Wangen. Augen = eine Kuppel mit Farbringen, Ohren mit Mulde, Bauchfleck liegt
+  auf der Haut (`patch`). Köpfe 888–1042 statt 1328–1478 Dreiecke, Körper etwas mehr (306–692). Rechnet in Spiel-Achsen.
+- **Nur Teile neu bauen:** `… --python tools/blender/build_models.py -- catskin` ersetzt nur diese Teile, der Rest der G64M
+  bleibt bitgenau (`g64m.update`). **Ohne `-- <modul>` ändern sich auch Schloss und Kappi**: `castle.py` auf `main` baut
+  nicht dasselbe Schloss wie das in der Datei (4931 statt 4955 Dreiecke) – also immer mit Modulnamen bauen.
+- `glappa64.js` ist unverändert; ohne Modelldatei erscheinen weiter die alten prozeduralen Köpfe und Körper.
+
 ### 1.9 Handy: Hoch- und Querformat (2026-09-27)
 - Hochformat war kaum spielbar: fester senkrechter Blickwinkel 0,95 rad → bei 375×812 nur ~26° waagrecht. Jetzt `fovFor(aspect)`
   (bei `toScreen`): waagrecht mind. `H_FOV_MIN` 0,9 rad, senkrecht gedeckelt auf 1,5 rad → Hochformat 86°/47°, Querformat
@@ -522,7 +533,6 @@ Ohne Relais bleibt die Verbindung zwischen verschiedenen Netzen Glückssache. Op
 ### 2.x ERLEDIGT 2026-09-26: Hocke-Moves und Mehrspieler – siehe 1.7/1.8.
 
 ### 2.3 Kleinere Punkte
-- Köpfe + Körper der 4 Katzen nach Blender (Körper hat sichtbare Naht zwischen Brust- und Hüft-Ellipsoid).
 - Kappis Kopf-Budget weiter senken (jetzt 768 Dreiecke).
 - Wandsprung-Schacht im Gym neu messen (Kommentar bei `MAX_KICKS` ist als veraltet markiert).
 - Donald-Duck-Mod wurde abgelehnt (s. 4); angeboten: eine **eigene** Enten-Figur über die Pipeline.

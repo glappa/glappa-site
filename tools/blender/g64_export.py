@@ -85,12 +85,12 @@ def part_from_object(obj, depsgraph, name=None):
         ev.to_mesh_clear()
 
 
-def export(path, objects=None, verbose=True):
-    """Schreibt alle Mesh-Objekte (Standard: die der aktuellen Szene) nach path."""
+def export(path, objects=None, verbose=True, update=False):
+    """Schreibt alle Mesh-Objekte (Standard: die der aktuellen Szene) nach path (update: nur diese Teile ersetzen)."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
     objs = objects if objects is not None else [o for o in bpy.context.scene.objects if o.type == 'MESH']
     parts = [part_from_object(o, depsgraph) for o in objs]
-    size = g64m.write(path, parts)
+    size = g64m.update(path, parts) if update else g64m.write(path, parts)
     if verbose:
         for p in parts:
             print(f'  {p.name:22s} {p.vert_count:5d} Ecken  {p.tri_count:5d} Dreiecke')

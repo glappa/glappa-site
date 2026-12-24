@@ -4,6 +4,10 @@ Aufruf (Windows):
   "C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe" --background ^
       --factory-startup --python tools\\blender\\build_models.py
 
+Nur einzelne Module neu bauen (alle anderen Teile bleiben bitgenau): Namen hinter "--",
+z. B. ... --python tools\\blender\\build_models.py -- catskin
+Das ist der sichere Weg: die Datei wurde bei Kappi und Schloss auch ohne Blender gepatcht.
+
 Danach wird in secret/glappa64.html automatisch MODEL_BYTES und die ?v=-Nummer
 der Modelldatei nachgezogen, damit der Ladebalken stimmt und Browser-Caches die
 neue Datei auch wirklich holen.
@@ -21,6 +25,7 @@ if HERE not in sys.path:
 import g64_build as B          # noqa: E402
 import g64_export              # noqa: E402
 import cats                    # noqa: E402
+import catskin                 # noqa: E402
 import kappi                   # noqa: E402
 import props                   # noqa: E402
 import castle                  # noqa: E402
@@ -49,9 +54,11 @@ def patch_html(size):
 
 def main():
     B.clear()
-    objs = cats.build_all() + kappi.build_all() + props.build_all() + castle.build_all()
+    mods = {'cats': cats, 'catskin': catskin, 'kappi': kappi, 'props': props, 'castle': castle}
+    only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    objs = [o for k, m in mods.items() if not only or k in only for o in m.build_all()]
     print(f'{len(objs)} Teile gebaut:')
-    parts, size = g64_export.export(OUT, objs)
+    parts, size = g64_export.export(OUT, objs, update=bool(only))
     patch_html(size)
     print(f'  -> {OUT}')
 

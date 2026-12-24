@@ -98,7 +98,27 @@ class Part:
 
 def write(path, parts):
     """Schreibt die Teile nach path und liefert die Dateigroesse."""
-    enc = [p.encode() for p in parts]
+    return _write(path, parts, [p.encode() for p in parts])
+
+
+class _Raw:
+    """Unveraendert uebernommenes Teil aus einer bestehenden Datei."""
+
+    def __init__(self, d):
+        self.name, self.vert_count, self.tri_count = d['name'], d['vertCount'], d['triCount']
+
+
+def update(path, parts):
+    """Ersetzt/ergaenzt nur die genannten Teile in path; alle anderen bleiben bitgenau."""
+    old, raw = read(path)
+    ends = sorted(d['offset'] for d in old) + [len(raw)]
+    new = {p.name: p for p in parts}
+    keep = [d for d in old if d['name'] not in new]
+    enc = [(d['flags'], d['bbox'][:3], d['bbox'][3:], raw[d['offset']:ends[ends.index(d['offset']) + 1]]) for d in keep]
+    return _write(path, [_Raw(d) for d in keep] + list(parts), enc + [p.encode() for p in parts])
+
+
+def _write(path, parts, enc):
     head = bytearray(MAGIC + struct.pack('<HH', VERSION, len(parts)))
     entries = bytearray()
     for p, (flags, lo, hi, _) in zip(parts, enc):
