@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="darkreader-lock">
+  <script>for (const e of document.querySelectorAll('.darkreader--fallback')) e.remove()</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>&#9829; &Auml;STHETIK &#9829; &mdash; Glappa</title>
   <meta name="keywords" content="Glappa Aesthetik scene emo goth nightcore trance 2000s 2005 blingee picmix">
@@ -182,6 +183,7 @@
       text-align: center; font-size: clamp(.95rem, 2.8vw, 1.3rem);
       margin: 10px auto 6px; display: flex; flex-wrap: wrap;
       justify-content: center; gap: 6px 10px; max-width: 980px;
+      padding: 0 calc(var(--rahmen) + 6px); box-sizing: border-box;   /* nicht unter den Rahmen */
     }
     .nav a {
       text-decoration: none; padding: 3px 12px; display: inline-block;

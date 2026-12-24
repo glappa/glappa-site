@@ -101,6 +101,7 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="darkreader-lock">
+<script>for (const e of document.querySelectorAll('.darkreader--fallback')) e.remove()</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT.DL &mdash; Glappa</title>
 <link rel="icon" href="/img/favicon.ico">
@@ -400,6 +401,23 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     font-size: 0.78rem; color: var(--neon-yellow);
   }}
 
+  /* Warteschlange */
+  #queueBox {{
+    display: none; margin-top: 18px; padding: 12px 14px;
+    background: #000; border: 3px double var(--neon-yellow); line-height: 1.45;
+  }}
+  #queueBox.show {{ display: block; }}
+  #queueBox .q-kopf {{ color: var(--neon-yellow); font-weight: bold; letter-spacing: 1px; text-align: center; }}
+  #queueBox .q-zeit {{
+    font-family: "Courier New", monospace; font-weight: bold; text-align: center;
+    font-size: clamp(1.6rem, 8vw, 2.4rem); color: var(--neon-green);
+    text-shadow: 0 0 8px var(--neon-green); font-variant-numeric: tabular-nums;
+  }}
+  #queueBox .q-wann {{ text-align: center; color: var(--neon-cyan); font-size: 0.95rem; }}
+  #queueBox .q-text {{ margin-top: 10px; font-size: 0.9rem; color: #fff; }}
+  #queueBox .q-mehr {{ margin-top: 6px; font-size: 0.8rem; color: #bbb; }}
+  #progressBox.wartet .track, #progressBox.wartet .prog-meta {{ display: none; }}
+
   /* Status */
   #status {{ margin-top: 12px; font-size: 0.85rem; min-height: 1.1rem; color: #ccc; }}
   #status.err {{ color: var(--neon-pink); text-shadow: 0 0 6px var(--neon-pink); }}
@@ -526,7 +544,16 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
-    <div id="status"></div>
+    <div id="queueBox">
+      <div class="q-kopf">&#9733; IN DER WARTESCHLANGE &#9733;</div>
+      <div class="q-zeit" id="qZeit" role="timer"></div>
+      <div class="q-wann" id="qWann"></div>
+      <div class="q-text">YouTube blockt den Server gerade (Bot-Check). Dein Video l&auml;dt von selbst,
+        sobald es wieder geht. Lass diese Seite einfach offen.</div>
+      <div class="q-mehr" id="qMehr"></div>
+    </div>
+
+    <div id="status" role="status"></div>
     <div id="tunesHint" style="display:none;margin-top:14px;text-align:center">
       <a id="tunesLink" href="#" target="_blank" style="
         display:inline-block;padding:10px 22px;
@@ -608,7 +635,7 @@ async function fetchInfo() {{
   if (url !== infoUrl) clearInfo();
   infoUrl = url;
   const nr = ++infoNr;
-  setSt('Fetching info…', '');
+  setSt('Video wird gesucht …', '');
   try {{
     const r = await fetch('/info', {{
       method: 'POST',
@@ -617,7 +644,7 @@ async function fetchInfo() {{
     }});
     const d = await r.json();
     if (nr !== infoNr) return;    // inzwischen steht ein anderer Link im Feld
-    if (!r.ok) {{ setSt(d.error || 'Error', 'err'); return; }}
+    if (!r.ok) {{ setSt(d.error || 'Das hat nicht geklappt.', 'err'); return; }}
     document.getElementById('thumb').src          = d.thumb;
     document.getElementById('pTitle').textContent = d.title;
     document.getElementById('pMeta').textContent  =
@@ -625,7 +652,7 @@ async function fetchInfo() {{
     document.getElementById('preview').classList.add('show');
     showKind(d.kind || '');
     setSt('', '');
-  }} catch(e) {{ if (nr === infoNr) setSt('Network error: ' + e.message, 'err'); }}
+  }} catch(e) {{ if (nr === infoNr) setSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); }}
 }}
 
 function fmtDur(s) {{
@@ -657,13 +684,56 @@ function setQ(btn) {{
   btn.classList.add('on'); quality = btn.dataset.q;
 }}
 
+// ── Warteschlange ────────────────────────────────────────────────
+// Der Server schickt Sekunden bis zum naechsten Versuch, gezaehlt wird hier.
+// So stimmt die Anzeige auch zwischen zwei Nachrichten (alle 20 s eine).
+const TITEL = document.title;
+let warte = null, warteUhr = 0;
+
+function uhrzeit(ms) {{
+  return new Date(ms).toLocaleTimeString('de-DE', {{hour: '2-digit', minute: '2-digit'}});
+}}
+function zeigeWarte(d) {{
+  const jetzt = Date.now();
+  warte = {{um: jetzt + d.naechster * 1000}};
+  const mehr = [];
+  if (d.versuche) mehr.push(d.versuche === 1 ? 'Bisher 1 Versuch' : 'Bisher ' + d.versuche + ' Versuche');
+  if (d.sperre >= 60) mehr.push('YouTube blockt seit ' + uhrzeit(jetzt - d.sperre * 1000) + ' Uhr');
+  if (d.rest) mehr.push('Gewartet wird bis ' + uhrzeit(jetzt + d.rest * 1000) + ' Uhr');
+  if (d.naechster) document.getElementById('qMehr').textContent = mehr.join(' · ');
+  document.getElementById('queueBox').classList.add('show');
+  document.getElementById('progressBox').classList.add('wartet');
+  clearInterval(warteUhr);
+  warteUhr = setInterval(tickWarte, 500);
+  tickWarte();
+}}
+function tickWarte() {{
+  if (!warte) return;
+  const s = Math.max(0, Math.ceil((warte.um - Date.now()) / 1000));
+  const t = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  document.getElementById('qZeit').textContent = s ? t : 'JETZT';
+  document.getElementById('qWann').textContent = s
+    ? 'bis zum nächsten Versuch (um ' + uhrzeit(warte.um) + ' Uhr)'
+    : 'Neuer Versuch bei YouTube läuft …';
+  document.title = (s ? '⏳ ' + t : '⏳ Versuch läuft') + ' · ' + TITEL;
+}}
+function warteEnde() {{
+  clearInterval(warteUhr);
+  if (warte) document.title = TITEL;
+  warte = null;
+  document.getElementById('queueBox').classList.remove('show');
+  document.getElementById('progressBox').classList.remove('wartet');
+}}
+
 // ── Download ─────────────────────────────────────────────────────
 async function startDownload() {{
   const url = document.getElementById('urlInput').value.trim();
-  if (!url) {{ setSt('Please enter a URL.', 'err'); return; }}
+  if (!url) {{ setSt('Erst einen Link einfügen.', 'err'); return; }}
 
   if (url !== infoUrl) clearInfo();
   setSt('', '');
+  warteEnde();
+  if (evtSrc) evtSrc.close();     // ein wartendes Video macht dem neuen Platz
   document.getElementById('dlBtn').disabled = true;
   document.getElementById('bar').classList.remove('done');
   setBar(0,'','','');
@@ -679,19 +749,23 @@ async function startDownload() {{
       body: JSON.stringify({{url, format: fmt, quality, warten: true}})
     }});
     const d = await r.json();
-    if (!r.ok) {{ setSt(d.error || 'Error', 'err'); unlock(); return; }}
+    if (!r.ok) {{ setSt(d.error || 'Das hat nicht geklappt.', 'err'); unlock(); return; }}
     jobId = d.job_id;
-  }} catch(e) {{ setSt('Network error: ' + e.message, 'err'); unlock(); return; }}
+  }} catch(e) {{ setSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); unlock(); return; }}
 
-  if (evtSrc) evtSrc.close();
   const src = evtSrc = new EventSource('/progress/' + jobId);
   let wartet = false;             // steht das Video in der Warteschlange?
 
   evtSrc.addEventListener('progress', e => {{
     const d = JSON.parse(e.data);
     if (d.title) document.getElementById('progTitle').textContent = d.title;
-    // note: Warte-Hinweis bei YouTubes Bot-Check ('' raeumt ihn wieder weg)
-    if (d.note !== undefined) setSt(d.note, '');
+    // Beim Warten steht alles im Kasten, sonst zeigt note den kurzen Hinweis
+    // ("neuer Versuch in 4 s"); '' raeumt ihn wieder weg.
+    if (d.wartet && d.naechster !== undefined) {{ zeigeWarte(d); setSt('', ''); }}
+    else {{
+      if (d.wartet === false) warteEnde();
+      if (d.note !== undefined) setSt(d.note, '');
+    }}
     if (d.wartet !== undefined && d.wartet !== wartet) {{
       wartet = d.wartet;
       document.getElementById('dlBtn').disabled = !wartet;   // beim Warten darf man einen anderen Link nehmen
@@ -701,8 +775,9 @@ async function startDownload() {{
 
   evtSrc.addEventListener('done', e => {{
     const d = JSON.parse(e.data);
-    evtSrc.close();
-    if (d.error) {{ setSt('Error: ' + d.error, 'err'); unlock(); return; }}
+    src.close();
+    warteEnde();
+    if (d.error) {{ setSt(d.error, 'err'); unlock(); return; }}
     setBar(100, d.total||'', '', '');
     document.getElementById('bar').classList.add('done');
     setSt('✓ Fertig! Download startet…', 'ok');
@@ -722,7 +797,10 @@ async function startDownload() {{
   evtSrc.onerror = () => {{
     // Beim Warten verbindet sich der Browser nach einem Aussetzer selbst neu.
     if (wartet && src.readyState !== EventSource.CLOSED) return;
-    src.close(); setSt('Connection lost.', 'err'); unlock();
+    const war = wartet;
+    src.close(); warteEnde(); unlock();
+    setSt('Verbindung zum Server verloren. Drück nochmal auf DOWNLOAD'
+          + (war ? ', dann steht dein Video wieder in der Warteschlange.' : '.'), 'err');
   }};
 }}
 
@@ -915,6 +993,31 @@ BOT_INFO_MSG = ('YouTube blockt den Server gerade (Bot-Check). Drück trotzdem a
                 'DOWNLOAD: Dein Video kommt in die Warteschlange und lädt von '
                 'selbst, sobald YouTube wieder antwortet.')
 
+# Haeufige yt-dlp-Meldungen in Klartext. Der Originaltext steht immer im
+# Container-Log ("[yt] Download fehlgeschlagen ...").
+_KLARTEXT = (
+    ('http error 403',          'YouTube gibt diese Datei gerade nicht heraus (Fehler 403). Versuch es in '
+                                'ein paar Minuten nochmal oder nimm eine andere Qualität.'),
+    ('confirm your age',        'Das Video hat eine Altersgrenze. Ohne Anmeldung gibt YouTube es nicht heraus.'),
+    ('private video',           'Das Video ist privat.'),
+    ('members-only',            'Das Video ist nur für Kanalmitglieder.'),
+    ('requested format is not', 'Diese Qualität gibt es bei dem Video nicht. Nimm eine andere.'),
+    ('video unavailable',       'Dieses Video gibt es nicht mehr, oder es ist für den Server gesperrt.'),
+    ('is not a valid url',      'Das ist kein gültiger Link.'),
+    ('unsupported url',         'Diesen Link kann ich nicht laden. Es gehen YouTube und Pinterest.'),
+)
+
+
+def _klartext(msg: str) -> str:
+    """Fehlertext fuer den Besucher: bekannte Faelle auf Deutsch, sonst das
+    Original ohne Farbcodes und ohne das doppelte "ERROR:" davor."""
+    klein = msg.lower()
+    for teil, text in _KLARTEXT:
+        if teil in klein:
+            return text
+    return re.sub(r'\x1b\[[0-9;]*m', '', msg).removeprefix('ERROR:').strip()
+
+
 # ── Bot-Check: kurz warten und nochmal ────────────────────────────
 # Der VPS steht in einem Rechenzentrum, und solchen IPs misstraut YouTube.
 # Die Sperre kommt und geht in Minuten: Am 2026-12-10 kam um 20:38:23 (UTC)
@@ -975,12 +1078,19 @@ def _sperre_rest(buchen: bool = False) -> float:
         return 0.0
 
 
-def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float) -> bool:
+def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float, versuche: int = 0) -> bool:
     """Haelt einen Job in der Warteschlange. True = jetzt darf er fragen,
-    False = zu lange gewartet. Ist die Seite zu, kommt _NiemandDa."""
+    False = zu lange gewartet. Ist die Seite zu, kommt _NiemandDa.
+
+    Die Seite bekommt Sekunden (naechster, sperre, rest) und zaehlt selbst
+    herunter; Uhrzeiten rechnet sie mit ihrer eigenen Uhr aus. 'note' ist
+    derselbe Hinweis als Text, fuer Seiten, die noch offen sind."""
     while True:
         rest = _sperre_rest(buchen=True)
         if rest <= 0:
+            q.put({'type':'progress','percent':0,'title':'','total':'','speed':'','eta':'',
+                   'wartet': True, 'naechster': 0, 'versuche': versuche,
+                   'note': 'Neuer Versuch bei YouTube läuft …'})
             return True
         now = time.time()
         if now > bis:
@@ -994,7 +1104,8 @@ def _warte_auf_youtube(job_id: str, q: queue.Queue, bis: float) -> bool:
             raise _NiemandDa()
         wann = f'{int(rest // 60) + 1} min' if rest > 60 else f'{int(rest) + 1} s'
         q.put({'type':'progress','percent':0,'title':'','total':'','speed':'','eta':'',
-               'wartet': True,
+               'wartet': True, 'naechster': round(rest), 'versuche': versuche,
+               'sperre': round(now - (_SPERRE['seit'] or now)), 'rest': max(0, round(bis - now)),
                'note': 'YouTube blockt den Server gerade. Dein Video steht in der '
                        'Warteschlange und lädt von selbst, sobald es wieder geht '
                        f'(nächster Versuch in {wann}). Lass diese Seite einfach offen.'})
@@ -1280,21 +1391,24 @@ def info():
     # Bekannte Sperre: nicht noch dazwischenfragen, der Download-Knopf stellt an.
     if _sperre_rest() > 0:
         return jsonify({'error': BOT_INFO_MSG}), 503
-    for versuch in range(len(INFO_RETRY_WAITS) + 1):
+    # Sperre bekannt, aber der naechste Versuch ist wieder erlaubt: nur einer.
+    pausen = () if _SPERRE['seit'] else INFO_RETRY_WAITS
+    for versuch in range(len(pausen) + 1):
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 data = ydl.extract_info(url, download=False, process=False)
             break
         except Exception as e:
             msg = str(e)
-            if _bot_error(msg) and versuch < len(INFO_RETRY_WAITS):
+            if _bot_error(msg) and versuch < len(pausen):
                 print(f'[yt] Bot-Check bei /info, Versuch {versuch + 1}: {url}', flush=True)
-                time.sleep(INFO_RETRY_WAITS[versuch])
+                time.sleep(pausen[versuch])
                 continue
             if _bot_error(msg):
                 _sperre_merken()
                 return jsonify({'error': BOT_INFO_MSG}), 503
-            return jsonify({'error': msg}), 500
+            print(f'[yt] Vorschau fehlgeschlagen: {url}: {msg[:300]}', flush=True)
+            return jsonify({'error': _klartext(msg)}), 500
     _sperre_weg()
     _info_cache_put(url, data)
     return jsonify({
@@ -1386,21 +1500,24 @@ def start():
                 }]
                 target_ext = 'mp3'
             else:
-                # bv* = best video, ba = best audio. + merged ffmpeg ein mp4.
-                # YouTube liefert >720p NUR als getrennte Streams - drum bv*+ba
-                # statt 'best' das nur progressive (max ~720p) kennt.
+                # bv = beste Videospur OHNE Ton, ba = beste Tonspur, ffmpeg macht
+                # daraus ein mp4. Nicht 'bv*': das nimmt auch YouTubes altes
+                # Komplettformat 18 (Bild und Ton in einer Datei, 360p) und zog es
+                # bei 360p immer vor. Genau das lehnt YouTube mit Fehler 403 ab,
+                # waehrend die getrennten Spuren desselben Videos ankommen
+                # (gemessen 2026-12-24).
                 # Bevorzuge h264/aac falls verfuegbar (no-reencode merge), sonst alles.
                 # 360/720/1080: AVC bevorzugen (kein ffmpeg-Reencode noetig)
                 # BEST: einfach das absolut beste (4K wenn verfuegbar, auch wenn
                 #       AV1/VP9 -> ffmpeg muss evtl. in mp4 reencoden)
                 qmap = {
-                    '360p':  'bv*[height<=360][vcodec~="avc"]+ba[ext=m4a]/'
-                             'bv*[height<=360]+ba/b[height<=360]',
-                    '720p':  'bv*[height<=720][vcodec~="avc"]+ba[ext=m4a]/'
-                             'bv*[height<=720]+ba/b[height<=720]',
-                    '1080p': 'bv*[height<=1080][vcodec~="avc"]+ba[ext=m4a]/'
-                             'bv*[height<=1080]+ba/b[height<=1080]/b',
-                    'best':  'bv*+ba/b',
+                    '360p':  'bv[height<=360][vcodec~="avc"]+ba[ext=m4a]/'
+                             'bv[height<=360]+ba/b[height<=360]',
+                    '720p':  'bv[height<=720][vcodec~="avc"]+ba[ext=m4a]/'
+                             'bv[height<=720]+ba/b[height<=720]',
+                    '1080p': 'bv[height<=1080][vcodec~="avc"]+ba[ext=m4a]/'
+                             'bv[height<=1080]+ba/b[height<=1080]/b',
+                    'best':  'bv+ba/b',
                 }
                 opts['format'] = qmap.get(quality, qmap['1080p'])
                 opts['merge_output_format'] = 'mp4'
@@ -1418,6 +1535,7 @@ def start():
             title      = None
             hinweis_an = False
             versuch    = 0
+            fehlschlaege = 0            # so oft hat YouTube diesen Job schon abgelehnt
             warte_bis  = time.time() + WARTE_MAX
 
             def anstellen() -> bool:
@@ -1430,12 +1548,14 @@ def start():
                         _SPERRE['wartende'] += 1
                     angestellt = True
                     print(f'[yt] In der Warteschlange: {url}', flush=True)
-                return _warte_auf_youtube(job_id, q, warte_bis)
+                return _warte_auf_youtube(job_id, q, warte_bis, fehlschlaege)
 
-            # Sperre schon bekannt und keine Rohdaten da: gleich anstellen.
-            if warten and meta is None and _SPERRE['seit']:
+            # Sperre schon bekannt und keine Rohdaten da: gleich anstellen. Wer
+            # nicht warten will (Mail-Wache), bekommt sofort Bescheid, statt
+            # waehrend der Sperre noch viermal nachzufragen.
+            if meta is None and _SPERRE['seit']:
                 hinweis_an = True
-                if not anstellen():
+                if not (anstellen() if warten else _sperre_rest(buchen=True) <= 0):
                     raise RuntimeError('not a bot')
             while True:
                 try:
@@ -1460,7 +1580,8 @@ def start():
                         raise
                     hinweis_an = True
                     # Erst ein paar schnelle Anlaeufe, bei bekannter Sperre keine.
-                    if not angestellt and versuch < len(BOT_RETRY_WAITS):
+                    fehlschlaege += 1
+                    if not angestellt and not _SPERRE['seit'] and versuch < len(BOT_RETRY_WAITS):
                         pause = BOT_RETRY_WAITS[versuch]
                         versuch += 1
                         print(f'[yt] Bot-Check beim Download, Versuch {versuch}/'
@@ -1468,6 +1589,7 @@ def start():
                               flush=True)
                         q.put({'type':'progress','percent':0,'title':'',
                                'total':'','speed':'','eta':'',
+                               'naechster': pause,
                                'note': f'YouTube bremst gerade — neuer Versuch '
                                        f'{versuch + 1}/{len(BOT_RETRY_WAITS) + 1} in {pause} s …'})
                         time.sleep(pause)
@@ -1499,9 +1621,7 @@ def start():
             # Den echten Grund IMMER ins Container-Log — auf der Seite steht
             # bei der Bot-Sperre nur der freundliche Text.
             print(f'[yt] Download fehlgeschlagen: {url}: {msg[:300]}', flush=True)
-            if _bot_error(msg):
-                msg = BOT_MSG
-            q.put({'type':'done','error':msg})
+            q.put({'type':'done','error': BOT_MSG if _bot_error(msg) else _klartext(msg)})
         finally:
             if angestellt:
                 with _SPERRE_LOCK:
