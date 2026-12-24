@@ -1,4 +1,6 @@
-"""Koepfe, Koerper und Lider der vier Katzen (Knuddel, Zip/sphinx, Astro, Neon).
+"""Koepfe, Koerper und Lider von Knuddel, Astro und Neon.
+
+ZIP (sphinx) FEHLT MIT ABSICHT: der User will sein altes, prozedurales Modell behalten (2026-12-24).
 
 Im Spiel waren Kopf und Rumpf Stapel sich durchdringender Kugeln: an Huefte, Hals und
 Wangen sah man gezackte Schnittkanten. Hier werden dieselben Kugeln (Masse aus CAT_DEFS in
@@ -349,32 +351,6 @@ def knuddel():
     return _finish('knuddel', g, gw, b, bw, l)
 
 
-def sphinx():
-    """Zip, die Nacktkatze: schmaler Kopf, hohe Wangenknochen, Mandelaugen, Riesenohren, Stirnfalten."""
-    SK, HI, LO = B.hexc('#74c85f'), B.hexc('#a8e68c'), B.hexc('#447f3a')
-    FLESH, NOSE = B.hexc('#e8a3b0'), B.hexc('#c97f8e')
-    f = Field([((0, 0.06, -0.02), (0.31, 0.29, 0.31), 1),
-               ((-0.16, -0.085, 0.1), (0.125, 0.11, 0.145), 0.09), ((0.16, -0.085, 0.1), (0.125, 0.11, 0.145), 0.09),
-               ((0, -0.13, 0.21), (0.135, 0.1, 0.135), 0.07), ((0, -0.205, 0.205), (0.075, 0.05, 0.065), 0.05),
-               ((0, 0.0, 0.265), (0.05, 0.12, 0.06), 0.06)])
-    g, gw, bw, l = skin_head(f, (0, 0.0, 0), (0, -0.11, 0.35), shade(HI, SK, -0.16, 0.34)), Mesh(), Mesh(), Mesh()
-    for s in (-1, 1):
-        E = f.seat(s * 0.142, 0.022, -0.016, s * 0.38)
-        eye(g, E, 0.1, 0.062, LO, INK, B.hexc('#173f2d'), 0.84)
-        lid(l, E, 0.1, 0.062, SK)
-        shell(g, f.seat(s * 0.052, -0.15, -0.022), 0.066, 0.05, 0.052, HI)
-        ear(g, ear_frame(s * 0.18, 0.25, -0.05, s * 0.3, -0.08, -s * 0.52), 0.19, 0.55, 0.42, SK, FLESH)
-    shell(g, f.seat(0, -0.088, 0.0), 0.04, 0.028, 0.045, NOSE, segs=8)
-    for k in range(3):
-        shell(g, f.seat(0, 0.125 + k * 0.045, -0.006), 0.105 - k * 0.018, 0.0115, 0.017, LO, (0.6, 1.0), 8)
-
-    t = Field([((0, 0.06, 0), (0.27, 0.35, 0.21), 1), ((0, -0.2, 0), (0.24, 0.17, 0.2), 0.16),
-               ((0, 0.5, 0.04), (0.108, 0.34, 0.108), 0.12)])
-    b = skin_body(t, (-0.34, -0.27, -0.17, -0.05, 0.08, 0.2, 0.3, 0.38, 0.46, 0.7), shade(mix(SK, HI, 0.5), SK, -0.28, 0.4))
-    patch(b, b, 0, -0.04, 0.15, 0.17, 0.012, mix(HI, WHITE, 0.18))
-    return _finish('sphinx', g, gw, b, bw, l)
-
-
 def astro():
     SK, HI, PINK = B.hexc('#82da66'), B.hexc('#c0f39e'), B.hexc('#ff93c0')
     SUIT, SUIT_L, SUIT_D = B.hexc('#7550d8'), B.hexc('#a084f4'), B.hexc('#4f33a0')
@@ -448,4 +424,4 @@ def neon():
 
 
 def build_all():
-    return [o for fn in (knuddel, sphinx, astro, neon) for o in fn()]
+    return [o for fn in (knuddel, astro, neon) for o in fn()]

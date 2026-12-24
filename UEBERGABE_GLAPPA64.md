@@ -9,7 +9,7 @@
   Peer-to-Peer-Umbau (Mehrspieler ohne eigenen Server, siehe 1.8). `3b37241` (Raumserver `mpgate`) ist damit wieder
   rückgebaut: `_docker/mpgate/`, Compose-Dienst, Apache-Abschnitte und `launch.json`-Eintrag sind raus.
 - Live: https://home.glappa.de/secret/glappa64.html (VPS: `cd ~/glappa-site && git pull --ff-only`, DocumentRoot = Repo,
-  **kein root nötig**). Aktuell **JS `?v=180`** (2026-12-24), Modelle `?v=16` (`MODEL_BYTES = 331904`).
+  **kein root nötig**). Aktuell **JS `?v=180`** (2026-12-24), Modelle `?v=17` (`MODEL_BYTES = 311144`).
 
 **Nicht von dieser Arbeit, NICHT mit committen** (liegen offen im Baum, gehören dem User): der `/backup/`-Block und die
 `.py`-Sperre in `_docker/apache/home.glappa.de.conf`, `_docker/glappa-watchdog.sh`, `scripts/README.md`,
@@ -51,8 +51,8 @@ Commit nur auf ausdrücklichen Wunsch (Arbeitsweise: direkt auf `main`, siehe Me
 
 ### 1.3 Figuren
 - **Katzen** (Knuddel, Sphinx, Astro, Neon): Arme, Beine, Schweife aus Blender (durchgehende Flächen statt Kugel-Stapel,
-  Manschetten mit harter Kante, Stiefel mit flacher Sohle). Köpfe, Körper und Lider seit 2026-12-24
-  ebenfalls aus Blender (`catskin.py`, siehe 1.30).
+  Manschetten mit harter Kante, Stiefel mit flacher Sohle). Köpfe, Körper und Lider von Knuddel, Astro
+  und Neon ebenfalls aus Blender (`catskin.py`, siehe 1.30); Zip behält sein prozedurales Modell.
 - **Kappi** (5. Figur, `blenderOnly: true` in `CAT_DEFS`): nach den Maßen eines SM64-Referenzmodells (Kopf 43 % der Höhe),
   Dicken nach Front-/Seitenbild. Rig: `legX .155, legY .672, bodyY .887, armX .32, armY 1.078, headY 1.63, headZ .03,
   tailY .66, tailZ -.24`. Nur in der Figurenwahl, wenn die Modelldatei geladen ist. Figurenwahl-Raster: `--n = CATS.length`.
@@ -499,11 +499,13 @@ per `bakeModel` eingebacken; Vorderseite `MESH.signFace` + Textur `signFaceTex(l
   kleiner, damit Zip sichtbar bleibt). `?v=178`: beim Klingeln läuft nur die 2,1-s-Schleife, „Ben?“ startet ~60 ms nach
   dem Annehmen, Maul öffnet sich ~0,7 s danach (= Wort), Auflegen mitten im „Ben?“ und ohne Ton geprüft.
 
-### 1.30 Katzen: Köpfe und Körper aus Blender (2026-12-24, Modelle `?v=16`)
+### 1.30 Katzen: Köpfe und Körper aus Blender (2026-12-24, Modelle `?v=17`)
+- **Nur Knuddel, Astro, Neon.** Zip (`sphinx`) hat auf Wunsch des Users wieder sein altes prozedurales Modell (Kopf, Körper,
+  Lider aus `CAT_DEFS`) – das neue gefiel ihm nicht. **Zip nicht wieder umbauen.**
 - **`tools/blender/catskin.py`**: dieselben Kugelmaße wie in `CAT_DEFS`, aber weich vereinigt (`Field`, Abstandsfeld) und mit
   EINER geschlossenen Haut überzogen (`skin_head`: Ringe um die Schnauzenachse, `skin_body`: waagrechte Ringe bis in den
   Hals). Keine Nähte mehr an Hüfte, Hals und Wangen. Augen = eine Kuppel mit Farbringen, Ohren mit Mulde, Bauchfleck liegt
-  auf der Haut (`patch`). Köpfe 888–1042 statt 1328–1478 Dreiecke, Körper etwas mehr (306–692). Rechnet in Spiel-Achsen.
+  auf der Haut (`patch`). Köpfe 954–1042 statt 1360–1478 Dreiecke, Körper etwas mehr (306–692). Rechnet in Spiel-Achsen.
 - **Nur Teile neu bauen:** `… --python tools/blender/build_models.py -- catskin` ersetzt nur diese Teile, der Rest der G64M
   bleibt bitgenau (`g64m.update`). **Ohne `-- <modul>` ändern sich auch Schloss und Kappi**: `castle.py` auf `main` baut
   nicht dasselbe Schloss wie das in der Datei (4931 statt 4955 Dreiecke) – also immer mit Modulnamen bauen.
