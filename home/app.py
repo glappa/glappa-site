@@ -195,9 +195,12 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   }}
   .marquee--top    {{ top: 0; }}
   .marquee--bottom {{ bottom: 0; margin: 0; }}
+  /* Der Footer sitzt immer ganz unten: Bleibt im Fenster Platz uebrig, liegt
+     er zwischen dem Downloader und dem Footer. */
   body {{
     padding-top: 32px;
     padding-bottom: 32px;
+    display: flex; flex-direction: column;
   }}
 
   /* ---------- Header ---------- */
@@ -215,7 +218,7 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", cursive, sans-serif;
     user-select: none; padding: 4px 14px;
   }}
-  .page-banner h2 {{
+  .page-banner h1 {{
     margin: 0;
     font-size: clamp(2rem, 8vw, 4rem);
     font-weight: 900; letter-spacing: 4px;
@@ -235,32 +238,26 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     text-shadow: 0 0 5px var(--neon-cyan);
     margin: 4px 0 0; line-height: 1.05; white-space: pre;
   }}
-  .page-banner.yellow h2 {{
+  /* Die Kassette traegt die Farben des Downloaders darunter: Gehaeuse wie sein
+     Rahmen, Schild wie seine Ueberschriften, Band wie der DOWNLOAD-Knopf. Beim
+     Laden drehen sich die Spulen, und das Band fuellt sich (setBar). */
+  .page-banner .kassette {{
+    color: var(--neon-pink); text-shadow: 0 0 5px var(--neon-pink);
+    font-weight: bold; line-height: 0.92; text-align: left; margin-top: 10px;
+  }}
+  .kassette .schild {{ color: var(--neon-yellow); text-shadow: 0 0 5px var(--neon-yellow); }}
+  .kassette .rad, .kassette .spule {{ color: var(--neon-cyan); text-shadow: 0 0 5px var(--neon-cyan); }}
+  .kassette .band {{ color: var(--neon-green); text-shadow: 0 0 5px var(--neon-green); }}
+  .kassette .spule {{ font-style: normal; }}
+  .kassette .spule::before {{ content: '+'; }}
+  .kassette.laeuft .spule::before {{ animation: spule 0.5s step-end infinite; }}
+  @keyframes spule {{ 0% {{ content: '|'; }} 25% {{ content: '/'; }} 50% {{ content: '-'; }} 75% {{ content: '\\005c'; }} }}
+  .page-banner.yellow h1 {{
     color: var(--neon-yellow);
     text-shadow:
       1px 1px 0 #ffff66, 2px 2px 0 #cccc00, 3px 3px 0 #999900,
       4px 4px 0 #666600, 5px 5px 12px rgba(0,0,0,0.8),
       0 0 18px var(--neon-yellow);
-  }}
-
-  /* ---------- Titel ---------- */
-  .title {{
-    text-align: center;
-    color: var(--neon-green);
-    font-size: clamp(1.8rem, 6vw, 3rem);
-    margin: 12px 8px 4px;
-    text-shadow:
-      0 0 6px var(--neon-green),
-      0 0 12px var(--neon-green),
-      0 0 24px #008800;
-  }}
-  .title em {{ color: var(--neon-pink); font-style: normal; text-shadow:
-      0 0 6px var(--neon-pink), 0 0 12px var(--neon-pink); }}
-  .sub {{
-    text-align: center; color: var(--neon-cyan);
-    font-size: clamp(.85rem, 2vw, 1rem);
-    text-shadow: 0 0 6px var(--neon-cyan);
-    margin: 0 8px 12px;
   }}
 
   /* ---------- Navigation ---------- */
@@ -278,19 +275,17 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   }}
   .nav .sep {{ color: var(--neon-yellow); }}
 
-  /* ---------- Construction Banner ---------- */
-  .construction {{
-    display: flex; align-items: center; justify-content: center;
-    gap: 14px; margin: 14px auto; flex-wrap: wrap; max-width: 1100px;
+  /* ---------- Raketen links und rechts vom Downloader ---------- */
+  .buehne {{
+    display: grid; grid-template-columns: 1fr minmax(0, 620px) 1fr;
+    align-items: center; justify-items: center; margin: 24px 0;
   }}
-  .construction > img {{ max-width: 70%; height: auto; }}
-  .construction .rocket {{ width: 50px; height: auto; max-width: 50px; }}
-  .rocket--flip {{ transform: scaleX(-1); }}
+  .rakete {{ width: clamp(70px, 9vw, 130px); height: auto; }}
+  .rakete--rechts {{ transform: scaleX(-1); }}
 
   /* ---------- Downloader Card ---------- */
   .card {{
-    max-width: 620px; width: 100%;
-    margin: 24px auto;
+    width: 100%;
     background: var(--bg-card);
     border: 4px ridge var(--neon-pink);
     padding: 24px;
@@ -464,7 +459,7 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   #status.ok  {{ color: var(--neon-green); text-shadow: 0 0 6px var(--neon-green); }}
 
   /* ---------- Footer ---------- */
-  .footer {{ margin-top: 30px; padding-bottom: 30px; text-align: center; }}
+  .footer {{ margin-top: auto; padding: 30px 0; text-align: center; }}
   .footer-actions {{ display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; margin: 10px 0; }}
   .copyright {{ color: #ff0000; font-weight: bold; }}
   .firefox img {{ max-width: 90%; height: auto; }}
@@ -482,8 +477,13 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     100% {{ transform: scale(0.2) translateY(-30px) rotate(180deg); opacity: 0; }}
   }}
 
+  /* Neben dem Downloader kein Platz: Raketen links und rechts darueber */
+  @media (max-width: 860px) {{
+    .buehne {{ grid-template-columns: 1fr 1fr; gap: 10px 0; margin: 14px 0 24px; }}
+    .buehne .card {{ grid-column: 1 / -1; grid-row: 2; max-width: 620px; }}
+    .rakete {{ width: 64px; }}
+  }}
   @media (max-width: 600px) {{
-    .construction .rocket {{ width: 38px; max-width: 38px; }}
     .badges img {{ height: 24px; }}
     .card {{ padding: 16px; }}
     .dl-btn {{ font-size: 1.15rem; }}
@@ -499,21 +499,24 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   <header class="header">
     <img class="alien" src="/img/gif/alien-dance-klein.gif" alt="" width="70" height="98">
     <div class="page-banner yellow">
-      <h2>YT ▸ RIP ▸ MP3</h2>
-<pre>
-   .--------------------.
-   | [O]  ░ TAPE ░  [O] |
-   |  rip them all yo   |
-   '--------------------'
+      <h1>YT ▸ RIP ▸ MP3</h1>
+<pre class="kassette" id="kassette" aria-hidden="true">
+ _________________________________________ 
+|  _____________________________________  |
+| |                                     | |
+| |  <b class="schild">A</b>   <b class="schild">rip them all yo</b>     <b class="schild">MP3 / MP4</b>  | |
+| |-------------------------------------| |
+| |    <b class="rad">___</b>      ___________      <b class="rad">___</b>    | |
+| |   <b class="rad">/ </b><i class="spule"></i><b class="rad"> \\</b>    |<b class="band" id="band">===        </b>|    <b class="rad">/ </b><i class="spule"></i><b class="rad"> \\</b>   | |
+| |   <b class="rad">\\___/</b>    |___________|    <b class="rad">\\___/</b>   | |
+| |_____________________________________| |
+|       ___________________________       |
+|      /   o    [ ]     [ ]    o   \\      |
+|_____/_____________________________\\_____|
 </pre>
     </div>
     <img class="alien" src="/img/gif/alien-dance-klein.gif" alt="" width="70" height="98">
   </header>
-
-  <h1 class="title">YT<em>.</em>DL</h1>
-  <p class="sub">YouTube &nbsp;&#9733;&nbsp; MP3 / MP4 &nbsp;&#9733;&nbsp;
-    <a href="https://home.glappa.de">home.glappa.de</a>
-  </p>
 
   <nav class="nav">
     <a href="{glappa}/index.html">&larr; Glappa</a>
@@ -531,16 +534,12 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     <a href="{glappa}/secret/pilzskip.html">SUPER Secret Page</a>
   </nav>
 
-  <div class="construction">
-    <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
-    <img src="/img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
-    <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
-  </div>
-
+  <div class="buehne">
+  <img class="rakete" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
   <main class="card">
     <span class="lbl">&#9733; YOUTUBE / PINTEREST URL &#9733;</span>
     <div class="url-row">
-      <input type="url" id="urlInput" placeholder="youtube.com/watch?v=...  oder  pinterest.com/pin/...   (paste -> auto-preview)">
+      <input type="url" id="urlInput" placeholder="Link hier einfügen" aria-label="YouTube- oder Pinterest-Link">
     </div>
 
     <div id="preview">
@@ -610,14 +609,10 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
   </main>
+  <img class="rakete rakete--rechts" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
+  </div>
 
   <footer class="footer">
-    <div class="construction">
-      <img class="rocket" src="/img/gif/rocket3.gif" alt="" aria-hidden="true" width="120" height="110">
-      <img src="/img/gif/Under_Construction.gif" alt="Under Construction" width="574" height="51">
-      <img class="rocket rocket--flip" src="/img/gif/Rocket.gif" alt="" aria-hidden="true" width="94" height="50">
-    </div>
-
     <div class="footer-actions">
       <a href="mailto:lex@glappa.de?subject=Your Website so COOL! ;)">
         <img src="/img/gif/animail1.gif" alt="You Got Mail!" width="88" height="31">
@@ -674,7 +669,7 @@ function clearInfo() {{
 // Links ohne https:// davor gehen auch.
 function linkImFeld() {{
   const v = document.getElementById('urlInput').value.trim();
-  return v && !/^https?:/i.test(v) && /^[\w-]+(\.[\w-]+)+\//.test(v) ? 'https://' + v : v;
+  return v && !/^https?:/i.test(v) && /^[\\w-]+(\\.[\\w-]+)+\\//.test(v) ? 'https://' + v : v;
 }}
 
 function zeigeVorschau(titel, bild, zeile) {{
@@ -687,7 +682,7 @@ function zeigeVorschau(titel, bild, zeile) {{
 // Titel und Bild gibt YouTube jeder Webseite direkt (oEmbed). Das geht sofort
 // und auch dann, wenn YouTube den Server gerade blockt.
 async function schnelleVorschau(url, nr) {{
-  if (!/^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(url)) return;
+  if (!/^https?:\\/\\/([\\w-]+\\.)?(youtube\\.com|youtu\\.be)\\//i.test(url)) return;
   try {{
     const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url),
                           {{credentials: 'omit', referrerPolicy: 'no-referrer'}});
@@ -831,6 +826,7 @@ function zeigeLauf(a) {{
   warteEnde();
   document.getElementById('dateiLink').classList.remove('show');
   document.getElementById('dlBtn').disabled = true;
+  document.getElementById('kassette').classList.add('laeuft');
   document.getElementById('bar').classList.remove('done');
   setBar(0,'','','');
   document.getElementById('progTitle').textContent = a.titel || a.url;
@@ -922,6 +918,7 @@ function verloren(a) {{
 }}
 
 function setBar(pct, size, speed, eta) {{
+  document.getElementById('band').textContent = '='.repeat(Math.round(pct * 0.11)).padEnd(11);
   document.getElementById('bar').style.width     = pct + '%';
   document.getElementById('pPct').textContent    = pct + '%';
   document.getElementById('pSize').textContent   = size  || '—';
@@ -929,7 +926,10 @@ function setBar(pct, size, speed, eta) {{
   document.getElementById('pEta').textContent    = eta   ? 'ETA ' + eta : '—';
 }}
 function setSt(msg, cls) {{ const e = document.getElementById('status'); e.textContent=msg; e.className=cls; }}
-function unlock() {{ document.getElementById('dlBtn').disabled = false; }}
+function unlock() {{
+  document.getElementById('dlBtn').disabled = false;
+  document.getElementById('kassette').classList.remove('laeuft');
+}}
 
 // Beim Oeffnen der Seite: Lief hier noch ein Download? Dann weitermachen.
 function weiter() {{
@@ -968,7 +968,7 @@ document.addEventListener('DOMContentLoaded', () => {{
       '★ WELCOME 2 THE WEB ★','★ AOL KEYWORD: GLAPPA ★','★ BEST VIEWED IN NETSCAPE 4 ★',
       '★ POWERED BY DIAL-UP ★','★ MY OTHER SITE IS A MYSPACE ★','★ Y2K SURVIVAL KIT INSIDE ★',
       '★ HAMSTERDANCE 4EVER ★','★ SIGN MY GUESTBOOK ★','★ DO NOT DEFLECT MAGNETIC TAPE ★',
-      '★ UNDER CONSTRUCTION ★','★ BEST VIEWED IN 800x600 ★','★ POWERED BY ANGELFIRE ★',
+      '★ BEST VIEWED IN 800x600 ★','★ POWERED BY ANGELFIRE ★',
       '★ THIS PAGE LOADED IN 47 SECONDS ★','★ U R VISITOR #1337 ★',
       '★ ALL UR BASE R BELONG 2 US ★','★ HACK THE PLANET ★','★ MORE COWBELL ★',
       '★ THE CAKE IS A LIE ★','★ I CAN HAS CHEEZBURGER? ★','★ NO STEP ON SNEK ★',
