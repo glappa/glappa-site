@@ -4291,6 +4291,8 @@ async function verbinde(m, frisch) {
 			ctl(m, "wm fokus 0 " + f.id);
 			return 121;
 		},
+		/* Das Video hat keinen Anfang mehr (turbo.js, videoweg): neu verbinden, die VM laeuft weiter */
+		nochmal: () => { const r = m.rfb; if (on.get(m.c.id) !== m || !r) return; m.rfb = null; m.ton?.zu(); r.disconnect(); verbinde(m); },
 		an: () => { m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),

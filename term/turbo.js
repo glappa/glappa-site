@@ -316,20 +316,27 @@ function richte(RFB) {
 }
 /* Video: bewegt sich viel, schickt unser QEMU (_docker/glappa-qemu) das ganze Bild als H.264, statt jedes einzeln und
  * verlustfrei. Das entschluesselt die Grafikkarte (WebCodecs), gezeichnet wird auf eine eigene Flaeche genau ueber der von
- * noVNC. Ist das Video zu Ende, steht darunter schon wieder das scharfe Bild, und die Flaeche verschwindet.
+ * noVNC. Ist das Video zu Ende, steht darunter schon wieder das scharfe Bild, und die Flaeche verschwindet. Der Entschluessler
+ * bleibt aber offen: QEMU faengt danach kein neues Video an, es macht mit dem alten weiter (nur sein erstes hat SPS und PPS, erst
+ * nach dem Umstellen der Groesse kommen neue). Bis 2026-12 ging er jedes Mal zu, das zweite Video scheiterte dann, und bis zum
+ * Neuladen der Seite kam alles nur noch als einzelne Bilder: halb so viele und ungleichmaessig.
  * voll(): der Entschluessler kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. */
 const VIDEO = 50, filme = new WeakMap();
 let h264 = null;
 const kannvideo = () => localStorage.glappaVideo === "0" ? Promise.resolve(false) : h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
-function videoweg(r, RFB, geht) {
+function videoweg(r, RFB, geht, nochmal) {
 	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
 	const ctx = flaeche.getContext("2d", { alpha: false, desynchronized: true });
-	let dec = null, lauf = 0;
+	let dec = null, lauf = 0, vw = 0, vh = 0, fw = 0, fh = 0, erst = true;
 	const f = { geht, bilder: 0, voll: () => dec?.decodeQueueSize > 2 };
 	const weiter = () => { const g = f.gestaut; if (g && !f.voll()) { f.gestaut = null; g(); } };
-	const aus = () => { flaeche.hidden = true; if (dec && dec.state !== "closed") dec.close(); dec = null; weiter(); };
+	const aus = () => { flaeche.hidden = true; weiter(); };
+	const zu = () => { if (dec && dec.state !== "closed") dec.close(); dec = null; };
 	/* Klappt es hier doch nicht, ohne Video weiter */
-	const kaputt = e => { console.warn("Video:", e); aus(); f.geht = false; r._sendEncodings(); RFB.messages.fbUpdateRequest(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); };
+	const kaputt = e => { console.warn("Video:", e); zu(); aus(); f.geht = false; r._sendEncodings(); RFB.messages.fbUpdateRequest(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); };
+	/* Der Browser nimmt einem Tab im Hintergrund den Entschluessler weg, wenn er lange nichts tut. Dann fehlt dem naechsten Video
+	 * der Anfang, den gibt es nur mit einer neuen Verbindung (nochmal): gleich, solange niemand hinsieht. */
+	const verloren = () => { zu(); aus(); nochmal(); };
 	/* genau ueber das Bild von noVNC (das liegt mittig, wenn die Form nicht passt) */
 	const unten = r._canvas;
 	f.lege = () => Object.assign(flaeche.style, { left: unten.offsetLeft + "px", top: unten.offsetTop + "px", width: unten.offsetWidth + "px", height: unten.offsetHeight + "px", clipPath: unten.style.clipPath });
@@ -338,20 +345,24 @@ function videoweg(r, RFB, geht) {
 	/* Stellt die VM ihre Groesse um, passt das Video nicht mehr darauf: weg damit, bis eins in der neuen Groesse kommt */
 	new MutationObserver(() => { flaeche.hidden = true; }).observe(unten, { attributes: true, attributeFilter: ["width", "height"] });
 	function bild(b, neu, w, h) {
+		let i = 0;
 		if (neu) {
 			lauf++;
-			if (dec && dec.state !== "closed") dec.close();
-			let i = 0;
-			while (i < b.length - 8 && !(b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 31) === 7)) i++;   /* Profil und Stufe stehen im SPS */
+			/* Profil und Stufe stehen im SPS, ganz vorn. Fehlt es, geht das alte Video weiter */
+			const n = Math.min(b.length - 8, 200);
+			while (i < n && !(b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 31) === 7)) i++;
+			neu = i < n;
+			vw = w; vh = h; fw = unten.width; fh = unten.height; erst = true;
+		}
+		if (neu) {
+			zu();
 			const codec = "avc1." + [b[i + 4], b[i + 5], b[i + 6]].map(x => x.toString(16).padStart(2, "0")).join("");
 			/* Die Flaeche ist so gross wie das Bild von noVNC, dann liegen beide Punkt fuer Punkt aufeinander. Das Video ist oft
 			 * groesser (QEMU kodiert seine ganze Zeichenflaeche, z. B. 832 Punkte breit bei 819 sichtbaren, oder noch die vor dem
 			 * Umstellen der Groesse) und manchmal eine Zeile kleiner: es kommt 1:1 hinein, was darueber hinausgeht, faellt weg.
 			 * Gestaucht waere alles darin zu klein und laege nicht mehr unter den Rahmen der Seite. Zuerst das Bild von noVNC
 			 * hinein, so bleibt am Rand nichts schwarz. Hat sich die Groesse seit dem Anfang dieses Videos geaendert, gilt es nicht. */
-			const vw = w, vh = h, fw = unten.width, fh = unten.height;
-			let erst = true;
-			dec = new VideoDecoder({ error: kaputt, output(v) {
+			const d = dec = new VideoDecoder({ error: e => { if (d === dec) e.name === "QuotaExceededError" ? verloren() : kaputt(e); }, output(v) {
 				const passt = unten.width === fw && unten.height === fh;
 				if (passt) {
 					if (flaeche.width !== fw || flaeche.height !== fh) { flaeche.width = fw; flaeche.height = fh; erst = true; }
@@ -366,7 +377,8 @@ function videoweg(r, RFB, geht) {
 			} });
 			dec.configure({ codec, codedWidth: w, codedHeight: h, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
 		}
-		if (dec?.state === "configured") dec.decode(new EncodedVideoChunk({ type: neu ? "key" : "delta", timestamp: performance.now() * 1000, data: b }));
+		if (dec?.state !== "configured") return nochmal();
+		dec.decode(new EncodedVideoChunk({ type: neu ? "key" : "delta", timestamp: performance.now() * 1000, data: b }));
 	}
 	r._handleRect = function () {
 		if (this._FBU.encoding !== VIDEO) return rechteck.call(this);
@@ -376,11 +388,12 @@ function videoweg(r, RFB, geht) {
 		if (n && q.rQwait("Video", n, 8)) return false;
 		if (n) { try { bild(q.rQshiftBytes(n), neu, this._FBU.width, this._FBU.height); } catch (e) { kaputt(e); } return true; }
 		const diese = ++lauf;                 /* zu Ende: weg damit, sobald alles davor gezeichnet ist */
-		(function schau() { if (diese === lauf) r._display.pending() ? requestAnimationFrame(schau) : aus(); })();
+		(function schau() { if (diese === lauf) r._display.pending() || dec?.decodeQueueSize ? requestAnimationFrame(schau) : aus(); })();
 		return true;
 	};
 	/* Ein paar Bilder im Voraus bestellen, sonst wartet QEMU jedes Mal auf den Weg hin und zurueck */
 	r.addEventListener("connect", () => { for (let i = 0; i < 3; i++) RFB.messages.fbUpdateRequest(r._sock, true, 0, 0, r._fbWidth, r._fbHeight); });
+	r.addEventListener("disconnect", () => { lauf++; zu(); aus(); });
 	filme.set(r._sock, f);
 	r.video = f;
 }
@@ -628,7 +641,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); }
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
 	r.addEventListener("connect", () => on.an?.());
