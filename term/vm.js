@@ -3413,7 +3413,8 @@ async function startturbo(m) {
 			card(m, T("Startet …"));
 		}
 	}
-	const hz = await turbo.hertz();
+	const takt = await turbo.hertz();          /* bei 240 Bildern reicht Glappa-Linux die Haelfte: das ist gleichmaessig und kostet weniger */
+	const hz = m.hz = c.hw?.hz || (c.os === "glappa64" && c.gpu !== false && takt > 180 ? Math.round(takt / 2) : takt);
 	let r;
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, T("Startet …")); }
@@ -3883,6 +3884,11 @@ function pcmodus(c) {
 	}, 5000);
 }
 apps["vm-als-pc"] = () => { const c = cur(); if (c) pcmodus(c); else show(null); };
+/* anpassen in der VM stellt jede neue Groesse mit 60 Bildern in der Sekunde ein, mehr zeichnet dann auch Firefox nicht. Zeigt der
+ * Monitor mehr und zeichnet die Grafikkarte mit, kommt der Modus darum von hier. Er heisst wie bei anpassen g1234x567, sonst stellt
+ * dessen Waechter ihn zurueck. */
+const modus = (b, h, hz) => `sh -c 'o=$(xrandr | sed -n "s/ connected.*//p" | head -n 1); n=g${b}x${h}; xrandr --delmode $o $n; xrandr --rmmode $n; ` +
+	`xrandr --newmode $n ${[((b + 48) * (h + 6) * hz / 1e6).toFixed(2), b, b + 8, b + 24, b + 48, h, h + 1, h + 3, h + 6].join(" ")}; xrandr --addmode $o $n; xrandr --output $o --mode $n || /etc/glappa/anpassen jetzt ${b} ${h}'`;
 /* Draht zum dwm in der VM (/etc/glappa/draht). Reisst er ab, etwa weil das Hilfsprogramm neu
  * startet, kommt er von selbst wieder. */
 function verdrahte(m) {
@@ -3931,7 +3937,13 @@ function verdrahte(m) {
 	});
 	let warte;
 	/* Genau die Groesse, die noVNC gleich auch QEMU sagt. So ist sie sofort da, QEMU braucht ueber eine Sekunde. */
-	const passt = m.passt = () => { const r = m.el.querySelector(".vnc")?.getBoundingClientRect(); if (r?.width > 99) ctl(m, privat(m.c) ? "groesse" : "groesse " + schirmgroesse(m, r.width, r.height).join(" ")); };
+	const passt = m.passt = () => {
+		const r = m.el.querySelector(".vnc")?.getBoundingClientRect();
+		if (!(r?.width > 99)) return;
+		if (privat(m.c)) return ctl(m, "groesse");
+		const [b, h] = schirmgroesse(m, r.width, r.height);
+		ctl(m, m.hz > 75 && turbo.jetzt?.laufen?.[m.c.id]?.gpu ? "prog " + modus(b, h, m.hz) : `groesse ${b} ${h}`);
+	};
 	new ResizeObserver(() => { clearTimeout(warte); warte = setTimeout(passt, 90); }).observe(m.el);
 }
 /* Im lokalen Netz: c.ports sind die Ports der VM, die unter der Adresse dieses PCs offen sein sollen. Das
