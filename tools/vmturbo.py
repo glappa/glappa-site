@@ -91,7 +91,10 @@ WIN = sys.platform == 'win32'
 #    veroeffentlicht (BASEN, aber nicht FERTIG): die Seite bietet es nur an, wenn sie hier liegt. Dateien kommen in Eigene Dateien, ein ISO
 #    kommt als CD in ihr Laufwerk, im Betrieb oder schon beim Start (iso)
 # 24: die Titelleiste einer Analyse-VM zeigt auch bei wartender Analyse die richtige Restzeit
-WERKZEUGE = 24
+# 25 Analyse-VM reagiert schneller: Process Monitor siebt aus, was schon vor dem Programm lief (PmSieb, Agent 30), Windows zaehlt nicht bei
+#    jedem Lauf seine Programme (InventorySvc), und der saubere Stand entsteht erst, nachdem Kontextmenue, Startmenue und Explorer einmal
+#    offen waren (vorwaermen)
+WERKZEUGE = 25
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -443,7 +446,7 @@ ANALYSE_AGENT = r'''# Glappa-Analyse: der Agent in der Windows-Analyse-VM (tools
 # Mit -Ausstatten richtet dasselbe Skript die VM einmal aus (Ausstatten, eigener Prozess im Hintergrund, der Agent laeuft weiter).
 param([switch]$Ausstatten)
 $ErrorActionPreference = 'Continue'
-$Fassung = 27
+$Fassung = 30
 $Ausstattung = 3                           # hoeher: schon ausgestattete VMs holen es nach (fehlende Programme, alle Einstellungen)
 $Ordner = "$env:ProgramData\Wartung"
 $Proben = "$env:USERPROFILE\Downloads"
@@ -1281,6 +1284,27 @@ function Live([string]$probe, [int]$sekunden, $lw, $kl) {
 # Process Monitor zeichnet jeden Aufruf der ganzen VM auf: bei langen Laeufen wuerde die Datei riesig und der Export dauerte ewig. Darum
 # nur die ersten $PmGrenze Sekunden (da sucht ein Programm nach einer VM und richtet sich ein), danach entsteht die CSV im Hintergrund
 $PmGrenze = 600
+# Der Bericht braucht nur die Aufrufe des Programms und seiner Kinder. Was schon vorher laeuft (Explorer, Defender, Dienste ...), siebt
+# Process Monitor darum gleich beim Aufzeichnen aus: das war fast alles, und Windows reagierte dadurch traege. Damit Windows keine
+# dieser Nummern in der Zeit neu vergibt (dann fehlte ein Kind des Programms), haelt der Agent sie fest (Handle); was sich nicht
+# festhalten laesst, kommt nur ins Sieb, wenn es nie endet. Die Regeln stehen in der Registry (FilterRules: 1, Anzahl, je Regel Spalte
+# PID, Vergleich "ist", 0 = weglassen, Laenge, Text, Wert). DestructiveFilter: Ausgesiebtes gar nicht erst speichern
+$PmImmer = 'System', 'Registry', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'dwm', 'fontdrvhost', 'MsMpEng', 'MpDefenderCoreService', 'NisSrv', 'SecurityHealthService', 'DiagMon', 'Memory Compression'
+function PmSieb {
+    $r = 'HKCU:\Software\Sysinternals\Process Monitor'
+    try {
+        $script:PmHalt = @(Get-Process | Where-Object { $_.Id -and $_.ProcessName -ne 'pmlog' } | Where-Object { $fest = $false; try { $fest = [bool]$_.Handle } catch { }; $fest -or $_.ProcessName -in $PmImmer })
+        $m = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter $m
+        $w.Write([byte]1); $w.Write([int]$script:PmHalt.Count)
+        foreach ($p in $script:PmHalt) {
+            $b = [Text.Encoding]::Unicode.GetBytes("$($p.Id)`0")
+            $w.Write([int]0x9C76); $w.Write([int]0); $w.Write([byte]0); $w.Write([int]$b.Length); $w.Write($b); $w.Write([long]$p.Id)
+        }
+        if (-not (Test-Path $r)) { New-Item -Path $r -Force | Out-Null }
+        Set-ItemProperty -Path $r -Name FilterRules -Value $m.ToArray() -Type Binary
+        Set-ItemProperty -Path $r -Name DestructiveFilter -Value 1 -Type DWord
+    } catch { Remove-ItemProperty -Path $r -Name FilterRules, DestructiveFilter -ErrorAction SilentlyContinue }     # dann eben alles
+}
 function PmZu {
     if ($script:PmZu) { return }
     $script:PmZu = $true
@@ -1301,7 +1325,7 @@ function Analyse([string]$probe, [int]$sekunden, $opt) {
     Remove-Item "$Ordner\pm.pml", "$Ordner\pm.csv" -ErrorAction SilentlyContinue
     # Beim Surfen (opt.aufrufe nein) ohne Process Monitor: ein Browser macht Hunderttausende Aufrufe, der Bericht brauchte danach Minuten
     $script:PmZu = $opt.aufrufe -eq 'nein'; $script:PmSeit = Get-Date; $script:PmExport = 0
-    $pm = 0; if (-not $script:PmZu) { $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0) }
+    $pm = 0; if (-not $script:PmZu) { PmSieb; $pm = [WartungHilfe]::Verborgen("$Ordner\pmlog.exe", "/AcceptEula /Quiet /Minimized /BackingFile `"$Ordner\pm.pml`"", 0) }
     $lw = [WartungLive]::new($probe, $Ordner)      # liest ab jetzt mit (der Faden wartet nicht auf Process Monitor)
     Start-Sleep -Seconds 4
     $p = $null; $fehler = ''
@@ -1645,7 +1669,7 @@ try { [void][WartungHilfe]::Bildschirm(1920, 1080) } catch { }
 # war: Wartung, Reste von Windows Update, Store, OneDrive, Fehlerberichte, Geraetezaehlung. Eine Minute lang startete dann kein Programm.
 # Diese Aufgaben sind darum aus (einmal, steht dann mit im sauberen Stand). Ueber COM: WMI haengt in genau dieser Minute auch
 function Ruhe {
-    if ([string](Get-Content "$Ordner\ruhe" -ErrorAction SilentlyContinue | Select-Object -First 1) -eq '1') { return }
+    if ([string](Get-Content "$Ordner\ruhe" -ErrorAction SilentlyContinue | Select-Object -First 1) -eq '2') { return }
     $m = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance'
     if (-not (Test-Path $m)) { New-Item $m -Force | Out-Null }; Set-ItemProperty $m -Name MaintenanceDisabled -Value 1 -Type DWord -ErrorAction SilentlyContinue
     $d = New-Object -ComObject Schedule.Service; $d.Connect(); $aus = 0
@@ -1655,8 +1679,9 @@ function Ruhe {
         try { foreach ($t in $d.GetFolder("\Microsoft\Windows\$o").GetTasks(1)) { try { if ($t.Enabled) { $t.Enabled = $false; $aus++ } } catch { } } } catch { }
     }
     try { foreach ($t in $d.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^(OneDrive|MicrosoftEdgeUpdate|GoogleUpdate)') { try { $t.Enabled = $false; $aus++ } catch { } } } } catch { }
-    foreach ($s in 'wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'DiagTrack') { Stop-Service $s -Force -NoWait -ErrorAction SilentlyContinue; Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue }
-    Set-Content -Path "$Ordner\ruhe" -Value 1
+    # InventorySvc zaehlt nach jedem Aufwachen eine Minute lang alle Programme (ein Kern voll, Defender liest mit)
+    foreach ($s in 'wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'DiagTrack', 'InventorySvc') { Stop-Service $s -Force -NoWait -ErrorAction SilentlyContinue; Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue }
+    Set-Content -Path "$Ordner\ruhe" -Value 2
     Add-Content -Path "$Ordner\ausstatten.log" -Value "$(Get-Date -Format s) Ruhe: $aus Aufgaben aus"
 }
 try { Ruhe } catch { }
@@ -5324,6 +5349,32 @@ class Turbo:
             cpu = (self.last().get(i) or {}).get('cpu')
             still, blind = (still, blind + 1) if cpu is None else (still + 1 if cpu < 12 else 0, 0)
 
+    def vorwaermen(self, vm):
+        """Vor dem sauberen Stand einmal Kontextmenue, Startmenue und Explorer auf und wieder zu, wie jemand am PC: beim ersten Mal laedt
+        Windows dafuer viel nach, und das kostete sonst in jedem Lauf mehrere Sekunden. Zu geht der Explorer mit Strg+W (Alt+F4 fragte,
+        falls er noch nicht da ist, nach dem Herunterfahren)"""
+        def taste(*k):
+            self.qmp(vm, ('send-key', {'keys': [{'type': 'qcode', 'data': x} for x in k]}))
+        def rechts(x, y):
+            self.qmp(vm, ('input-send-event', {'events': [{'type': 'abs', 'data': {'axis': a, 'value': int(v * 32767)}} for a, v in (('x', x), ('y', y))]}))
+            time.sleep(0.3)
+            for an in (True, False):
+                self.qmp(vm, ('input-send-event', {'events': [{'type': 'btn', 'data': {'down': an, 'button': 'right'}}]}))
+        taste('esc')
+        for n in range(2):
+            rechts(0.62 + n / 50, 0.12)
+            time.sleep(5 if not n else 2)
+            taste('esc')
+            time.sleep(1)
+        taste('meta_l')
+        time.sleep(5)
+        taste('esc')
+        time.sleep(1)
+        taste('meta_l', 'e')
+        time.sleep(7)
+        taste('ctrl', 'w')
+        time.sleep(2)
+
     def vorlage_aufnehmen(self, i, vm, d, vorlaeufig=False):
         """Den sauberen Stand aufnehmen: vorher die DVDs heraus (darin waren Windows und die Antwort-CD mit den Werkzeugen), ein offenes
         Menue zu und die Verbindung des Agents zu (sonst hinge sie im Stand). Dann anhalten, alles Weitere auf eine Wegwerf-Platte
@@ -5337,6 +5388,7 @@ class Turbo:
             pass
         for k in ('cd', 'post'):
             self.qmp(vm, ('eject', {'id': k, 'force': True}))
+        self.vorwaermen(vm)
         for _ in range(2):                      # ein offenes Startmenue oder Fenstermenue zu: sonst steht es in jedem Lauf offen da
             self.qmp(vm, ('send-key', {'keys': [{'type': 'qcode', 'data': 'esc'}]}))
             time.sleep(0.3)
