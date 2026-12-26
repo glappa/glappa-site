@@ -1,6 +1,8 @@
 # Laeuft in Linux-Containern und in WSL: auch auf Windows mit LF auschecken
 _docker/** text=auto eol=lf
 *.sh text eol=lf
+# ein Shellskript, das der Browser laedt (.sh liefert der Apache nicht aus)
+term/kern/gast.txt text eol=lf
 *.ttf binary
 *.png binary
 *.woff2 binary

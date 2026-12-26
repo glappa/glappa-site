@@ -12,7 +12,7 @@ Programme darin sind gewöhnliche ARM64-Programme, die er beim Laufen übersetzt
 | `alpine.erofs` | Alpine 3.24 für aarch64, nur lesbar | Release `v0.3.0-261211-8c60aa6` von unkernel, SHA-256 `562fe590…28bc`; Pakete unter ihren eigenen Lizenzen, Quellen in [aports](https://gitlab.alpinelinux.org/alpine/aports) |
 | `wland/*` | der Fensterteil in der Seite | npm `wland` 0.1.0-261208-e72f4c9, MIT, `wland.wasm` MPL-2.0 |
 | `wlandr` | sein Gegenstück in der VM (aarch64) | Release `v0.1.0-261208-e72f4c9` von wland (`wlandr-link-linux-arm64.tar.gz`), MPL-2.0 |
-| `vm.html`, `vm.js`, `rechner.js`, `gast.sh` | Rahmen, Worker und Einrichtung | eigener Code |
+| `vm.html`, `vm.js`, `rechner.js`, `gast.txt` | Rahmen, Worker und Einrichtung | eigener Code |
 
 Lizenztexte: `unkernel/LICENSE` (GPL-2.0), `unkernel/LICENSE-MIT`, `unkernel/THIRD-PARTY.md`, `wland/LICENSE`.
 
@@ -26,7 +26,7 @@ Lizenztexte: `unkernel/LICENSE` (GPL-2.0), `unkernel/LICENSE-MIT`, `unkernel/THI
   anderen VMs. Darauf liegt nur, was sich von `alpine.erofs` unterscheidet. Eine neue Platte beginnt mit dem leeren
   Dateisystem aus dem Kern.
 - **Netz:** rohe Rahmen an `net64` in `vm.js`, wie bei QEMU. `apk` holt über den Paketspiegel der Seite (`/alpine/`).
-- **Beim Start** läuft `gast.sh` als root: Name, Zeit, Netz, Pakete, Prompt, Übersicht. Das passiert jedes Mal, damit
+- **Beim Start** läuft `gast.txt` als root (ein Shellskript; `.sh` liefert der Apache nicht aus): Name, Zeit, Netz, Pakete, Prompt, Übersicht. Das passiert jedes Mal, damit
   Neues auch in alten VMs ankommt.
 - **Fenster:** Startet ein Programm mit Fenster, meldet sich `wlandr` über vsock 1023, erst dann lädt `wland/`.
 

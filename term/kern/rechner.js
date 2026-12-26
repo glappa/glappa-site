@@ -40,14 +40,15 @@ function laufwerk(d) {
 /* Das System: ein nur lesbares Abbild, ganz im Speicher (4 MB) */
 const abbild = b => ({ size: b.length, readOnly: true, flags: RO, read(off, views) { for (const v of views) { v.set(b.subarray(off, off + v.length)); off += v.length; } }, write() { throw new Error("nur lesbar"); } });
 
-const hole = async url => { const r = await fetch(url); if (!r.ok) throw new Error(url.pathname.split("/").pop() + ": HTTP " + r.status); return new Uint8Array(await r.arrayBuffer()); };
+/* gast.txt ist ein Shellskript, heisst aber nicht .sh: Die liefert der Apache nicht aus. no-cache: nachfragen, ob es neu ist */
+const hole = async url => { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(url.pathname.split("/").pop() + ": HTTP " + r.status); return new Uint8Array(await r.arrayBuffer()); };
 
 async function an(o) {
 	groesse = { cols: o.cols, rows: o.rows };
 	const cpus = o.cpus || 1, t0 = performance.now();
 	text(`\x1b[96mGLAPPA BIOS v1.337\x1b[0m  Alpine Linux (ARM64), ${o.mem} MB, ${cpus} ${cpus > 1 ? t("Kerne") : t("Kern")}\r\n`);
 	const [modul, system, relais, einrichten] = await Promise.all([
-		loadKernelModule(hier("unkernel/unkernel.wasm.gz"), { smp: cpus > 1 }), hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.sh")),
+		loadKernelModule(hier("unkernel/unkernel.wasm.gz"), { smp: cpus > 1 }), hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.txt")),
 		UserDisk.open(o.id, o.disk, o.key, o.ram).then(d => { disk = d; d.say = s => sende({ a: "say", t: s }); })]);
 	if (!disk.count) {                                     /* neue Platte: das leere Dateisystem aus dem Kern darauf */
 		const leer = await readKwsparse(await gunzipIfNeeded(bundledBoot(modul).datadisk)), je = leer.blockSize / BS;
@@ -68,7 +69,7 @@ async function an(o) {
 	const umgebung = { G_NAME: o.name, G_TZ: o.tz, G_VOLL: o.voll ? "1" : "", G_SPIEGEL: o.spiegel || "", G_NETZ: netz ? "1" : "", G_SPRACHE: self.name };
 	await vm.exec("sh", ["-c", "mkdir -p /usr/lib/kw && cat > /usr/lib/kw/wlandr.neu && if cmp -s /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; then rm /usr/lib/kw/wlandr.neu; else chmod 755 /usr/lib/kw/wlandr.neu; mv /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; fi"], { user: "root", input: relais });
 	const r = await vm.exec("sh", ["-s"], { user: "root", input: einrichten, env: umgebung });
-	if (r.exitCode) console.warn("gast.sh:", r.exitCode, r.stderr);
+	if (r.exitCode) console.warn("gast.txt:", r.exitCode, r.stderr);
 	shell = await vm.spawn(undefined, undefined, { ...groesse, env: { GLAPPA_ERST: "1" } });
 	ausgeben(shell.output);
 	for (const s of vorher.splice(0)) shell.write(s);
