@@ -789,13 +789,17 @@ und eigene Systeme im Browser (Sound Blaster 16). "Privat surfen" hat mit Absich
 zu langsam, wenn dort zwei Zeitdienste gegeneinander stellen), dann war der Puffer der Seite alle anderthalb Sekunden leer. Unser
 QEMU nimmt darum `CLOCK_MONOTONIC_RAW` (`glappa.patch`), die stellt niemand. Und `term/ton-worklet.js` passt sich an: es spielt ein
 wenig schneller oder langsamer, je nachdem, was ankommt (bis 8 %), und haelt den Puffer so auf seiner Laenge. Setzt es doch einmal
-aus, wird er laenger. Nachmessen: 22 s Musik, 99,99 % kommen an, kein Loch; mit altem QEMU (95 %) auch keins.
+aus, wird er laenger, und laeuft es ruhig, sinkt er bis auf 30 ms (Toene in Spielen kommen sonst zu spaet). Nachmessen: 22 s Musik,
+99,99 % kommen an, kein Loch; mit altem QEMU (95 %) auch keins. Der Regler muss gut gedaempft sein (Faktoren 0,5 und 1,6, Grenze 4 %):
+vorher schaukelte er sich auf, wenn der Browser unter Last stockte, das Tempo pendelte um 4 %, und der Puffer lief davon leer.
 
 **Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Blendet ein Programm in der VM den Zeiger aus, meldet unser QEMU das
-als leeren Zeiger. Ein Klick ins Bild gibt ihm dann die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
+als leeren Zeiger. Ein Klick ins Bild genuegt, auch ohne Bewegung, dann hat es die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
 Lock), das Hilfsprogramm schaltet vom Tablet auf eine Maus um, die nur Bewegungen meldet (`/netz/turbo/spielmaus`), und QEMU sagt es
 der Seite (VNC-Kennung -257). Zeigt das Programm den Zeiger wieder, ist sie frei, bei „Weiter“ im Spielmenue gleich wieder gefangen. Esc nimmt
-sich der Browser, die Seite reicht es nach. Strg+Alt+G gibt sie immer frei. Von Hand: ⋮, „Maus einfangen“.
+sich der Browser, die Seite reicht es nach. Strg+Alt+G gibt sie immer frei. Von Hand: ⋮, „Maus einfangen“. Firefox in der VM blendet den
+Zeiger beim Tippen aus: 4 s nach der letzten Taste entscheidet darum die naechste Bewegung, nicht der Klick allein. Testen mit
+`chrome-headless-shell`, `chrome --headless=new` lehnt jeden Pointer Lock ab.
 
 **Damit das Umsehen fluessig ist** (Hilfsprogramm ab 32): Die Maus ist eine `virtio-mouse-pci`, die von Anfang an in der VM steckt
 (`virtmaus`). Eine `usb-mouse` meldet sich nur 125-mal in der Sekunde und je Mal hoechstens 127 Punkte weit, sie kommt nur noch in VMs,

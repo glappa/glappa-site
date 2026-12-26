@@ -3567,9 +3567,19 @@ async function startturbo(m) {
 	const { c } = m, sys = systems[c.os], gone = () => on.get(c.id) !== m;
 	m.rfb = null;
 	card(m, T("Frage das Hilfsprogramm auf deinem PC …"));
-	const info = await turbo.frag(true);
+	let info = await turbo.frag(true);
 	if (gone()) return;
-	const fehler = await diagnose(info);
+	let fehler = await diagnose(info);
+	/* Es holt sich gerade seine neue Fassung: die paar Sekunden abwarten. Sonst startet die VM noch mit dem, was die alte kennt (dem alten
+	 * QEMU, der alten Grundplatte), und das Neue waere erst beim naechsten Einschalten dran */
+	for (let n = 0; n < 40 && fehler?.still && !info?.laufen?.[c.id]; n++) {
+		if (!n) card(m, `${fehler.titel} ${fehler.ursache}`);
+		await new Promise(r => setTimeout(r, 1000));
+		const jetzt = await turbo.frag(true);
+		if (gone()) return;
+		info = jetzt || info;
+		fehler = await diagnose(jetzt);
+	}
 	if (fehler && fehler.k !== "H3") throw hilfefehler(fehler);
 	/* Die Analyse-VM braucht die Fassung, die sie kennt: ein aelteres Hilfsprogramm laedt nicht einmal ihr Windows (es kennt es nicht).
 	 * Kann es sich selbst aktualisieren, tut es das jetzt (diagnose), und es geht von selbst weiter */

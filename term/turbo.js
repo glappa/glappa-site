@@ -553,13 +553,15 @@ function eigenermaus(box, r, on) {
  * der Seite, aber hoechstens alle DICHT ms. Bruchteile eines Punktes (Bildschirm auf 125 %) werden aufgehoben statt gerundet.
  * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Auch Firefox
  * blendet ihn aus, beim Tippen und bei einem Video im Vollbild, zeigt ihn aber bei der ersten Bewegung wieder. Bleibt er trotz Bewegung weg, ist es
- * ein Spiel. Klickt man dann ins Bild, gehoert ihm die Maus, bis es den Zeiger wieder zeigt (sein Menue), man Esc drueckt oder Strg+Alt+G.
+ * ein Spiel. Ein Klick ins Bild genuegt (geklickt()), dann gehoert ihm die Maus, bis es den Zeiger wieder zeigt (sein Menue), man Esc
+ * drueckt oder Strg+Alt+G. War es doch keins, zeigt es den Zeiger bei der naechsten Bewegung, und sie ist gleich wieder frei.
  * Fuer alles andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
-const ZEIGERART = -257, DICHT = 3, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
-function fangen(box, r, RFB, id, on) {
+const ZEIGERART = -257, DICHT = 3, KURZ = 150, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
+const TIPPT = 4000;                                          /* so lange (ms) nach der letzten Taste kann es sein, dass er nur deswegen weg ist */
+function fangen(box, r, RFB, id, on, loslassen) {
 	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
 	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: das Spiel zeigte nur sein Menue, danach auch ohne Klick wieder fangen */
-	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, klick = -1e9;
+	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, warte = 0, klick = -1e9, getippt = -1e9;
 	let bewegt = 0, zuletzt = 0, spiel = -1e9;               /* Anfang und Ende der laufenden Bewegung ohne Zeiger. spiel: da war klar, dass es eins ist */
 	let soll = false, ist = false, laeuft = false;
 	let rx = 0, ry = 0, roh = false, ab = 0;                 /* rx, ry: Bruchteile. roh: dieser Browser meldet jede Bewegung einzeln. ab: da ging zuletzt etwas hinaus */
@@ -586,6 +588,9 @@ function fangen(box, r, RFB, id, on) {
 		letzte = null;
 		/* Der Klick, mit dem es losging, kam noch vom Tablet: gleich loslassen, danach meldet sich nur noch die Maus. Sonst bliebe die Taste dort gedrueckt */
 		if (an && !relativ && r._mouseButtonMask) r._handleMouseButton(r._mousePos.x, r._mousePos.y, false, r._mouseButtonMask);
+		/* noVNC legt beim Druecken eine unsichtbare Flaeche ueber die Seite, bis losgelassen wird. Das bekommt es hier nicht mehr mit, und sie
+		 * wuerde nach dem Freigeben den ersten Klick schlucken */
+		if (an) loslassen();
 		if (!an) {
 			if (relativ) zeig(0);
 			/* Esc nimmt sich der Browser, um die Maus freizugeben. Gemeint war das Menue des Spiels: also bekommt es sein Esc doch */
@@ -612,10 +617,13 @@ function fangen(box, r, RFB, id, on) {
 		let weg = true;
 		for (let i = 3; weg && i < w * h * 4; i += 4) weg = !punkte[i];
 		if (!weg || !versteckt) zuletzt = 0, spiel = -1e9;
+		/* Er verschwindet gleich nach einem Klick, und getippt wurde nicht: "Weiter" im Menue eines Spiels. Kurz abwarten, ob er wegbleibt */
+		if (weg && !versteckt && !an && klick - getippt > TIPPT && performance.now() - klick < 1200) fangbald(KURZ);
 		versteckt = weg ? versteckt || performance.now() : 0;
 		clearTimeout(uhr);
 		if (!weg) uhr = setTimeout(() => { if (an && !hand) frei(); }, 60);
 	};
+	const fangbald = ms => { clearTimeout(warte); warte = setTimeout(() => { if (versteckt && !an) klick = -1e9, fang(); }, ms); };
 	const bewegung = () => {
 		const jetzt = performance.now();
 		if (jetzt - zuletzt > 300) bewegt = jetzt;
@@ -624,6 +632,18 @@ function fangen(box, r, RFB, id, on) {
 		spiel = jetzt;
 		if (jetzt - klick < 4000 && klick > versteckt - 700 || nochmal && document.hasFocus()) { klick = -1e9; nochmal = false; fang(); }        /* der Klick von eben war "Weiter" im Menue des Spiels */
 		else on.maus?.("bereit");
+	};
+	/* Ein Klick, waehrend kein Zeiger da ist: gleich fangen. Firefox in der VM blendet ihn beim Tippen aus: hat sich die Maus eben erst in
+	 * Bewegung gesetzt, darum kurz abwarten, ob er wiederkommt, und stand sie seit dem Tippen still, entscheidet die naechste Bewegung */
+	const geklickt = () => {
+		klick = performance.now();
+		if (!versteckt) return;               /* sonst entscheidet die naechste Bewegung */
+		const seit = klick - zuletzt < 300 ? klick - bewegt : KURZ;
+		clearTimeout(warte);
+		if (klick - spiel < 1500) fang();
+		else if (getippt > zuletzt && klick - getippt < TIPPT) return;
+		else if (seit >= KURZ) fang();
+		else fangbald(KURZ - seit);
 	};
 	/* Ohne Tablet (oder solange sein Treiber noch nicht laeuft) will QEMU auch sonst nur Bewegungen: aus den Stellen ausgerechnet */
 	r._sendMouse = (x, y, knoepfe) => {
@@ -647,8 +667,7 @@ function fangen(box, r, RFB, id, on) {
 			if (e.target !== bild) return;
 			if (e.type === "mousemove" && versteckt && (e.movementX || e.movementY)) bewegung();
 			if (e.type !== "mousedown" || e.button !== 0) return;
-			klick = performance.now();
-			if (klick - spiel < 1500) fang();     /* sonst entscheidet die naechste Bewegung */
+			geklickt();
 			return;
 		}
 		e.preventDefault();
@@ -666,7 +685,7 @@ function fangen(box, r, RFB, id, on) {
 		}
 		zeig(tasten);
 	};
-	const taste = e => { if (e.code === "Escape") esc = performance.now(); };
+	const taste = e => { if (e.code === "Escape") esc = performance.now(); else if (!an) getippt = performance.now(); };
 	const arten = ["mousedown", "mouseup", "mousemove", "click", "contextmenu", "wheel"];
 	for (const t of arten) box.addEventListener(t, maus, { capture: true, passive: false });
 	box.addEventListener("pointerrawupdate", sofort, true);
@@ -675,6 +694,7 @@ function fangen(box, r, RFB, id, on) {
 	r.addEventListener("disconnect", () => {
 		frei();
 		clearTimeout(uhr);
+		clearTimeout(warte);
 		for (const t of arten) box.removeEventListener(t, maus, { capture: true });
 		box.removeEventListener("pointerrawupdate", sofort, true);
 		removeEventListener("keydown", taste, true);
@@ -692,7 +712,7 @@ export const privatgroesse = (w, h, rand) => { const f = Math.max(1, 1410 / (w -
  * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU, und so heisst die VM beim Hilfsprogramm */
 export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, id);
 export async function schirm(box, url, on, qemu) {
-	const [{ default: RFB }, geht] = await Promise.all([import("../novnc/core/rfb.js"), qemu && kannvideo()]);
+	const [{ default: RFB }, { releaseCapture }, geht] = await Promise.all([import("../novnc/core/rfb.js"), import("../novnc/core/util/events.js"), qemu && kannvideo()]);
 	const r = new RFB(box, url, { shared: true });
 	/* Passt immer ins Fenster, und wird das groesser oder kleiner, bekommt die VM das gesagt. Nur solange
 	 * man sie sieht: auf einem anderen Tag ist der Platz 0 x 0, das merkt sich noVNC sonst als Massstab,
@@ -762,7 +782,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger) fangen(box, r, RFB, qemu, on); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger) fangen(box, r, RFB, qemu, on, releaseCapture); }
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
 	r.addEventListener("connect", () => on.an?.());
