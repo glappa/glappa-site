@@ -3,6 +3,7 @@
 # ~/glappa-vms/basis/privat64-<fassung>/. Braucht Docker (unter Windows in WSL). Ab und zu neu bauen: dann
 # ist gleich der neueste Tor Browser drin, sonst holt er sich sein Update bei jedem Start selbst (ueber Tor).
 # Keine VM haengt an einer alten Fassung, ihre Platte ist ja nur lesbar: alte Ordner kommen darum weg.
+# Zum Veroeffentlichen: FRISCH=1 ./build.sh, sonst nimmt Docker den Tor Browser und die Pakete vom letzten Bau.
 set -e
 cd "$(dirname "$0")/.."
 docker build --target suckless -t glappa-suckless -f glappa-turbo/Dockerfile .

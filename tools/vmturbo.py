@@ -99,7 +99,8 @@ WIN = sys.platform == 'win32'
 # 27 Maus einfangen fuer Spiele: steckt einer laufenden VM eine zweite Maus an, die nur Bewegungen meldet (/netz/turbo/spielmaus)
 # 28 Mini-XP kommt mit dem Firefox von heute ins Netz, dazu Musik von 2004 (neue Grundplatte in FERTIG, aeltere VMs ziehen um)
 # 29 Glappa-Linux mit aktuellem Firefox ESR (neue Grundplatte in FERTIG); wer umzieht, aktualisiert einmal auch seine Pakete (etc/glappa/rc)
-WERKZEUGE = 29
+# 30 Privat surfen mit aktuellen Paketen unter dem Tor Browser (neue Grundplatte in FERTIG)
+WERKZEUGE = 30
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -111,7 +112,7 @@ ZITTERN = 50                            # ms, so lange haelt der Filter jedes Pa
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
 FERTIG = {'glappa64': ('a0f91a6d1e97', '3d8a63dd95e89c87a246c1c1cc0785598e95cdb013d2b9b6224e1f94a110c148', 416),
-          'privat64': ('caddf3b2967b', '256b9ae7a249f4925cf562b6a6996fe4e915f9182003f14c19a92df2cff7d3c1', 444),
+          'privat64': ('d0ce3bc62787', '0061ff549acd963a794083bd58873e423e3b0c41291d0e363ed0270a4d6157ad', 444),
           # der Router der VMs (_docker/glappa-torweg, torweg_an): 28 MB, kommt erst, wenn eine VM ueber Tor soll oder eine Analyse einen
           # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
           'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),

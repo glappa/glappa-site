@@ -34,12 +34,13 @@ RUN set -e; cd /tmp; \
 
 # ── Was er an Bibliotheken braucht (er ist fuer glibc gebaut, Alpine hat musl) ──
 FROM debian:stable-slim AS unterbau
-RUN set -e; apt-get update -qq; apt-get install -y -qq --no-install-recommends libgtk-3-0t64 libdbus-1-3 libasound2t64 libx11-xcb1 libxrandr2 libxtst6 >/dev/null 2>&1; \
+RUN set -e; apt-get update -qq; apt-get upgrade -y -qq >/dev/null 2>&1; apt-get install -y -qq --no-install-recommends libgtk-3-0t64 libdbus-1-3 libasound2t64 libx11-xcb1 libxrandr2 libxtst6 >/dev/null 2>&1; \
     echo 'user:x:1000:1000::/home/user:/bin/bash' >> /etc/passwd; echo 'user:x:1000:' >> /etc/group; mkdir -p /home/user /opt/tor-browser; \
     rm -rf /var/lib/apt /var/cache /var/log/* /usr/share/doc /usr/share/man /usr/share/locale /usr/share/info /etc/machine-id; du -xsh /
 
+# Zuerst apk upgrade (oben apt-get upgrade): was schon im Abbild von Docker steckt, hebt die Installation nicht an.
 FROM amd64/alpine:3.25 AS root
-RUN apk add -q alpine-base openrc linux-virt mkinitfs eudev udev-init-scripts udev-init-scripts-openrc \
+RUN apk upgrade -q -U && apk add -q alpine-base openrc linux-virt mkinitfs eudev udev-init-scripts udev-init-scripts-openrc \
         xorg-server xf86-input-libinput xinit xsetroot xrandr setxkbmap xkbcomp xkeyboard-config dbus dbus-x11 \
         libx11 libxft libxinerama fontconfig font-dejavu tor nftables bubblewrap bash spice-vdagent spice-vdagent-openrc \
         e2fsprogs nnn nano less curl gpg gpg-agent exiv2 coreutils

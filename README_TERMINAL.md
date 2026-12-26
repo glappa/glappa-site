@@ -626,7 +626,7 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh --pull --no-cache`
   (sonst nimmt Docker die alten Pakete), die
   Dateien aus `~/glappa-vms/basis/NAME-FASSUNG/` in ein `NAME-FASSUNG.tar` packen, als Release hochladen,
-  `FERTIG` und `FERTIG_VON` anpassen. Fuer "Privat surfen" regelmaessig, darin steckt der Tor Browser.
+  `FERTIG` und `FERTIG_VON` anpassen. Fuer "Privat surfen" (`FRISCH=1 ./build.sh`) regelmaessig, darin steckt der Tor Browser.
   Wer schon eine aeltere Grundplatte hat, bekommt die neue beim naechsten Start einer VM dieser Art im Hintergrund
   (`anlaufen`, `fertig_da`, ab Hilfsprogramm 12; vorher lud es nur, wenn noch gar keine da war), der Start danach zieht
   die VM um. Das Archiv enthaelt die Dateien ohne Ordner (`tar --owner=0 --group=0 --numeric-owner -cf NAME-FASSUNG.tar
