@@ -54,9 +54,12 @@ const systems = {
 	/* Ihr System ist nur lesbar und bei jedem Start frisch (_docker/glappa-privat). fluechtig ist die Vorgabe: alles liegt
 	 * in ihrem Arbeitsspeicher. Beim Einrichten geht auch: Dateien und Lesezeichen bleiben, auf einer verschluesselten Platte. */
 	privat64: { name: "Privat surfen", logo: "bombe", engine: "turbo", basis: "privat64", fluechtig: true, mem: 4096, cpus: 4, text: "Anonymes Linux mit dem Tor Browser, alles geht nur über Tor. Beim Ausschalten ist alles weg, oder deine Dateien bleiben verschlüsselt liegen. Das suchst du dir aus.", merkmal: ["Tor Browser", "ohne Spuren", "auch mit Speicher"] },
-	/* Mini-XP: ein eigenes System im Aussehen von Windows XP (2004), kein Windows. Seine Grundplatte wird auf dem PC selbst gebaut, zum
-	 * Herunterladen gibt es sie nicht: die Karte steht nur da, wo sie liegt. Ohne Netzwerkkarte, bis man eine einbaut (Bearbeiten). */
-	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixp", mem: 2048, cpus: 2, hw: { nic: "aus" }, text: "Sieht aus wie Windows XP im Jahr 2004 und nimmt Programme von damals. Kein Windows: Darunter laufen Linux und Wine.", merkmal: ["in 10 Sekunden da", "wie 2004", "ohne Netz"] },
+	/* Mini-XP: ein eigenes System im Aussehen von Windows XP (2004), kein Windows (_docker/glappa-minixp). minixpfrei ist die Fassung fuer
+	 * alle: nur Eigenes und freie Software. Die echten Symbole, Klaenge und Hintergruende holt sie sich von der Windows-XP-CD des
+	 * Besuchers, geprueft und nur in seiner VM. minixp baut man auf dem PC selbst, zum Herunterladen gibt es sie nicht: ihre Karte steht
+	 * nur da, wo sie liegt. Beide ohne Netzwerkkarte, bis man eine einbaut (Bearbeiten). */
+	minixpfrei: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixpfrei", mem: 2048, cpus: 2, hw: { nic: "aus" }, text: "Sieht aus wie Windows XP im Jahr 2004 und nimmt Programme von damals. Kein Windows: Darunter laufen Linux und Wine. Hast du eine Windows-XP-CD, zeigt es die echten Symbole, Klänge und Hintergründe.", merkmal: ["in 10 Sekunden da", "wie 2004", "ohne Netz"] },
+	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixp", mem: 2048, cpus: 2, hw: { nic: "aus" }, text: "Deine eigene Fassung von Mini-XP, auf diesem PC gebaut. Nur du siehst sie.", merkmal: ["in 10 Sekunden da", "wie 2004", "ohne Netz"] },
 	mint: { name: "Linux Mint", logo: "mint", engine: "turbo", quelle: "mint", laden: "3 GB", iso: "linuxmint-", text: "Bedient sich wie Windows, mit Firefox und Office. Gut für den Anfang." },
 	ubuntu64: { name: "Ubuntu", logo: "ubuntu", engine: "turbo", quelle: "ubuntu", laden: "6,5 GB", iso: "ubuntu-", text: "Das bekannteste Linux, mit Firefox und Langzeit-Pflege (LTS)." },
 	debian64: { name: "Debian", logo: "debian", engine: "turbo", quelle: "debian", laden: "3,9 GB", iso: "debian-live-", text: "Grundsolide und schlank, mit Xfce-Desktop und Firefox." },
@@ -248,6 +251,7 @@ export function laufende() {
  *  - VMs im Browser und aus dem Virtual Machine Manager: nicht (vor ihnen steht kein Filter des Hilfsprogramms).
  * c.tor merkt sich die Wahl je VM: sie gilt beim Start und sofort, wenn die VM laeuft. ── */
 const torselbst = c => c.os === "glappa64";
+const istxp = os => os === "minixp" || os === "minixpfrei";
 const torhelfer = c => turbine(c) && !privat(c) && !lv(c) && !torselbst(c);
 const torist = c => {
 	const m = on.get(c.id);
@@ -603,7 +607,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 25;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 26;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -742,7 +746,7 @@ async function editfast(c, auf = "Allgemein") {
 	const m = on.get(c.id), sys = systems[c.os], i = await turbo.frag(), d = await diagnose(i);
 	if (d && d.k !== "H3") return sheet(T("BEARBEITEN"), T`„${c.name}“ lässt sich gerade nicht einstellen.`, hilfebox(d, () => editfast(c, auf)), button(T("Zurück"), () => show(null), "leise"));
 	if (d && !d.still) note(T`Fehler ${d.k}: ${d.titel}. Unter Neue VM steht, wie du es neu startest.`);
-	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", fenster = art === "windows", basis = !!sys.basis, xp = c.os === "minixp", anon = privat(c), bleibt = !anon && !c.fluechtig;
+	const art = profil(c), alt = art === "alt", kompat = art === "kompatibel", fenster = art === "windows", basis = !!sys.basis, xp = istxp(c.os), anon = privat(c), bleibt = !anon && !c.fluechtig;
 	const wi = i.windows || {};                   /* was eine Windows-VM auf diesem PC bekommt (vmturbo.py windows) */
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
 	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: alt ? "rtl8139" : kompat ? "e1000" : "virtio",
@@ -3072,13 +3076,14 @@ function choose() {
 			browserraster.append(eigen);
 			return pc.replaceChildren(fehlt(i));
 		}
-		const { glappa64, privat64, minixp, iso64, win64, libvirt, winanalyse, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
+		const { glappa64, privat64, minixpfrei, minixp, iso64, win64, libvirt, winanalyse, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
 		const bereit = s => i.isos.some(f => f.startsWith(s.iso)) ? [T("liegt bereit"), "da"] : [T`lädt einmal ${s.laden}`, "laedt"];
 		const lade = n => i.basen?.[n] ? [] : [[i.ladbar?.[n] ? T`lädt einmal ${i.ladbar[n]} MB` : T("fehlt, Hilfsprogramm erneuern"), "laedt"]];
 		const erste = karte("glappa64", glappa64, () => einrichten("glappa64"), [[T("Empfohlen"), "tipp"], ...lade("glappa64")]);
 		const geheim = karte("privat64", privat64, () => einrichten("privat64"), lade("privat64"));
 		for (const k of [erste, geheim]) k.classList.add("gross");
-		const xp = i.basen?.minixp ? [karte("minixp", minixp, () => einrichten("minixp"), [[T("liegt bereit"), "da"]])] : [];
+		const xp = [karte("minixpfrei", minixpfrei, () => einrichten("minixpfrei"), lade("minixpfrei")),
+			...(i.basen?.minixp ? [karte("minixp", minixp, () => einrichten("minixp"), [[T("eigene Fassung"), "da"]])] : [])];
 		const fenster = karte("win64", win64, () => windows(), [winisos(i).length ? [T("ISO liegt bereit"), "da"] : [T("dein ISO"), "laedt"]]);
 		/* Erst die Wahl: Evaluation (laedt sich selbst) oder Pro mit eigenem Schluessel (analyseanlegen) */
 		const sandbox = karte("winanalyse", winanalyse, analyseanlegen, [[T("Evaluation oder Pro"), "da"], [T("richtet sich in etwa 25 min ein"), "laedt"]]);
@@ -3988,8 +3993,8 @@ setInterval(messen, 3000);
  * hier sehen, und ein Klick soll reichen. */
 function veraltet(m) {
 	const { c } = m, neu = async () => { const at = m.home; m.neuerung.remove(); await stop(m); open(c, at); };
-	m.neuerung = make("div", "neuerung", make("b", "", m.kann || c.os === "minixp" ? T("Es gibt eine neue Fassung für diese VM") : T("Diese VM hat noch ihre eigene, zweite Leiste")),
-		make("p", "", (m.kann || c.os === "minixp" ? "" : T("Nach der Aktualisierung gibt es nur noch die Leiste oben, und du kannst Firefox und jedes Terminal einzeln auf andere Desktops ziehen. ")) +
+	m.neuerung = make("div", "neuerung", make("b", "", m.kann || istxp(c.os) ? T("Es gibt eine neue Fassung für diese VM") : T("Diese VM hat noch ihre eigene, zweite Leiste")),
+		make("p", "", (m.kann || istxp(c.os) ? "" : T("Nach der Aktualisierung gibt es nur noch die Leiste oben, und du kannst Firefox und jedes Terminal einzeln auf andere Desktops ziehen. ")) +
 			T("Die VM startet dafür einmal neu, das dauert rund 20 Sekunden. Deine Dateien und Programme bleiben, offene Fenster gehen zu.")),
 		button(T("Jetzt aktualisieren"), neu), button(T("Später"), () => { m.neuerung.remove(); m.desk.focus(); }, "leise"));
 	m.el.append(m.neuerung);
@@ -4378,7 +4383,7 @@ function einrichten(os, eigen) {
 	/* Ein Windows 10/11 als eigenes System: das bekommt die Einrichtung fuer Windows (TPM, Secure Boot, Treiber) */
 	if (os === "eigenes" && eigen && schnell() && eigen.face?.logo === "windows" && eigen.face?.bit !== 32 && !ALTWIN.test(eigen.iso || eigen.file.name) && /\.iso$/i.test(eigen.iso || eigen.file.name))
 		return einrichten("win64", { ...eigen, face: { ...eigen.face, bit: 64 } });
-	const s = systems[os], i = schnell() ? turbo.jetzt : null, glappa = os === "glappa64", xp = os === "minixp", tor = os === "privat64", msg = make("p", "msg"), face = eigen?.face || {};
+	const s = systems[os], i = schnell() ? turbo.jetzt : null, glappa = os === "glappa64", xp = istxp(os), tor = os === "privat64", msg = make("p", "msg"), face = eigen?.face || {};
 	const fenster = os === "win64";               /* Windows: immer 64 Bit auf dem PC, dazu Grafikkarte und Pinning gleich hier */
 	msg.setAttribute("role", "status");
 	const feld = (type, text, value = "") => Object.assign(make("input", ""), { type, placeholder: text, ariaLabel: text, value, autocomplete: type === "password" ? "new-password" : "off", spellcheck: false });
@@ -5560,7 +5565,7 @@ async function gib(m, files) {
 		if (r.fehler) return hinweis(T`„${f.name}“: ${r.fehler}`);
 	}
 	const was = files.length > 1 ? files.length + T(" Dateien liegen") : T`„${r.name || files[0].name}“ liegt`;
-	if (r.ok && m.c.os === "minixp") return hinweis(r.ok === "cd" ? T`${was} in „${m.c.name}“ im Laufwerk D:.` : T`${was} in „${m.c.name}“ in Eigene Dateien.`);
+	if (r.ok && istxp(m.c.os)) return hinweis(r.ok === "cd" ? T`${was} in „${m.c.name}“ im Laufwerk D:.` : T`${was} in „${m.c.name}“ in Eigene Dateien.`);
 	if (r.ok === "cd" && m.c.bit === 32 && /\.iso$/i.test(files[files.length - 1].name)) return hinweis(T`${was} in „${m.c.name}“ im CD-Laufwerk.`);
 	if (r.ok) hinweis(r.ok === "cd" ? T`${was} in „${m.c.name}“ auf der CD „Vom PC“.` : T`${was} in „${m.c.name}“ im Ordner Downloads.`);
 }

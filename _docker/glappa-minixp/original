@@ -1,0 +1,45 @@
+#!/bin/sh
+# original los|weg WINDOWS-ORDNER: die Originale von der eigenen Windows-XP-CD (/media/cd) fuer Mini-XP bereitlegen oder wieder entfernen.
+# Echt ist die CD, wenn die Kataloge darauf (NT5.CAT ...) eine gueltige Unterschrift von Microsoft tragen; genommen wird nur, was mit seiner
+# Pruefsumme darin steht (/usr/local/bin/echt). Alles bleibt in dieser VM. Stand fuer die Anzeige (quelle/xpcd.h): orig-stand.txt
+w=$2 z=$w/original cd=/media/cd t=$HOME/.original.neu
+stand() { printf '%s' "$*" > "$w/orig-stand.neu" && mv -f "$w/orig-stand.neu" "$w/orig-stand.txt"; }
+ende() { chmod -R u+w "$t" 2>/dev/null; rm -rf "$t"; stand "$@"; exit; }
+raus() {     # alles, was beim letzten Mal ausserhalb von original dazukam
+	[ -f "$z/dazu.txt" ] && while read -r f; do [ -n "$f" ] && rm -f "$w/$f"; done < "$z/dazu.txt"
+	d=$w/Resources/Themes/Luna; [ -f "$d/Luna.eigen" ] && mv -f "$d/Luna.eigen" "$d/Luna.msstyles"
+	rm -rf "$z"
+}
+if [ "$1" = weg ]; then raus; ende weg; fi
+i=$(ls -d "$cd"/[iI]386 2>/dev/null | head -1); [ -n "$i" ] || ende fehler keine
+stand 2; rm -rf "$t"; mkdir -p "$t/kat" "$t/x" || ende fehler platz
+[ "$(df -k "$t" | awk 'END { print $(NF-2) }')" -gt 260000 ] || ende fehler platz
+ls "$i" > "$t/liste"
+holen() {    # holen ZIEL NAME...: von der CD, ausgepackt (dort heisst shell32.dll meist SHELL32.DL_), Namen klein
+	o=$1; shift; printf '%s\n' "$@" | awk 'NR == FNR { da[tolower($0)] = $0; next } { k = tolower($0); p = substr(k, 1, length(k) - 1) "_"; if (p in da) print "p " da[p]; else if (k in da) print "o " da[k] }' "$t/liste" - > "$t/wahl"
+	sed -n 's/^p //p' "$t/wahl" | sort -u | (cd "$i" && xargs -r -n 40 cabextract -q -L -d "$o") >/dev/null 2>&1
+	sed -n 's/^o //p' "$t/wahl" | sort -u | while read -r f; do cp "$i/$f" "$o/$(echo "$f" | tr A-Z a-z)"; done
+	chmod -R u+rw "$o"
+}
+# Zuerst die Unterschrift
+holen "$t/kat" $(tr A-Z a-z < "$t/liste" | grep -E '^(nt5[a-z]*|sp[0-9]+[a-z]*)\.ca[t_]$' | sed 's/_$/t/')
+ls "$t/kat"/*.cat >/dev/null 2>&1 || ende fehler unterschrift
+stand 10; echt "$t"/kat/*.cat -- >/dev/null 2>&1 || ende fehler unterschrift
+s=$(ls "$i"/[tT][xX][tT][sS][eE][tT][uU][pP].[sS][iI][fF] 2>/dev/null | head -1)
+tr -d '\r\000 \t"' < "${s:-/dev/null}" | grep -aiE '^(MajorVersion=5|MinorVersion=1)$' | sort -u | wc -l | grep -q 2 || ende fehler andere
+# Dann die Dateien, in Teilen, damit der Balken vorankommt
+stand 25; n=0; cut -d' ' -f1 /etc/glappa/original.txt | sort -u > "$t/namen"; alle=$(wc -l < "$t/namen")
+while [ $n -lt "$alle" ]; do holen "$t/x" $(sed -n "$((n + 1)),$((n + 16))p" "$t/namen"); n=$((n + 16)); stand $((25 + 55 * (n < alle ? n : alle) / alle)); done
+stand 82; (cd "$t/x" && echt "$t"/kat/*.cat -- *) 2>/dev/null | sed -n 's/^gut //p' > "$t/gut"
+for f in shell32.dll explorer.exe user32.dll ntoskrnl.exe; do grep -qx "$f" "$t/gut" || ende fehler veraendert; done
+stand 94; mkdir -p "$t/o"
+awk 'NR == FNR { gut[$0] = 1; next } $1 in gut { q = $1; $1 = ""; print q "\t" substr($0, 2) }' "$t/gut" /etc/glappa/original.txt > "$t/legen"
+while IFS='	' read -r q f; do mkdir -p "$t/o/${f%/*}"; cp "$t/x/$q" "$t/o/$f"; done < "$t/legen"
+raus; mv "$t/o" "$z" || ende fehler platz
+: > "$z/dazu.txt"; dazu() { [ -e "$w/$2" ] || { case $2 in */*) mkdir -p "$w/${2%/*}";; esac; cp "$z/$1" "$w/$2" && echo "$2" >> "$z/dazu.txt"; }; }
+for f in "$z"/schrift/*; do dazu "schrift/${f##*/}" "Fonts/${f##*/}"; done
+for f in "$z"/tapete/*; do dazu "tapete/${f##*/}" "Web/Wallpaper/${f##*/}"; done
+for f in "$z"/muster/*; do dazu "muster/${f##*/}" "${f##*/}"; done
+rm -rf "$z/muster" "$z/schrift"
+n=$(wc -l < "$t/gut"); date '+%Y-%m-%d' > "$z/fertig"
+ende fertig "$n"

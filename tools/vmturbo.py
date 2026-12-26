@@ -94,12 +94,15 @@ WIN = sys.platform == 'win32'
 # 25 Analyse-VM reagiert schneller: Process Monitor siebt aus, was schon vor dem Programm lief (PmSieb, Agent 30), Windows zaehlt nicht bei
 #    jedem Lauf seine Programme (InventorySvc), und der saubere Stand entsteht erst, nachdem Kontextmenue, Startmenue und Explorer einmal
 #    offen waren (vorwaermen)
-WERKZEUGE = 25
+# 26 Mini-XP fuer alle (minixpfrei, _docker/glappa-minixp): nur Eigenes und freie Software, darum zum Herunterladen (FERTIG). Die selbst
+#    gebaute Fassung (minixp) bleibt daneben, sie hat ihren eigenen Namen, damit keine die andere ersetzt
+WERKZEUGE = 26
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
     ('https://home.glappa.de/tools/', 'https://raw.githubusercontent.com/glappa/glappa-site/main/tools/')
-BASEN, FLUECHTIG = ('glappa64', 'privat64', 'minixp'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
+BASEN, FLUECHTIG = ('glappa64', 'privat64', 'minixp', 'minixpfrei'), ('privat64',)   # fluechtig: hinterlaesst auf diesem PC nichts
+MINIXP = ('minixp', 'minixpfrei')
 ROUTER = ('torweg',)                    # der Tor-Router der VMs (torweg_an): liegt wie die Grundplatten in basis/
 ZITTERN = 50                            # ms, so lange haelt der Filter jedes Paket der anonymen VM hoechstens zurueck (FILTER)
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
@@ -109,6 +112,8 @@ FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4
           # der Router der VMs (_docker/glappa-torweg, torweg_an): 28 MB, kommt erst, wenn eine VM ueber Tor soll oder eine Analyse einen
           # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
           'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),
+          # Mini-XP fuer alle (_docker/glappa-minixp): nur Eigenes und freie Software, nichts von Microsoft
+          'minixpfrei': ('aaab9013e925', '824606a1098f34aea82dc3f79d8a73bb5f0bbb9e6c5a0e8ab3a04db296c7ec0b', 492),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
@@ -6393,9 +6398,9 @@ class Turbo:
                              *([] if w.ablage else ['-device', 'virtio-serial-pci']), '-device', 'virtserialport,chardev=draht,name=glappa.draht']
                 if os.path.exists(w.p('basis', f'{basis}-{v}', 'post')):
                     argv += ['-chardev', f'socket,id=post,{lauscht("post", 4200 + n)},server=on,wait=off', '-device', 'virtserialport,chardev=post,name=glappa.post']
-                if basis == 'minixp' and nic == 'virtio':   # ihr Kernel startet direkt: das Startprogramm der Netzwerkkarte kostet nur Zeit
+                if basis in MINIXP and nic == 'virtio':   # ihr Kernel startet direkt: das Startprogramm der Netzwerkkarte kostet nur Zeit
                     argv += ['-global', 'virtio-net-pci.romfile=']
-                if basis == 'minixp':           # sein Laufwerk D: leer oder mit dem ISO aus dem Blatt Bearbeiten, im Betrieb wechselbar (datei_rein)
+                if basis in MINIXP:             # sein Laufwerk D: leer oder mit dem ISO aus dem Blatt Bearbeiten, im Betrieb wechselbar (datei_rein)
                     argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on' + (f',file={w.q("iso", iso)}' if iso else ''), '-device', 'ide-cd,drive=post,id=post,bus=ide.5']
                 iso = None
             elif analyse:                   # zwei DVD-Brenner, immer dieselben (der saubere Stand passt dann vor und nach dem Einrichten):
@@ -6465,7 +6470,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
-            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis == 'minixp' or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
+            self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis in MINIXP or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
                            'analyse': bool(agent), 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Das CD-Laufwerk D: eine eingelegte CD (die Webseite legt Dateien und ISOs als CD ein) einhaengen, eine entnommene aushaengen
+d=/dev/sr0 z=/media/cd s=/sys/block/sr0 n=/home/user/.wine/drive_c/windows/cd.txt x=/home/user/.wine/drive_c/windows/xpcd.txt; rm -f $n $x
+modprobe -a sr_mod isofs udf 2>/dev/null; mkdir -p $z
+while [ ! -e $s ]; do sleep 5; done
+chmod 644 $d; echo 1000 > $s/events_poll_msecs 2>/dev/null
+echo 0 > /proc/sys/dev/cdrom/lock 2>/dev/null           # die Webseite darf die CD jederzeit wechseln
+echo 0 > /proc/sys/dev/cdrom/autoclose 2>/dev/null      # und die Schublade bleibt offen, bis die neue drin ist
+while :; do
+	k=$(dd if=$d bs=2048 skip=16 count=1 2>/dev/null | md5sum); leer=$(printf '' | md5sum)
+	[ "$k" = "$leer" ] || k="$k $(cat $s/diskseq 2>/dev/null)"                    # zaehlt bei jedem Wechsel weiter: so faellt auch dieselbe CD noch einmal auf
+	if [ "$k" = "$leer" ]; then [ -n "$war" ] && { umount -l $z; war=; rm -f "$n" "$x"; }
+	elif [ "$k" != "$war" ]; then [ -n "$war" ] && umount -l $z; war=; mount -r -t iso9660,udf $d $z 2>/dev/null || mount -r $d $z 2>/dev/null; war=$k; rm -f "$x"
+		# Eine Windows-XP-CD? Dann bietet Mini-XP die Originale davon an (quelle/xpcd.h, /etc/glappa/original)
+		ls $z/[iI]386 2>/dev/null | grep -qiE '^nt5\.ca[t_]$' && { echo ja > "$x"; chown Besitzer "$x"; }
+		dd if=$d bs=1 skip=32808 count=32 of="$n" 2>/dev/null; chown Besitzer "$n"; fi      # ihr Name, fuer den Arbeitsplatz
+	sleep 2
+done
