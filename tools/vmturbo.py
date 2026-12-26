@@ -97,7 +97,8 @@ WIN = sys.platform == 'win32'
 # 26 Mini-XP fuer alle (minixpfrei, _docker/glappa-minixp): nur Eigenes und freie Software, darum zum Herunterladen (FERTIG). Die selbst
 #    gebaute Fassung (minixp) bleibt daneben, sie hat ihren eigenen Namen, damit keine die andere ersetzt
 # 27 Maus einfangen fuer Spiele: steckt einer laufenden VM eine zweite Maus an, die nur Bewegungen meldet (/netz/turbo/spielmaus)
-WERKZEUGE = 27
+# 28 Mini-XP kommt mit dem Firefox von heute ins Netz, dazu Musik von 2004 (neue Grundplatte in FERTIG, aeltere VMs ziehen um)
+WERKZEUGE = 28
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -114,7 +115,7 @@ FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4
           # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
           'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),
           # Mini-XP fuer alle (_docker/glappa-minixp): nur Eigenes und freie Software, nichts von Microsoft
-          'minixpfrei': ('aaab9013e925', '824606a1098f34aea82dc3f79d8a73bb5f0bbb9e6c5a0e8ab3a04db296c7ec0b', 492),
+          'minixpfrei': ('3c3eb0d2befe', 'aceaf6ee6c0d8b81c7dcd06032b81c7e00bf51ae9250a906749554e25d254afd', 698),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
           'qemu': ('e1098847ba64', '548205b3ae39b563b010d828c12b62f2bb7290a9a49eaabe9c72a28e78c3af1e', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine

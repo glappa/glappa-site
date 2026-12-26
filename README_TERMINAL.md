@@ -639,7 +639,8 @@ Hintergrund sind selbst gezeichnet oder berechnet. Hat der Besucher eine Windows
 zieht er ihr ISO ins Fenster der VM. Mini-XP prueft die Unterschrift von Microsoft auf der CD und zeigt dann die Originale.
 Sie bleiben in dieser einen VM, hochgeladen wird nichts, nach einem Product Key fragt es nicht. Eine echte CD ist kein
 Nachweis einer Lizenz, danach fragt Mini-XP nur. Wie das geht und welche freien Programme darin stecken:
-`_docker/glappa-minixp/LIESMICH.md`. Eine auf dem PC selbst gebaute Fassung heisst `minixp` und steht als eigene Karte
+`_docker/glappa-minixp/LIESMICH.md`. Ins Netz geht es mit dem Firefox ESR von heute, der nur aussieht wie Firefox 1.0; neue VMs haben
+dafuer eine Netzwerkkarte, vom Heimnetz abgeschottet wie die anderen (aeltere: Bearbeiten, Netzwerkkarte). Eine auf dem PC selbst gebaute Fassung heisst `minixp` und steht als eigene Karte
 daneben, zum Herunterladen gibt es sie nicht.
 
 **Privat surfen** (neben Glappa-Linux (64-Bit)): ein anonymes Linux mit dem Tor Browser, gebaut aus

@@ -1,0 +1,31 @@
+{
+  "policies": {
+    "AppAutoUpdate": false, "DisableAppUpdate": true,
+    "DisableTelemetry": true, "DisableFirefoxStudies": true, "DisablePocket": true, "DisableFeedbackCommands": true, "DisableFirefoxAccounts": true, "DisableProfileImport": true, "DisableSetDesktopBackground": true,
+    "DisplayBookmarksToolbar": "always", "DisplayMenuBar": "default-on", "DontCheckDefaultBrowser": true, "NoDefaultBookmarks": true, "OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "OfferToSaveLogins": false,
+    "HttpsOnlyMode": "enabled",
+    "HttpAllowlist": ["http://search.mini-xp", "http://suche.mini-xp"],
+    "EnableTrackingProtection": { "Value": true, "Locked": false, "Cryptomining": true, "Fingerprinting": true, "EmailTracking": true },
+    "Cookies": { "Behavior": "reject-tracker-and-partition-foreign", "Locked": false },
+    "FirefoxSuggest": { "WebSuggestions": false, "SponsoredSuggestions": false, "ImproveSuggest": false, "Locked": true },
+    "FirefoxHome": { "Search": true, "TopSites": false, "SponsoredTopSites": false, "Highlights": false, "Pocket": false, "SponsoredPocket": false, "Snippets": false, "Locked": true },
+    "UserMessaging": { "WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "UrlbarInterventions": false, "SkipOnboarding": true, "MoreFromMozilla": false, "FirefoxLabs": false, "Locked": true },
+    "SearchSuggestEnabled": false,
+    "SearchEngines": {
+      "Add": [{ "Name": "Mini-XP", "URLTemplate": "http://search.mini-xp/search?q={searchTerms}", "Method": "GET", "IconURL": "http://search.mini-xp/favicon.ico", "Description": "search.glappa.de" }],
+      "Default": "Mini-XP",
+      "Remove": ["Google", "Bing", "Amazon.com", "Amazon.de", "eBay", "Ecosia", "Perplexity", "Qwant"]
+    },
+    "ExtensionSettings": {
+      "uBlock0@raymondhill.net": { "installation_mode": "force_installed", "install_url": "file:///usr/share/mini-xp/ublock.xpi", "private_browsing": true },
+      "langpack-de@firefox.mozilla.org": { "installation_mode": "normal_installed", "install_url": "file:///usr/share/mini-xp/deutsch.xpi" }
+    },
+    "Preferences": {
+      "privacy.globalprivacycontrol.enabled": { "Value": true, "Status": "default" },
+      "geo.enabled": { "Value": false, "Status": "default" },
+      "network.prefetch-next": { "Value": false, "Status": "default" },
+      "browser.urlbar.speculativeConnect.enabled": { "Value": false, "Status": "default" },
+      "browser.send_pings": { "Value": false, "Status": "default" }
+    }
+  }
+}

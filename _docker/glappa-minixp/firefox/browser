@@ -1,0 +1,14 @@
+#!/bin/sh
+# Firefox fuer Mini-XP (quelle/feuer.h, quell/feuer.c). $1: Adresse, oder start. Laeuft es schon, geht dort ein neues Fenster auf, mit Adresse ein Tab
+. /etc/glappa/umgebung
+w=$HOME/.wine/drive_c/windows
+tr -d '\r\000' < "$w/mini-xp.ini" 2>/dev/null | grep -q '^deutsch=1' && LANG=de_DE.UTF-8 || LANG=en_US.UTF-8
+# neu: die Bibliotheken, die er neuer braucht als der Rest (Dockerfile, Stufe feuer)
+export LANG LC_ALL=$LANG DISPLAY=:0 LD_LIBRARY_PATH=/usr/lib/firefox-esr/neu GDK_BACKEND=x11 MOZ_X11_EGL=1 MOZ_CRASHREPORTER_DISABLE=1 NO_AT_BRIDGE=1 \
+	XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$HOME/.cache FONTCONFIG_FILE=/usr/share/mini-xp/schrift.conf GTK_THEME=Adwaita
+# Die Startseite kommt von webhilfe.exe. Kurz nach dem Anmelden laeuft sie noch nicht
+da() { netstat -ltn 2>/dev/null | grep -q '127.0.0.1:3180 '; }
+[ -n "$1" ] && ! da && { (export WINEDEBUG=-all; unset LD_LIBRARY_PATH; cd "$HOME/.wine/drive_c" && exec wine 'C:\Programme\Zeitreise\webhilfe.exe') >/dev/null 2>&1 & for i in $(seq 30); do da && break; sleep 0.2; done; }
+p=$HOME/.mozilla/mini-xp; mkdir -p "$p" "$XDG_CONFIG_HOME"; ln -sfn /usr/share/mini-xp/gtk/gtk-3.0 "$XDG_CONFIG_HOME/gtk-3.0"      # der Ordner muss beschreibbar sein: Firefox legt dort Eigenes ab
+[ "$1" != start ] || set --
+exec /usr/lib/firefox-esr/firefox-esr --profile "$p" $FEUER_TEST "$@" > /tmp/browser.log 2>&1

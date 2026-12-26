@@ -57,9 +57,10 @@ const systems = {
 	/* Mini-XP: ein eigenes System im Aussehen von Windows XP (2004), kein Windows (_docker/glappa-minixp). minixpfrei ist die Fassung fuer
 	 * alle: nur Eigenes und freie Software. Die echten Symbole, Klaenge und Hintergruende holt sie sich von der Windows-XP-CD des
 	 * Besuchers, geprueft und nur in seiner VM. minixp baut man auf dem PC selbst, zum Herunterladen gibt es sie nicht: ihre Karte steht
-	 * nur da, wo sie liegt. Beide ohne Netzwerkkarte, bis man eine einbaut (Bearbeiten). */
-	minixpfrei: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixpfrei", mem: 2048, cpus: 2, hw: { nic: "aus" }, text: "Sieht aus wie Windows XP im Jahr 2004 und nimmt Programme von damals. Kein Windows: Darunter laufen Linux und Wine. Hast du eine Windows-XP-CD, zeigt es die echten Symbole, Klänge und Hintergründe.", merkmal: ["in 10 Sekunden da", "wie 2004", "ohne Netz"] },
-	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixp", mem: 2048, cpus: 2, hw: { nic: "aus" }, text: "Deine eigene Fassung von Mini-XP, auf diesem PC gebaut. Nur du siehst sie.", merkmal: ["in 10 Sekunden da", "wie 2004", "ohne Netz"] },
+	 * nur da, wo sie liegt. Beide mit Netz wie Glappa-Linux, abgeschottet vom Heimnetz: Firefox darin ist ein aktueller, nur im Aussehen von 2004.
+	 * VMs von vor dem 26.12.2026 haben keine Netzwerkkarte (hw.nic), bis man eine einbaut (Bearbeiten). */
+	minixpfrei: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixpfrei", mem: 3072, cpus: 4, text: "Sieht aus wie Windows XP im Jahr 2004 und nimmt Programme von damals. Kein Windows: Darunter laufen Linux und Wine. Hast du eine Windows-XP-CD, zeigt es die echten Symbole, Klänge und Hintergründe. Ins Netz geht es mit einem aktuellen Firefox im Kleid von 2004.", merkmal: ["in 10 Sekunden da", "wie 2004", "Firefox"] },
+	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixp", mem: 3072, cpus: 4, text: "Deine eigene Fassung von Mini-XP, auf diesem PC gebaut. Nur du siehst sie.", merkmal: ["in 10 Sekunden da", "wie 2004", "Firefox"] },
 	mint: { name: "Linux Mint", logo: "mint", engine: "turbo", quelle: "mint", laden: "3 GB", iso: "linuxmint-", text: "Bedient sich wie Windows, mit Firefox und Office. Gut für den Anfang." },
 	ubuntu64: { name: "Ubuntu", logo: "ubuntu", engine: "turbo", quelle: "ubuntu", laden: "6,5 GB", iso: "ubuntu-", text: "Das bekannteste Linux, mit Firefox und Langzeit-Pflege (LTS)." },
 	debian64: { name: "Debian", logo: "debian", engine: "turbo", quelle: "debian", laden: "3,9 GB", iso: "debian-live-", text: "Grundsolide und schlank, mit Xfce-Desktop und Firefox." },
@@ -608,7 +609,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 27;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 28;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -4375,7 +4376,7 @@ function createfast(os, iso, face = {}, neu = {}) {
 	if (!zugestimmt()) return zustimmen(() => createfast(os, iso, face, neu));
 	const i = turbo.jetzt, s = systems[os];
 	const c = { id: neu.id || newid(), name: newname(neu.name || (iso ? iso.replace(/\.(iso|img)$/i, "").slice(0, 24) : s.name)), os, disk: neu.disk || 64 << 10,
-		mem: neu.mem || s.mem || turbo.speicher(i), cpus: Math.min(neu.cpus || s.cpus || turbo.kerne(i), i.kerne), ...((neu.fluechtig ?? s.fluechtig) && { fluechtig: true }),
+		mem: neu.mem || (s.mem ? Math.min(s.mem, Math.max(1024, ...turbo.RAM(i))) : turbo.speicher(i)), cpus: Math.min(neu.cpus || s.cpus || turbo.kerne(i), i.kerne), ...((neu.fluechtig ?? s.fluechtig) && { fluechtig: true }),
 		logo: iso ? face.logo || guess(iso) : s.logo, ...(iso && { iso }), ...(neu.bit && { bit: neu.bit }), ...(neu.geheim && { verschluesselt: true }),
 		...(Object.keys({ ...s.hw, ...neu.hw }).length && { hw: { ...s.hw, ...neu.hw } }), ...(neu.tor && { tor: true }), ...(neu.edition && { edition: neu.edition }) };
 	if (neu.geheim) geheimnisse.set(c.id, neu.geheim);
@@ -4487,7 +4488,7 @@ function einrichten(os, eigen) {
 		mem = cpus = disk = null;
 		if (pc) {
 			[mem, teile[0]] = wahl(T("Arbeitsspeicher"), klein ? [64, 128, 256, 512, 1024, 2048, 3072] : turbo.RAM(i), klein ? (/win|dos/i.test(datei) ? 512 : 2048)
-				: fenster ? Math.min(s.mem, Math.max(...turbo.RAM(i))) : !eigen && s.mem || turbo.speicher(i), mb);
+				: fenster || !eigen && s.mem ? Math.min(s.mem, Math.max(...turbo.RAM(i))) : turbo.speicher(i), mb);
 			[cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: i.kerne }, (_, k) => k + 1), Math.min(i.kerne, klein ? (/win|dos/i.test(datei) ? 1 : 2) : s.cpus || turbo.kerne(i)), n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
 			if (!weg.checked && !fenster) [disk, teile[2]] = wahl(T("Platte"), [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : 64 << 10, v => T("bis ") + mb(v));
 		} else {

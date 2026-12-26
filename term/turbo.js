@@ -549,14 +549,16 @@ function eigenermaus(box, r, on) {
  * ueberein. Zum Umsehen in einem Spiel taugt das nicht: am Rand des Bildes ist Schluss, und das Spiel setzt den Zeiger dauernd in die
  * Mitte zurueck. Also haelt der Browser die Maus fest (Pointer Lock), das Hilfsprogramm steckt der laufenden VM eine zweite Maus an,
  * die nur Bewegungen meldet, und QEMU schaltet um (es sagt es uns mit ZEIGERART). Danach zieht das Hilfsprogramm sie wieder ab.
- * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Klickt man dann
- * ins Bild, gehoert die Maus dem Spiel, bis es den Zeiger wieder zeigt (sein Menue), man Esc drueckt oder Strg+Alt+G. Fuer alles
- * andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
-const ZEIGERART = -257;
+ * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Auch Firefox
+ * blendet ihn aus, beim Tippen und bei einem Video im Vollbild, zeigt ihn aber bei der ersten Bewegung wieder. Bleibt er trotz Bewegung weg, ist es
+ * ein Spiel. Klickt man dann ins Bild, gehoert ihm die Maus, bis es den Zeiger wieder zeigt (sein Menue), man Esc drueckt oder Strg+Alt+G.
+ * Fuer alles andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
+const ZEIGERART = -257, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
 function fangen(box, r, RFB, id, on) {
 	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
-	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: beim naechsten Ausblenden ohne Klick wieder fangen */
+	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: das Spiel zeigte nur sein Menue, danach auch ohne Klick wieder fangen */
 	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, klick = -1e9;
+	let bewegt = 0, zuletzt = 0, spiel = -1e9;               /* Anfang und Ende der laufenden Bewegung ohne Zeiger. spiel: da war klar, dass es eins ist */
 	let soll = false, ist = false, laeuft = false;
 	const stecken = async () => {             /* nie zwei Anfragen zugleich, und am Ende gilt der letzte Wunsch */
 		if (laeuft) return;
@@ -578,12 +580,14 @@ function fangen(box, r, RFB, id, on) {
 		box.classList.toggle("gefangen", an);
 		dx = dy = rad = tasten = 0;
 		letzte = null;
+		/* Der Klick, mit dem es losging, kam noch vom Tablet: gleich loslassen, danach meldet sich nur noch die Maus. Sonst bliebe die Taste dort gedrueckt */
+		if (an && !relativ && r._mouseButtonMask) r._handleMouseButton(r._mousePos.x, r._mousePos.y, false, r._mouseButtonMask);
 		if (!an) {
 			if (relativ) zeig(0);
 			/* Esc nimmt sich der Browser, um die Maus freizugeben. Gemeint war das Menue des Spiels: also bekommt es sein Esc doch */
 			if (!selbst && document.hasFocus() && performance.now() - esc > 400) r.sendKey(0xFF1B, "Escape");
 			nochmal = selbst && !hand;
-			hand = false;
+			hand = false, klick = -1e9;
 		}
 		selbst = false;
 		soll = an;
@@ -603,13 +607,19 @@ function fangen(box, r, RFB, id, on) {
 		form.call(r, punkte, x, y, w, h);
 		let weg = true;
 		for (let i = 3; weg && i < w * h * 4; i += 4) weg = !punkte[i];
+		if (!weg || !versteckt) zuletzt = 0, spiel = -1e9;
 		versteckt = weg ? versteckt || performance.now() : 0;
 		clearTimeout(uhr);
 		if (!weg) uhr = setTimeout(() => { if (an && !hand) frei(); }, 60);
-		else if (!an) {                       /* gleich nach einem Klick: das war "Weiter" im Menue des Spiels. Videos blenden den Zeiger erst spaeter aus */
-			const gleich = performance.now() - klick < 700 || nochmal && document.hasFocus() && box.matches(":hover");
-			uhr = setTimeout(() => gleich ? fang() : on.maus?.("bereit"), gleich ? 60 : 700);
-		}
+	};
+	const bewegung = () => {
+		const jetzt = performance.now();
+		if (jetzt - zuletzt > 300) bewegt = jetzt;
+		zuletzt = jetzt;
+		if (jetzt - bewegt < PROBE) return;
+		spiel = jetzt;
+		if (jetzt - klick < 4000 && klick > versteckt - 700 || nochmal && document.hasFocus()) { klick = -1e9; nochmal = false; fang(); }        /* der Klick von eben war "Weiter" im Menue des Spiels */
+		else on.maus?.("bereit");
 	};
 	/* Ohne Tablet (oder solange sein Treiber noch nicht laeuft) will QEMU auch sonst nur Bewegungen: aus den Stellen ausgerechnet */
 	r._sendMouse = (x, y, knoepfe) => {
@@ -623,9 +633,11 @@ function fangen(box, r, RFB, id, on) {
 	const maske = e => e.buttons & 1 | (e.buttons & 4 ? 2 : 0) | (e.buttons & 2 ? 4 : 0);
 	const maus = e => {
 		if (!an) {
-			if (e.type !== "mousedown" || e.button !== 0 || e.target !== bild) return;
+			if (e.target !== bild) return;
+			if (e.type === "mousemove" && versteckt && (e.movementX || e.movementY)) bewegung();
+			if (e.type !== "mousedown" || e.button !== 0) return;
 			klick = performance.now();
-			if (versteckt && klick - versteckt > 300) fang();
+			if (klick - spiel < 1500) fang();     /* sonst entscheidet die naechste Bewegung */
 			return;
 		}
 		e.preventDefault();

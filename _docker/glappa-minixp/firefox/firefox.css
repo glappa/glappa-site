@@ -1,0 +1,101 @@
+/* Firefox 1.0 fuer den Firefox von heute, geladen von minixp.cfg. Die Bilder im Ordner firefox sind die aus Firefox 1.0 (Winstripe, NPL 1.1/GPL 2/LGPL 2.1) */
+@namespace xul "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+@-moz-document url("chrome://browser/content/browser.xhtml") {
+:root {
+	--g: #ece9d8; --rand: #7f9db9; --dunkel: #aca899; --wahl: #316ac5;
+	--toolbar-bgcolor: var(--g) !important; --toolbar-bgimage: none !important; --toolbar-color: #000 !important; --toolbarbutton-border-radius: 0 !important; --lwt-text-color: #000 !important; --tab-min-height: 22px !important; --tab-block-margin: 0 !important;
+	--toolbarbutton-hover-background: transparent !important; --toolbarbutton-active-background: transparent !important; --toolbar-field-background-color: #fff !important; --toolbar-field-color: #000 !important; --chrome-content-separator-color: transparent !important;
+	--urlbar-height: 22px !important; --urlbar-min-height: 22px !important; --urlbar-container-height: 24px !important; --urlbar-icon-border-radius: 0 !important; --urlbar-icon-padding: 2px !important; --arrowpanel-border-radius: 0 !important; --panel-border-radius: 0 !important; --panel-background: #fff !important; --panel-border-color: var(--dunkel) !important; --panel-shadow: 2px 2px 3px #0005 !important;
+	--focus-outline-color: transparent !important; --toolbox-bgcolor: var(--g) !important; --toolbox-textcolor: #000 !important; --border-radius-small: 0 !important; --border-radius-medium: 0 !important; --border-radius-large: 0 !important; --border-radius-circle: 0 !important; --button-border-radius: 3px !important; --tab-border-radius: 0 !important;
+	accent-color: var(--wahl) !important; color-scheme: light !important; background: var(--g) !important; font: 11px Tahoma, sans-serif !important;
+}
+:root * { font-family: Tahoma, "Liberation Sans", sans-serif !important; }
+#navigator-toolbox, #navigator-toolbox * { font-size: 11px !important; text-shadow: none !important; transition: none !important; animation: none !important; }
+#navigator-toolbox { background: var(--g) !important; border: 0 !important; color: #000 !important; outline: 0 !important; box-shadow: inset 0 -1px var(--dunkel) !important; padding-bottom: 1px !important; appearance: none !important; }
+#navigator-toolbox { position: relative !important; z-index: 20 !important; } #nav-bar { position: relative !important; z-index: 21 !important; overflow: visible !important; }
+#navigator-toolbox > toolbar { background: transparent !important; border: 0 !important; color: #000 !important; appearance: none !important; }
+
+/* Menueleiste mit dem Rad */
+#toolbar-menubar { order: 0; height: 20px !important; min-height: 20px !important; margin: 0 !important; padding: 0 3px 0 1px !important; align-items: center !important; box-shadow: inset 0 -1px var(--dunkel) !important; }
+#main-menubar { height: 19px !important; } #toolbar-menubar > spacer { display: none !important; }
+#main-menubar > menu { appearance: none !important; height: 18px !important; min-height: 0 !important; padding: 0 7px !important; margin: 0 !important; border-radius: 0 !important; color: #000 !important; background: none !important; }
+#main-menubar > menu > label { margin: 0 !important; } #main-menubar > menu:is([_moz-menuactive], [open]) { background: var(--wahl) !important; color: #fff !important; }
+#profiles-menu { display: none !important; }
+#menubar-items { flex: none !important; } #mx-rad { flex: none; width: 20px; height: 20px; margin: -1px 2px 0 auto; background: url(firefox/Throbber.png) no-repeat; }
+:root:has(#reload-button[displaystop]) #mx-rad { background-image: url(firefox/Throbber.gif); }
+
+/* die grosse Leiste */
+#nav-bar { order: 1; height: 44px !important; padding: 0 !important; box-shadow: inset 0 1px #fff, inset 0 -1px var(--dunkel) !important; }
+#nav-bar-customization-target { align-items: center !important; height: 44px !important; padding: 0 2px 0 4px !important; }
+#nav-bar toolbarbutton { appearance: none !important; background: none !important; box-shadow: none !important; }
+#back-button, #forward-button, #reload-button, #stop-button, #home-button { width: 34px !important; height: 36px !important; padding: 5px !important; margin: 0 !important; opacity: 1 !important; fill-opacity: 1 !important; position: relative; }
+#back-button, #forward-button { width: 47px !important; padding: 5px 18px 5px 5px !important; }
+:is(#back-button, #forward-button, #reload-button, #stop-button, #home-button) > .toolbarbutton-icon { width: 24px !important; height: 24px !important; min-width: 24px !important; padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: url(firefox/Toolbar.png) var(--x) 0 no-repeat !important; object-position: 100px 100px !important; outline: 0 !important; opacity: 1 !important; content: normal !important; list-style-image: none !important; -moz-context-properties: none !important; transform: none !important; }
+#back-button { --x: 0; } #forward-button { --x: -24px; } #stop-button { --x: -48px; } #reload-button { --x: -72px; } #home-button { --x: -96px; }
+:is(#back-button, #forward-button, #reload-button, #stop-button, #home-button):hover > .toolbarbutton-icon { background-position-y: -24px !important; }
+:is(#back-button, #forward-button, #stop-button)[disabled] > .toolbarbutton-icon { background-position-y: -48px !important; }
+:is(#back-button, #forward-button)::after { content: ""; position: absolute; right: 5px; top: 17px; border: 3px solid transparent; border-top: 3px solid #000; border-bottom: 0; } :is(#back-button, #forward-button)[disabled]::after { border-top-color: var(--dunkel); }
+#stop-reload-button { display: flex !important; } #reload-button { order: 0; display: flex !important; } #stop-button { order: 1; display: flex !important; } .toolbarbutton-animatable-box { display: none !important; } #reload-button:not([displaystop]) + #stop-button { pointer-events: none; }
+#reload-button:not([displaystop]) + #stop-button > .toolbarbutton-icon { background-position-y: -48px !important; }
+#urlbar-container { height: 24px !important; margin: 0 3px !important; padding: 0 !important; flex: 1 1 200px !important; min-width: 150px !important; }
+#urlbar { position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; margin: 0 !important; height: 24px !important; min-height: 24px !important; display: block !important; }
+#urlbar > .urlbar-background, #searchbar { background: #fff !important; border: 1px solid var(--rand) !important; border-radius: 0 !important; box-shadow: none !important; outline: 0 !important; inset: 0 !important; }
+#urlbar > .urlbar-background { height: 24px !important; }
+#urlbar > .urlbar-input-container { height: 24px !important; min-height: 0 !important; padding: 1px 1px 1px 4px !important; border: 0 !important; }
+#urlbar .urlbar-input-box, #urlbar-input { height: 20px !important; min-height: 0 !important; padding: 0 !important; margin: 0 2px !important; }
+#identity-permission-box, #notification-popup-box, #star-button-box, #pageActionButton, #trust-icon-container, #tracking-protection-icon-container, .searchmode-switcher, #urlbar-searchmode-switcher, #remote-control-box, .urlbar-revert-button, #urlbar-search-mode-indicator, #picture-in-picture-button, #translations-button, #reader-mode-button, #urlbar-label-box, .urlbar-go-button, #identity-icon-label { display: none !important; }
+#identity-box { height: 20px !important; margin: 0 !important; padding: 0 !important; background: none !important; } #identity-icon-box { padding: 0 2px 0 0 !important; margin: 0 !important; background: none !important; }
+#identity-icon { width: 16px !important; height: 16px !important; padding: 0 !important; margin: 2px 0 0 !important; list-style-image: none !important; content: url(firefox/Bookmarks-folder.png) !important; opacity: 1 !important; fill: none !important; }
+:root:has(#mx-schloss.zu) #urlbar > .urlbar-background { background: #fffbc7 !important; }
+.urlbar-input-container::after { content: ""; flex: none; width: 17px; height: 20px; margin-top: 0; border-radius: 2px; background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='9' height='6'><path d='M1 1l3.5 3.5L8 1' fill='none' stroke='%234d6185' stroke-width='2'/></svg>") center no-repeat, linear-gradient(#e1eafe, #c3d3fd 60%, #aebff5); box-shadow: inset 0 0 0 1px #b7cbf8; }
+
+#mx-los { appearance: none !important; background: none !important; padding: 0 4px !important; margin: 0 2px !important; height: 24px !important; align-items: center !important; } #mx-los > .toolbarbutton-icon { display: none !important; } #mx-los > .toolbarbutton-text { display: flex !important; margin: 0 0 0 5px !important; padding: 0 !important; } #mx-los:hover > .toolbarbutton-text { text-decoration: underline; }
+#mx-los::before { content: ""; width: 20px; height: 20px; background: url(firefox/Go.png) 0 0 no-repeat; } #mx-los:hover::before { background-position: -20px 0; }
+#search-container { width: 140px !important; min-width: 100px !important; max-width: 160px !important; padding: 0 !important; margin: 0 4px 0 2px !important; flex: 0 1 140px !important; } #searchbar { height: 24px !important; min-height: 24px !important; margin: 0 !important; padding: 0 1px !important; }
+#searchbar .searchbar-search-icon { width: 16px !important; height: 16px !important; padding: 0 !important; content: url(firefox/Search-bar.png) !important; } #searchbar .searchbar-search-button { margin: 2px 2px 0 2px !important; padding: 0 !important; background: none !important; } #searchbar .searchbar-textbox { padding: 0 !important; margin: 0 !important; min-height: 0 !important; } #searchbar .search-go-container { display: none !important; }
+#unified-extensions-button, #PanelUI-button, #nav-bar-overflow-button, #alltabs-button, #fxa-toolbar-menu-button, #firefox-view-button, .titlebar-spacer, .titlebar-buttonbox-container { display: none !important; }
+#downloads-button { width: 30px !important; height: 34px !important; padding: 5px 3px !important; } #downloads-button .toolbarbutton-icon, #downloads-indicator-anchor { display: none !important; } #downloads-button .toolbarbutton-badge-stack { width: 24px !important; height: 24px !important; padding: 0 !important; background: url(firefox/Toolbar.png) -120px 0 no-repeat !important; }
+
+/* Lesezeichen */
+#PersonalToolbar { order: 2; height: 25px !important; min-height: 25px !important; max-height: 25px !important; padding: 0 4px !important; box-shadow: inset 0 1px #fff, inset 0 -1px var(--dunkel) !important; align-items: center !important; }
+#PlacesToolbarItems > .bookmark-item { appearance: none !important; height: 20px !important; padding: 1px 4px !important; margin: 0 1px !important; border: 1px solid transparent !important; border-radius: 0 !important; background: none !important; } #PlacesToolbarItems > .bookmark-item:hover { border-color: #fff var(--dunkel) var(--dunkel) #fff !important; }
+#PlacesToolbarItems > .bookmark-item > .toolbarbutton-icon { width: 16px !important; height: 16px !important; margin-inline-end: 4px !important; } #PlacesToolbarItems > .bookmark-item[container] > .toolbarbutton-icon { content: url(firefox/page-livemarks.png) !important; }
+#PlacesToolbarItems > .bookmark-item:not([container]):is([label="Getting Started"], [label="Erste Schritte"], :not([image])) > .toolbarbutton-icon { content: url(firefox/Bookmarks-folder.png) !important; }
+#PlacesToolbarItems > .bookmark-item > .toolbarbutton-text { display: flex !important; }
+
+/* Registerkarten: erst ab zwei zu sehen */
+#TabsToolbar { order: 3; height: 24px !important; min-height: 24px !important; max-height: 24px !important; background: linear-gradient(var(--g), #d8d4c3) !important; box-shadow: inset 0 1px #fff !important; }
+:root[mx-eins] #TabsToolbar { visibility: collapse !important; height: 0 !important; min-height: 0 !important; overflow: hidden !important; }
+#tabbrowser-tabs { min-height: 22px !important; padding: 0 !important; margin: 0 !important; border: 0 !important; } .tabbrowser-tab { min-height: 22px !important; height: 22px !important; padding: 0 !important; margin: 2px 0 0 !important; max-width: 220px !important; }
+.tab-background { margin: 0 !important; min-height: 0 !important; border: 1px solid #919b9c !important; border-bottom: 0 !important; border-radius: 3px 3px 0 0 !important; background: linear-gradient(#fff, #f0efe6) !important; box-shadow: none !important; outline: 0 !important; }
+.tab-background[selected] { background: linear-gradient(#e68b2c 0 1px, #ffc73c 1px 3px, #fcfcfe 3px) !important; } .tab-content { padding: 0 5px !important; height: 21px !important; } .tab-icon-image { width: 16px !important; height: 16px !important; } .tab-close-button { width: 16px !important; height: 16px !important; padding: 1px !important; } .tab-label { color: #000 !important; }
+.tab-loading-burst, .tab-separator, .tabbrowser-tab::after { display: none !important; } #new-tab-button, #tabs-newtab-button { width: 24px !important; padding: 0 !important; }
+
+/* Statusleiste */
+#mx-status { height: 22px; min-height: 22px; align-items: center; background: var(--g); box-shadow: inset 0 1px var(--dunkel), inset 0 2px #fff; padding: 2px 0 0 5px; color: #000; order: 99; } #mx-text { margin: 0 !important; min-width: 0; } #statuspanel { display: none !important; }
+#mx-schloss { width: 21px; height: 18px; border-left: 1px solid var(--dunkel); background: none no-repeat center; } #mx-schloss.zu { background-image: url(firefox/Secure.png); }
+#mx-ecke { width: 13px; height: 13px; align-self: end; background: conic-gradient(#b8b4a3 25%, transparent 0) 1px 1px / 4px 4px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+:root:is([inFullscreen], [inDOMFullscreen]) #mx-status { display: none !important; }
+:root[inFullscreen] #navigator-toolbox { box-shadow: none !important; }
+#browser, #appcontent, #tabbrowser-tabbox, #tabbrowser-tabpanels, .browserContainer, .browserStack { border-radius: 0 !important; margin: 0 !important; outline: 0 !important; box-shadow: none !important; }
+
+/* Vorschlaege unter der Adresse */
+#urlbar > .urlbarView { position: absolute !important; top: 23px !important; left: 0 !important; right: 0 !important; margin: 0 !important; width: auto !important; background: #fff !important; border: 1px solid #000 !important; z-index: 9; } #urlbar:not([open]) > .urlbarView { display: none !important; }
+.urlbarView-row, .urlbarView-row-inner { padding: 0 !important; margin: 0 !important; border-radius: 0 !important; min-height: 18px !important; } .urlbarView-row-inner { padding: 1px 4px !important; } .urlbarView-row:is([selected], :hover) > .urlbarView-row-inner { background: var(--wahl) !important; color: #fff !important; } .urlbarView-row:is([selected], :hover) * { color: #fff !important; } .urlbarView-favicon { width: 16px !important; height: 16px !important; margin: 0 5px 0 0 !important; padding: 0 !important; } .urlbarView-results { padding: 0 !important; } .search-one-offs { display: none !important; }
+}
+
+/* Menues, Hinweise und Rueckfragen in allen Fenstern von Firefox */
+@-moz-document url-prefix("chrome://") {
+menupopup { --panel-background: #fff !important; --panel-border-color: #aca899 !important; --panel-border-radius: 0 !important; --panel-padding-block: 2px !important; --panel-padding: 2px !important; --panel-shadow: none !important; font: 11px Tahoma, sans-serif !important; }
+menupopup :is(menuitem, menu) { appearance: none !important; min-height: 17px !important; height: auto !important; padding: 1px 16px 1px 4px !important; margin: 0 !important; border-radius: 0 !important; color: #000 !important; background: none !important; font: 11px Tahoma, sans-serif !important; }
+menupopup :is(menuitem, menu)[_moz-menuactive]:not([disabled]) { background: #316ac5 !important; color: #fff !important; } menupopup :is(menuitem, menu)[disabled] { color: #aca899 !important; }
+menupopup menuseparator { appearance: none !important; border: 0 !important; height: 1px !important; min-height: 1px !important; margin: 3px 1px !important; padding: 0 !important; background: #aca899 !important; } menupopup menuseparator::before { display: none !important; }
+tooltip { appearance: none !important; background: #ffffe1 !important; color: #000 !important; border: 1px solid #000 !important; border-radius: 0 !important; font: 11px Tahoma, sans-serif !important; padding: 1px 3px !important; box-shadow: none !important; }
+}
+/* Knoepfe und Felder auf den eigenen Seiten wie bei XP */
+@-moz-document domain("mini-xp") {
+input[type=submit] { appearance: none; min-height: 21px; padding: 1px 9px 2px; border: 1px solid #003c74; border-radius: 3px; background: linear-gradient(#fff, #f3f3ef 60%, #ebeae4 88%, #d6d0c5); font: 13px Arial, sans-serif !important; } input[type=submit]:hover { box-shadow: inset 0 0 0 2px #f8b330; } input[type=submit]:active { background: linear-gradient(#d1ccc1, #e3e2da); }
+input:not([type]) { appearance: none; border: 1px solid #7f9db9; border-radius: 0; padding: 2px 3px; height: 16px; } input:focus { outline: 0; }
+}
+/* Rollbalken in den Farben von Luna, wenn die Seite nichts eigenes will */
+@-moz-document regexp("^(https?|file|about|chrome|view-source):.*") { :root { scrollbar-color: #bcd0f9 #f3f2ed; } }

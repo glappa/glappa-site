@@ -1,0 +1,13 @@
+/* Die paar Fenster, die GTK selbst malt (Speichern unter, Drucken), in den Farben von Luna. Firefox liest daraus auch seine Systemfarben */
+@define-color theme_bg_color #ece9d8; @define-color theme_base_color #ffffff; @define-color theme_fg_color #000000; @define-color theme_text_color #000000; @define-color theme_selected_bg_color #316ac5; @define-color theme_selected_fg_color #ffffff;
+* { font-family: Tahoma; font-size: 11px; border-radius: 0; text-shadow: none; -gtk-icon-shadow: none; }
+window, dialog, headerbar, box, scrolledwindow, paned, stack, actionbar, placessidebar, toolbar, menubar { background-color: #ece9d8; background-image: none; color: #000; box-shadow: none; }
+headerbar, .titlebar { min-height: 28px; padding: 2px 6px; border: 0; border-bottom: 1px solid #aca899; }
+button { min-height: 19px; min-width: 60px; padding: 0 6px; border: 1px solid #003c74; border-radius: 3px; background: linear-gradient(#fff, #f3f3ef 60%, #ebeae4 88%, #d6d0c5); color: #000; box-shadow: none; }
+button:hover { box-shadow: inset 0 0 0 2px #f8b330; } button:active { background: linear-gradient(#d1ccc1, #e3e2da); } button:disabled { border-color: #c9c7ba; color: #a1a192; background: #f5f4ea; }
+button.image-button, .path-bar button, .linked button { min-width: 20px; }
+entry { min-height: 20px; padding: 0 3px; border: 1px solid #7f9db9; background: #fff; color: #000; box-shadow: none; }
+treeview.view, iconview, list, textview text { background-color: #fff; color: #000; } treeview.view:selected, list row:selected, .view:selected, text selection, entry selection, placessidebar row:selected { background-color: #316ac5; color: #fff; }
+treeview.view header button { min-height: 18px; border: 0; border-right: 1px solid #cbc7b8; border-bottom: 2px solid #cbc7b8; border-radius: 0; background: #ebeadb; }
+menu, .context-menu, popover { background: #fff; border: 1px solid #aca899; padding: 2px; color: #000; } menuitem { padding: 2px 18px; min-height: 15px; } menuitem:hover { background: #316ac5; color: #fff; }
+tooltip, tooltip * { background-color: #ffffe1; color: #000; } tooltip { border: 1px solid #000; padding: 1px 4px; }
