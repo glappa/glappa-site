@@ -21,7 +21,14 @@ mkdir -p /var/lib/dbus; ln -sf /etc/machine-id /var/lib/dbus/machine-id
 # findet mit einer leeren Liste gar nichts, so blieb mpv aus.)
 mkdir -p /var/lib/glappa; touch /var/lib/glappa/geholt
 fehlt=$(for p in $(cat /etc/glappa/pakete); do grep -qx "$p" /var/lib/glappa/geholt || apk info -e "$p" >/dev/null || echo "$p"; done)
+# Genauso ihre Pakete, allen voran Firefox: umzug bringt nur Eigenes und den Kernel. Ist die Grundplatte neuer als das, womit
+# diese VM zuletzt aktualisiert hat (stand, beim Bauen aus den Paketstaenden gerechnet), einmal apk upgrade.
+alt=; cmp -s /etc/glappa/stand /var/lib/glappa/stand || alt=1
 (
-	for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$fehlt" ] || apk add -q $fehlt && { cp /etc/glappa/pakete /var/lib/glappa/geholt; break; }; sleep 6; done
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		{ [ -z "$fehlt" ] || apk add -q $fehlt; } && cp /etc/glappa/pakete /var/lib/glappa/geholt && fehlt= &&
+		{ [ -z "$alt" ] || apk upgrade -q -U; } && cp /etc/glappa/stand /var/lib/glappa/stand && break
+		sleep 6
+	done
 ) >/dev/null 2>&1 &
 exit 0

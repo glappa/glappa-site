@@ -430,6 +430,8 @@ Gibt es eine neuere Grundplatte, wird eine bestehende VM beim Einschalten auf de
 3 s): `umzug()` in `vmturbo.py` startet kurz das neue System mit der Platte der VM daneben, und
 `/etc/glappa/umzug` tauscht dwm, st, `/etc/glappa`, unsere Befehle und die Kernelmodule. Dateien,
 Programme und Einstellungen des Users bleiben, vorher gibt es einen Schnappschuss, der bei einem Fehler zurueckkommt.
+Pakete (Firefox) kann `umzug` nicht bringen, es hat kein Netz: Die holt sich die VM beim ersten Start danach einmal selbst
+(`apk upgrade` im Hintergrund, `/etc/glappa/rc`, gemerkt in `/var/lib/glappa/stand`; gemessen rund 30 s, ab Fassung a0f91a6d1e97).
 Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - **Ein Fenstermanager fuer alles:** Das dwm in der VM hat keine eigene Leiste, seine neun Tags sind die
   Desktops 1 bis 9 der Seite (`_docker/glappa-linux/desktops.h`, wie im Glappa-Linux im Browser). Jedes
@@ -621,7 +623,8 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf
   google.com/sorry.
 - Besucher laden die Grundplatten fertig von GitHub (Release `grundplatten-...`, nicht vom VPS). Das
-  Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh`, die
+  Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh --pull --no-cache`
+  (sonst nimmt Docker die alten Pakete), die
   Dateien aus `~/glappa-vms/basis/NAME-FASSUNG/` in ein `NAME-FASSUNG.tar` packen, als Release hochladen,
   `FERTIG` und `FERTIG_VON` anpassen. Fuer "Privat surfen" regelmaessig, darin steckt der Tor Browser.
   Wer schon eine aeltere Grundplatte hat, bekommt die neue beim naechsten Start einer VM dieser Art im Hintergrund

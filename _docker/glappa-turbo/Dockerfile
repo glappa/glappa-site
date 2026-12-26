@@ -17,8 +17,10 @@ RUN sh suckless.sh
 # Firefox ist die ESR-Fassung: Alpine zieht deren Sicherheitsupdates in einer stabilen Fassung nach.
 # Der Kernel gehoert am Ende nicht mehr apk: QEMU startet ihn von aussen, also darf "apk upgrade" in
 # der VM seine Module nicht austauschen (sonst fehlen nach dem Neustart Netz und Bild).
+# Zuerst apk upgrade: was schon im Abbild von Docker steckt (busybox, musl, apk), hebt apk add nicht an.
 FROM amd64/alpine:3.25 AS root
 RUN set -e; \
+    apk upgrade -q -U; \
     apk add -q alpine-base openrc linux-virt mkinitfs e2fsprogs e2fsprogs-extra eudev udev-init-scripts udev-init-scripts-openrc \
         xorg-server xf86-input-libinput xinit xsetroot xrandr setxkbmap xkbcomp xkeyboard-config dbus dbus-x11 \
         libx11 libxft libxinerama fontconfig font-dejavu font-terminus font-noto-emoji \
@@ -39,6 +41,7 @@ COPY glappa-turbo/root/ /
 RUN set -e; \
     chmod 755 / /etc /etc/glappa /usr/local/bin; chmod 755 /etc/glappa/* /usr/local/bin/* /etc/local.d/* /etc/acpi/PWRF/*; \
     chmod -R u=rwX,go=rX /etc/firefox /etc/unbound /etc/tor /usr/share/glappa; chmod 644 /etc/inittab /etc/nftables.nft /etc/glappa/tor.nft /etc/mpv/mpv.conf /etc/xdg/mimeapps.list; mkdir -p /var/lib/glappa /etc/nftables.d; cp /etc/glappa/pakete /var/lib/glappa/geholt; \
+    apk info -v 2>/dev/null | sort | sha256sum | cut -c1-12 > /etc/glappa/stand; cp /etc/glappa/stand /var/lib/glappa/stand; \
     adduser -D -s /bin/bash user; for g in wheel video input audio tty users; do adduser user $g; done; rm -f /home/user/.xsession /etc/skel/.xsession; \
     printf 'permit nopass :wheel\npermit nopass :users as root cmd /etc/glappa/tordienst\n' > /etc/doas.d/glappa.conf; chmod 600 /etc/doas.d/glappa.conf; \
     chmod 644 /usr/lib/firefox-esr/glappa.cfg /usr/lib/firefox-esr/defaults/pref/glappa.js; \
