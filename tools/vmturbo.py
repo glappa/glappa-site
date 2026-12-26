@@ -102,7 +102,10 @@ WIN = sys.platform == 'win32'
 # 30 Privat surfen mit aktuellen Paketen unter dem Tor Browser (neue Grundplatte in FERTIG)
 # 31 Privat surfen findet selbst einen Weg zu YouTube und Outlook.com (durchlass), jede Glappa-Linux-VM bekommt ihre eigene machine-id
 #    (neue Grundplatten in FERTIG)
-WERKZEUGE = 31
+# 32 Maus in Spielen fluessig: eine virtio-Maus steckt von Anfang an in der VM und wird fuer ein Spiel nur umgeschaltet (virtmaus). Die
+#    USB-Maus von vorher meldet sich nur 125-mal je Sekunde und je Mal hoechstens 127 Punkte weit. Wer noch unser QEMU von davor hat,
+#    bekommt beim naechsten Einschalten das neue (QEMU_ALT). Mini-XP: Spiele ohne Mausbeschleunigung (neue Grundplatte in FERTIG)
+WERKZEUGE = 32
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -119,9 +122,13 @@ FERTIG = {'glappa64': ('a9690a224baf', '31796eecdcd308a28ced17c6da00805f6f22cb73
           # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
           'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),
           # Mini-XP fuer alle (_docker/glappa-minixp): nur Eigenes und freie Software, nichts von Microsoft
-          'minixpfrei': ('3c3eb0d2befe', 'aceaf6ee6c0d8b81c7dcd06032b81c7e00bf51ae9250a906749554e25d254afd', 698),
+          'minixpfrei': ('6f521549bdae', '8644024c05918fc1aa3d8e5647c3fe7add0af483cf60eef223e6a16c9a7276fc', 698),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
-          'qemu': ('e1098847ba64', '548205b3ae39b563b010d828c12b62f2bb7290a9a49eaabe9c72a28e78c3af1e', 24)}
+          'qemu': ('9ac2d6c6d0bf', 'bad3a82d19cd40d88da32360517e67c80b1c283f998cfca4623655009f33df8c', 24)}
+# Was FERTIG['qemu'] abgeloest hat. Nur wer so eine Fassung hat, bekommt die neue: ein selbst gebautes QEMU bleibt, wie es ist
+# d05d13f2c96f meldet der Seite nicht, wenn ein Spiel den Zeiger versteckt, also fing sie die Maus nie ein. Bei e1098847ba64 kam das
+# erste Bild nach jeder Pause als grosses Einzelbild statt als Video, gut 100 ms zu spaet
+QEMU_ALT = ('d05d13f2c96f', 'e1098847ba64')
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
 # Pruefsumme, darum steht hier die einer festen Fassung: am 15.12.2026 ueber HTTPS von fedorapeople.org geladen und gemessen.
 # Neue Fassung: aus archive-virtio/ laden, sha256sum, Name, Summe, MB und Adresse hier eintragen.
@@ -4198,15 +4205,17 @@ class AgentDraht:
 
 
 class Turbo:
-    def eigenes(self):
+    def eigenes(self, neu=False):
         """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
-        240 Bilder in der Sekunde. Nur fuer Linux und WSL, sonst das, was installiert ist."""
+        240 Bilder in der Sekunde. Nur fuer Linux und WSL, sonst das, was installiert ist. neu: ein abgeloestes zaehlt nicht"""
         w = self.wirt
         if not w or w.accel != 'kvm':
             return None
         try:
             v = open(w.p('qemu.aktuell')).read().strip()
         except OSError:
+            return None
+        if neu and v in QEMU_ALT:
             return None
         return w.q(f'qemu-{v}', 'qemu') if re.fullmatch(r'[0-9a-f]{12}', v) and os.path.exists(w.p(f'qemu-{v}', 'qemu')) else None
 
@@ -5055,15 +5064,33 @@ class Turbo:
             except OSError:
                 pass
 
+    def virtmaus(self, vm, an):
+        """Die virtio-Maus, die seit dem Start in der VM steckt: auf sie umschalten (an) oder zurueck aufs Tablet. Sie reicht jede
+        Bewegung sofort und ganz weiter. False: die VM hat keine, oder ihr System hat keinen Treiber dafuer (Windows)"""
+        s = self.qmp(vm, ('x-query-virtio-status', {'path': '/machine/peripheral/virtmaus/virtio-backend'}))
+        if 'DRIVER_OK' not in str((s or {}).get('status')):
+            return False
+        maeuse = re.findall(r'(\*?) *Mouse #(\d+): (.*)', self.qmp(vm, ('human-monitor-command', {'command-line': 'info mice'})) or '')
+        jetzt = next((m[2] for m in maeuse if m[0]), '')
+        ziel = next((m[1] for m in maeuse if ('Virtio Mouse' in m[2] if an else 'Tablet' in m[2])), None)
+        if ziel and an != ('Virtio Mouse' in jetzt):
+            self.qmp(vm, ('human-monitor-command', {'command-line': f'mouse_set {ziel}'}))
+        return bool(ziel)
+
     def spielmaus(self, d):
-        """Fuer Spiele: der laufenden VM eine zweite Maus anstecken (an), die nur Bewegungen meldet, oder sie wieder abziehen. Sobald
-        ihr Treiber sie benutzt, schaltet QEMU vom Tablet auf sie um, die Seite haelt derweil den Zeiger fest (turbo.js fangen)"""
+        """Fuer Spiele: eine zweite Maus, die nur Bewegungen meldet, die Seite haelt derweil den Zeiger fest (turbo.js fangen). Am besten
+        die, die schon in ihr steckt (virtmaus). Sonst kommt eine per USB dazu und danach wieder weg: sobald ihr Treiber sie benutzt,
+        schaltet QEMU vom Tablet auf sie um"""
         vm = self.vms.get(str(d.get('id', '')))
         if not vm or vm.get('analyse') or vm.get('lv'):
             return {'fehler': 'Diese VM ist aus.'}
-        r = self.qmp(vm, ('device_add', {'driver': 'usb-mouse', 'id': 'spielmaus'}) if d.get('an') is True else ('device_del', {'id': 'spielmaus'}))
-        vm['spielmaus'] = d.get('an') is True and (r is not None or vm.get('spielmaus', False))
-        return {'ok': 'an' if vm['spielmaus'] else 'aus'} if r is not None or vm['spielmaus'] or not d.get('an') else {'fehler': 'Diese VM nimmt keine zweite Maus, ihr fehlt ein USB-Anschluss.'}
+        an = d.get('an') is True
+        if self.virtmaus(vm, an):
+            vm['spielmaus'] = an
+            return {'ok': 'an' if an else 'aus'}
+        r = self.qmp(vm, ('device_add', {'driver': 'usb-mouse', 'id': 'spielmaus'}) if an else ('device_del', {'id': 'spielmaus'}))
+        vm['spielmaus'] = an and (r is not None or vm.get('spielmaus', False))
+        return {'ok': 'an' if vm['spielmaus'] else 'aus'} if r is not None or vm['spielmaus'] or not an else {'fehler': 'Diese VM nimmt keine zweite Maus, ihr fehlt ein USB-Anschluss.'}
 
     def bildgroesse(self, d):
         """Das Fenster der Analyse-VM auf der Seite hat w x h Punkte: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst
@@ -5930,7 +5957,7 @@ class Turbo:
                 'laden': self.laden, 'isos': isos,
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
-                'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN + ROUTER else self.eigenes() or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
+                'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN + ROUTER else self.eigenes(neu=True) or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
                            **({} if self.treiber() else {'virtio': TREIBER[2]})} if w.qemu else {},
                 'schnell': bool(self.eigenes()), 'karte': self.karte().get('name', ''),
                 'fassungen': {f[:-6]: open(w.p(f[:-6] + '.stand') if os.path.exists(w.p(f[:-6] + '.stand')) else w.p(f)).read().strip()
@@ -6042,7 +6069,7 @@ class Turbo:
                 return
             ziel = self.wirt.p('basis' if art in BASEN + ROUTER else '' if art in FERTIG else 'treiber' if art == 'virtio' else 'iso', name)
             os.makedirs(os.path.dirname(ziel), exist_ok=True)
-            if os.path.exists(ziel) or (self.fertig_da(art) if art in BASEN + ROUTER else art in FERTIG and self.eigenes()):
+            if os.path.exists(ziel) or (self.fertig_da(art) if art in BASEN + ROUTER else art in FERTIG and self.eigenes(neu=True)):
                 z.update(teil=None, fertig=name)
                 return
             h, teil = hashlib.sha256(), ziel + '.teil'
@@ -6390,6 +6417,10 @@ class Turbo:
             if tarn:                            # ACPI-Tabellen wie von einem Brett mit AMI-Firmware, SMBIOS wie von dem Brett (tarn_argumente)
                 maschine += ',x-oem-id=ALASKA,x-oem-table-id=A M I' if wf.get('oem') else ''
                 geraete += tarn_argumente(tarn, self.cpu_name())
+            # Die Maus fuer Spiele (virtmaus). Fester Platz: sonst rutschten die Geraete dahinter um einen weiter. Windows hat keinen Treiber dafuer,
+            # und die anonyme VM soll aussehen wie immer
+            if maus == 'tablet' and chip == 'q35' and not (win or analyse or weg or basis in FLUECHTIG):
+                geraete += ['-device', 'virtio-mouse-pci,id=virtmaus,bus=pcie.0,addr=0x1c']
             argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen and exe == eigen else [exe]),
                     *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', maschine, *hw_beschl,
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,

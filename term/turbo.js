@@ -547,26 +547,29 @@ function eigenermaus(box, r, on) {
 }
 /* Die Maus einfangen, fuer Spiele. Unsere VMs haben ein Tablet: es sagt, wo der Zeiger steht, so stimmt er ohne Umweg mit dem hier
  * ueberein. Zum Umsehen in einem Spiel taugt das nicht: am Rand des Bildes ist Schluss, und das Spiel setzt den Zeiger dauernd in die
- * Mitte zurueck. Also haelt der Browser die Maus fest (Pointer Lock), das Hilfsprogramm steckt der laufenden VM eine zweite Maus an,
- * die nur Bewegungen meldet, und QEMU schaltet um (es sagt es uns mit ZEIGERART). Danach zieht das Hilfsprogramm sie wieder ab.
+ * Mitte zurueck. Also haelt der Browser die Maus fest (Pointer Lock), das Hilfsprogramm schaltet auf eine zweite Maus um, die nur
+ * Bewegungen meldet (vmturbo.py spielmaus), und QEMU sagt es uns mit ZEIGERART. Danach schaltet es wieder zurueck.
+ * Damit das Bild der Hand folgt: jede Bewegung geht hinaus, sobald sie da ist (pointerrawupdate, Chrome), nicht erst mit dem naechsten Bild
+ * der Seite, aber hoechstens alle DICHT ms. Bruchteile eines Punktes (Bildschirm auf 125 %) werden aufgehoben statt gerundet.
  * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Auch Firefox
  * blendet ihn aus, beim Tippen und bei einem Video im Vollbild, zeigt ihn aber bei der ersten Bewegung wieder. Bleibt er trotz Bewegung weg, ist es
  * ein Spiel. Klickt man dann ins Bild, gehoert ihm die Maus, bis es den Zeiger wieder zeigt (sein Menue), man Esc drueckt oder Strg+Alt+G.
  * Fuer alles andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
-const ZEIGERART = -257, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
+const ZEIGERART = -257, DICHT = 3, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
 function fangen(box, r, RFB, id, on) {
 	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
 	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: das Spiel zeigte nur sein Menue, danach auch ohne Klick wieder fangen */
 	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, klick = -1e9;
 	let bewegt = 0, zuletzt = 0, spiel = -1e9;               /* Anfang und Ende der laufenden Bewegung ohne Zeiger. spiel: da war klar, dass es eins ist */
 	let soll = false, ist = false, laeuft = false;
+	let rx = 0, ry = 0, roh = false, ab = 0;                 /* rx, ry: Bruchteile. roh: dieser Browser meldet jede Bewegung einzeln. ab: da ging zuletzt etwas hinaus */
 	const stecken = async () => {             /* nie zwei Anfragen zugleich, und am Ende gilt der letzte Wunsch */
 		if (laeuft) return;
 		laeuft = true;
 		while (ist !== soll) { const w = soll, a = await spielmaus(id, w); ist = w; if (w && !a.ok && !relativ) { on.maus?.("geht nicht"); frei(); } }
 		laeuft = false;
 	};
-	const zeig = knoepfe => { if (r._rfbConnectionState !== "connected") return; RFB.messages.pointerEvent(r._sock, 0x7FFF + dx, 0x7FFF + dy, knoepfe); dx = dy = 0; };
+	const zeig = knoepfe => { if (r._rfbConnectionState !== "connected") return; RFB.messages.pointerEvent(r._sock, 0x7FFF + dx, 0x7FFF + dy, knoepfe); dx = dy = 0; ab = performance.now(); };
 	const frei = () => { if (an) { selbst = true; document.exitPointerLock(); } };
 	const fang = async () => {
 		if (an || !bild.requestPointerLock) return;
@@ -578,7 +581,8 @@ function fangen(box, r, RFB, id, on) {
 		if (da === an) return;
 		an = da;
 		box.classList.toggle("gefangen", an);
-		dx = dy = rad = tasten = 0;
+		dx = dy = rx = ry = rad = tasten = 0;
+		roh = false;
 		letzte = null;
 		/* Der Klick, mit dem es losging, kam noch vom Tablet: gleich loslassen, danach meldet sich nur noch die Maus. Sonst bliebe die Taste dort gedrueckt */
 		if (an && !relativ && r._mouseButtonMask) r._handleMouseButton(r._mousePos.x, r._mousePos.y, false, r._mouseButtonMask);
@@ -631,6 +635,13 @@ function fangen(box, r, RFB, id, on) {
 		zeig(knoepfe);
 	};
 	const maske = e => e.buttons & 1 | (e.buttons & 4 ? 2 : 0) | (e.buttons & 2 ? 4 : 0);
+	const weiter = e => { rx += e.movementX; ry += e.movementY; const x = Math.trunc(rx), y = Math.trunc(ry); rx -= x; ry -= y; dx += x; dy += y; };
+	const sofort = e => {
+		if (!an || !relativ || e.pointerType !== "mouse" || !(e.movementX || e.movementY)) return;
+		roh = true;
+		weiter(e);
+		if ((dx || dy) && performance.now() - ab >= DICHT) zeig(tasten);         /* sonst mit der naechsten, spaetestens mit mousemove */
+	};
 	const maus = e => {
 		if (!an) {
 			if (e.target !== bild) return;
@@ -649,18 +660,23 @@ function fangen(box, r, RFB, id, on) {
 			if (Math.abs(rad) < 50) return;
 			zeig(tasten | (rad < 0 ? 8 : 16));
 			rad = 0;
-		} else if (e.type === "mousemove") { dx += Math.round(e.movementX); dy += Math.round(e.movementY); }
+		} else if (e.type === "mousemove") {
+			if (!roh) weiter(e);
+			if (!dx && !dy) return;
+		}
 		zeig(tasten);
 	};
 	const taste = e => { if (e.code === "Escape") esc = performance.now(); };
 	const arten = ["mousedown", "mouseup", "mousemove", "click", "contextmenu", "wheel"];
 	for (const t of arten) box.addEventListener(t, maus, { capture: true, passive: false });
+	box.addEventListener("pointerrawupdate", sofort, true);
 	document.addEventListener("pointerlockchange", wechsel);
 	addEventListener("keydown", taste, true);
 	r.addEventListener("disconnect", () => {
 		frei();
 		clearTimeout(uhr);
 		for (const t of arten) box.removeEventListener(t, maus, { capture: true });
+		box.removeEventListener("pointerrawupdate", sofort, true);
 		removeEventListener("keydown", taste, true);
 		setTimeout(() => document.removeEventListener("pointerlockchange", wechsel), 1000);
 	});

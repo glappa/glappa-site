@@ -176,12 +176,27 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
      if (vnc_has_feature(vs, VNC_FEATURE_ALPHA_CURSOR)) {
          vnc_lock_output(vs);
          vnc_write_u8(vs,  VNC_MSG_SERVER_FRAMEBUFFER_UPDATE);
-@@ -1130,6 +1153,45 @@
+@@ -1130,6 +1153,60 @@
      return false;
  }
  
 +/*
-+ * Lohnt sich gerade ein Video? Wenn sich ein paarmal kurz hintereinander mehr als ein Achtel des Bildes geaendert hat. Ist
++ * So lange (ms) muss Ruhe sein, bis ein Video zu Ende ist. Hat ein Spiel die Maus (sie meldet Schritte statt Stellen), viel
++ * laenger: das verlustfreie Bild danach ist gross, und wer kurz still hielt und sich dann umsah, wartete erst darauf.
++ */
++static bool vnc_spiel(VncState *vs)
++{
++    return vs->absolute == 0;
++}
++
++static int vnc_h264_ruhe(VncState *vs)
++{
++    return vnc_spiel(vs) ? 2000 : 350;
++}
++
++/*
++ * Lohnt sich gerade ein Video? Wenn sich ein paarmal kurz hintereinander mehr als ein Achtel des Bildes geaendert hat, im
++ * Spiel schon beim ersten Mal (sonst kam das erste Bild nach jeder Pause erst nach gut 100 ms). Ist
 + * eine Weile Ruhe, ist es zu Ende, und alles kommt einmal verlustfrei. Liefert, was mit diesem Bild zu tun ist
 + * (VncJob.h264), und leert die Liste der Aenderungen, wenn es ein Videobild wird.
 + */
@@ -205,13 +220,13 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
 +        vs->h264_grosse = jetzt - vs->h264_zuletzt > 250 ? 1 : vs->h264_grosse + 1;
 +        vs->h264_zuletzt = jetzt;
 +    }
-+    if (war && jetzt - vs->h264_zuletzt > 350) {
++    if (war && jetzt - vs->h264_zuletzt > vnc_h264_ruhe(vs)) {
 +        vs->h264 = false;
 +        vs->h264_grosse = 0;
 +        vnc_set_area_dirty(vs->dirty, vs->vd, 0, 0, width, height);
 +        return 3;
 +    }
-+    if (!war && vs->h264_grosse < 4) {
++    if (!war && vs->h264_grosse < (vnc_spiel(vs) ? 1 : 4)) {
 +        return 0;
 +    }
 +    vs->h264 = true;
@@ -222,17 +237,17 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
  static int vnc_update_client(VncState *vs, int has_dirty)
  {
      VncDisplay *vd = vs->vd;
-@@ -1148,7 +1210,8 @@
+@@ -1148,7 +1225,8 @@
          return 0;
      }
  
 -    if (!vs->has_dirty && vs->update != VNC_STATE_UPDATE_FORCE) {
 +    if (!vs->has_dirty && vs->update != VNC_STATE_UPDATE_FORCE &&
-+        !(vs->h264 && qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - vs->h264_zuletzt > 350)) {
++        !(vs->h264 && qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - vs->h264_zuletzt > vnc_h264_ruhe(vs))) {
          return 0;
      }
  
-@@ -1163,6 +1226,14 @@
+@@ -1163,6 +1241,14 @@
      height = pixman_image_get_height(vd->server);
      width = pixman_image_get_width(vd->server);
  
@@ -247,7 +262,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
      y = 0;
      for (;;) {
          int x, h;
-@@ -1194,7 +1265,10 @@
+@@ -1194,7 +1280,10 @@
      }
  
      vs->job_update = vs->update;
@@ -259,7 +274,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
      vnc_job_push(job);
      vs->has_dirty = 0;
      return n;
-@@ -1310,6 +1384,7 @@
+@@ -1310,6 +1399,7 @@
  
      vnc_zlib_clear(&vc->worker);
      vnc_tight_clear(&vc->worker);
@@ -267,7 +282,38 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
      vnc_zrle_clear(&vc->worker);
  
  #ifdef CONFIG_VNC_SASL
-@@ -2044,6 +2119,9 @@
+@@ -1755,6 +1845,14 @@
+     vs->absolute = absolute;
+ }
+ 
++/* Glappa: Wer etwas tut, will die Antwort sehen. Bei Ruhe sieht QEMU nur noch alle 30 ms nach, ob es ein neues Bild gibt */
++static void vnc_wach(VncState *vs)
++{
++    if (vs->vd->dcl.update_interval > VNC_REFRESH_INTERVAL_BASE) {
++        qemu_console_listener_set_refresh(&vs->vd->dcl, VNC_REFRESH_INTERVAL_BASE);
++    }
++}
++
+ static void pointer_event(VncState *vs, uint8_t button_mask,
+                           uint16_t x, uint16_t y)
+ {
+@@ -1769,6 +1867,7 @@
+     int width = pixman_image_get_width(vs->vd->server);
+     int height = pixman_image_get_height(vs->vd->server);
+ 
++    vnc_wach(vs);
+     if (vs->last_bmask != button_mask) {
+         qemu_input_update_buttons(con, bmap, vs->last_bmask, button_mask);
+         vs->last_bmask = button_mask;
+@@ -1838,6 +1937,7 @@
+ {
+     unsigned int lnx = qemu_input_key_number_to_linux(keycode);
+ 
++    vnc_wach(vs);
+     /* QEMU console switch */
+     switch (lnx) {
+     case KEY_1 ... KEY_9: /* '1' to '9' keys */
+@@ -2044,6 +2144,9 @@
                                         uint16_t w, uint16_t h)
  {
      if (incremental) {
@@ -277,7 +323,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
          if (vs->update != VNC_STATE_UPDATE_FORCE) {
              vs->update = VNC_STATE_UPDATE_INCREMENTAL;
          }
-@@ -2102,6 +2180,8 @@
+@@ -2102,6 +2205,8 @@
      unsigned int enc = 0;
  
      vs->features = 0;
@@ -286,7 +332,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
      vs->vnc_encoding = 0;
      vc->worker.tight.compression = 9;
      vc->worker.tight.quality = -1; /* Lossless by default */
-@@ -2169,6 +2249,9 @@
+@@ -2169,6 +2274,9 @@
          case VNC_ENCODING_EXT_KEY_EVENT:
              send_ext_key_event_ack(vs);
              break;
@@ -296,7 +342,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
          case VNC_ENCODING_AUDIO:
              if (vs->vd->audio_be) {
                  vnc_set_feature(vs, VNC_FEATURE_AUDIO);
-@@ -2638,7 +2721,7 @@
+@@ -2638,7 +2746,7 @@
  
          trace_vnc_msg_client_set_desktop_size(vs, vs->ioc, w, h, screens);
          if (qemu_console_ui_info_supported(vs->vd->dcl.con)) {
@@ -305,7 +351,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
              qemu_console_set_ui_info(vs->vd->dcl.con, &info, false);
              vnc_desktop_resize_ext(vs, 4 /* Request forwarded */);
          } else {
-@@ -3250,6 +3333,7 @@
+@@ -3250,6 +3358,7 @@
      VncDisplay *vd = container_of(dcl, VncDisplay, dcl);
      VncState *vs, *vn;
      int has_dirty, rects = 0;
@@ -313,7 +359,7 @@ diff -ruN a/ui/vnc.c b/ui/vnc.c
  
      if (QTAILQ_EMPTY(&vd->clients)) {
          qemu_console_listener_set_refresh(&vd->dcl, VNC_REFRESH_INTERVAL_MAX);
-@@ -3267,17 +3351,22 @@
+@@ -3267,17 +3376,22 @@
      vnc_unlock_display(vd);
  
      QTAILQ_FOREACH_SAFE(vs, &vd->clients, next, vn) {
