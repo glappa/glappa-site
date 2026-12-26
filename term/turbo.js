@@ -151,6 +151,8 @@ export const analyseneu = id => schick("analyseneu", { id });
 export const zeiger = (id, n) => fetch(base + "zeiger?" + new URLSearchParams({ id, n }), { cache: "no-store" }).then(r => r.ok ? r.json() : { fehlt: true }).catch(() => ({ fehlt: true }));
 /* Das Fenster der Analyse-VM ist w x h gross: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst (ab 1280 x 720) */
 export const bildgroesse = (id, w, h) => schick("bildgroesse", { id, w, h });
+/* Der VM eine zweite Maus anstecken, die nur Bewegungen meldet, oder sie wieder abziehen (fangen, unten) */
+const spielmaus = (id, an) => fetch(base + "spielmaus", { method: "POST", body: JSON.stringify({ id, an }), headers: { "Content-Type": "text/plain" } }).then(r => r.ok ? r.json() : { fehlt: true }).catch(() => ({ fehlt: true }));
 /* keinkontakt: das Hilfsprogramm antwortet gerade nicht (nicht dasselbe wie nichts: dort weiss es nichts von einer Analyse) */
 export const analyse = (id, ab = 0) => fetch(base + "analyse?" + new URLSearchParams({ id, ab }), { cache: "no-store" }).then(r => r.json()).catch(() => ({ stand: "keinkontakt" }));
 /* Was von frueheren Laeufen geblieben ist (die VM selbst ist jeweils weg): die Liste, ein Bericht, der Mitschnitt (pcap) */
@@ -271,6 +273,7 @@ const lesbar = s => new TextDecoder().decode(Uint8Array.from(s, c => c.charCodeA
 /* Strg, Alt, AltGr und Umschalt in der VM loslassen. Verlaesst man sie per Taste (Strg+Alt+G, in Mint
  * auch Alt+Ziffer), landet das Loslassen schon auf der Seite, und in der VM wuerden sie klemmen. */
 export function loslassen(r) {
+	r.mausfrei?.();
 	for (const [sym, code] of [[0xFFE3, "ControlLeft"], [0xFFE4, "ControlRight"], [0xFFE9, "AltLeft"], [0xFE03, "AltRight"], [0xFFE1, "ShiftLeft"], [0xFFE2, "ShiftRight"], [0xFFEB, "MetaLeft"]])
 		r.sendKey(sym, code, false);
 }
@@ -310,7 +313,7 @@ function richte(RFB) {
 	};
 	m.extendedClipboardProvide.qemu = true;
 	const kann = m.clientEncodings;
-	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON, ...(filme.get(sock)?.geht ? [VIDEO] : [])] : encs);
+	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON, ZEIGERART, ...(filme.get(sock)?.geht ? [VIDEO] : [])] : encs);
 	const naechstes = m.fbUpdateRequest;
 	m.fbUpdateRequest = (sock, nur, ...a) => { const f = filme.get(sock); if (nur && f?.voll()) f.gestaut = () => naechstes(sock, nur, ...a); else naechstes(sock, nur, ...a); };
 }
@@ -542,6 +545,114 @@ function eigenermaus(box, r, on) {
 		}
 	})();
 }
+/* Die Maus einfangen, fuer Spiele. Unsere VMs haben ein Tablet: es sagt, wo der Zeiger steht, so stimmt er ohne Umweg mit dem hier
+ * ueberein. Zum Umsehen in einem Spiel taugt das nicht: am Rand des Bildes ist Schluss, und das Spiel setzt den Zeiger dauernd in die
+ * Mitte zurueck. Also haelt der Browser die Maus fest (Pointer Lock), das Hilfsprogramm steckt der laufenden VM eine zweite Maus an,
+ * die nur Bewegungen meldet, und QEMU schaltet um (es sagt es uns mit ZEIGERART). Danach zieht das Hilfsprogramm sie wieder ab.
+ * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Klickt man dann
+ * ins Bild, gehoert die Maus dem Spiel, bis es den Zeiger wieder zeigt (sein Menue), man Esc drueckt oder Strg+Alt+G. Fuer alles
+ * andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
+const ZEIGERART = -257;
+function fangen(box, r, RFB, id, on) {
+	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
+	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: beim naechsten Ausblenden ohne Klick wieder fangen */
+	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, klick = -1e9;
+	let soll = false, ist = false, laeuft = false;
+	const stecken = async () => {             /* nie zwei Anfragen zugleich, und am Ende gilt der letzte Wunsch */
+		if (laeuft) return;
+		laeuft = true;
+		while (ist !== soll) { const w = soll, a = await spielmaus(id, w); ist = w; if (w && !a.ok && !relativ) { on.maus?.("geht nicht"); frei(); } }
+		laeuft = false;
+	};
+	const zeig = knoepfe => { if (r._rfbConnectionState !== "connected") return; RFB.messages.pointerEvent(r._sock, 0x7FFF + dx, 0x7FFF + dy, knoepfe); dx = dy = 0; };
+	const frei = () => { if (an) { selbst = true; document.exitPointerLock(); } };
+	const fang = async () => {
+		if (an || !bild.requestPointerLock) return;
+		try { await bild.requestPointerLock({ unadjustedMovement: true }); }        /* ohne die Beschleunigung des PCs: die VM hat ihre eigene */
+		catch (e) { if (e?.name === "NotSupportedError") try { await bild.requestPointerLock(); } catch { on.maus?.("bereit"); } else on.maus?.("bereit"); }        /* erlaubt es der Browser gerade nicht: mit dem naechsten Klick */
+	};
+	const wechsel = () => {
+		const da = document.pointerLockElement === bild;
+		if (da === an) return;
+		an = da;
+		box.classList.toggle("gefangen", an);
+		dx = dy = rad = tasten = 0;
+		letzte = null;
+		if (!an) {
+			if (relativ) zeig(0);
+			/* Esc nimmt sich der Browser, um die Maus freizugeben. Gemeint war das Menue des Spiels: also bekommt es sein Esc doch */
+			if (!selbst && document.hasFocus() && performance.now() - esc > 400) r.sendKey(0xFF1B, "Escape");
+			nochmal = selbst && !hand;
+			hand = false;
+		}
+		selbst = false;
+		soll = an;
+		stecken();
+		on.maus?.(an ? "an" : "aus", hand);
+	};
+	r.mausfangen = () => { hand = true; fang(); };
+	r.mausfrei = () => { frei(); nochmal = false; };
+	r._handleRect = () => {
+		if (r._FBU.encoding !== ZEIGERART) return rechteck.call(r);
+		relativ = !r._FBU.x;
+		letzte = null;
+		if (relativ && !an && !ist) spielmaus(id, false);       /* steckt noch eine von vorhin, etwa weil die Seite neu geladen wurde? */
+		return true;
+	};
+	r._updateCursor = (punkte, x, y, w, h) => {
+		form.call(r, punkte, x, y, w, h);
+		let weg = true;
+		for (let i = 3; weg && i < w * h * 4; i += 4) weg = !punkte[i];
+		versteckt = weg ? versteckt || performance.now() : 0;
+		clearTimeout(uhr);
+		if (!weg) uhr = setTimeout(() => { if (an && !hand) frei(); }, 60);
+		else if (!an) {                       /* gleich nach einem Klick: das war "Weiter" im Menue des Spiels. Videos blenden den Zeiger erst spaeter aus */
+			const gleich = performance.now() - klick < 700 || nochmal && document.hasFocus() && box.matches(":hover");
+			uhr = setTimeout(() => gleich ? fang() : on.maus?.("bereit"), gleich ? 60 : 700);
+		}
+	};
+	/* Ohne Tablet (oder solange sein Treiber noch nicht laeuft) will QEMU auch sonst nur Bewegungen: aus den Stellen ausgerechnet */
+	r._sendMouse = (x, y, knoepfe) => {
+		if (!relativ) return senden.call(r, x, y, knoepfe);
+		if (r._viewOnly) return;
+		const p = [r._display.absX(x), r._display.absY(y)];
+		if (letzte) { dx = p[0] - letzte[0]; dy = p[1] - letzte[1]; }
+		letzte = p;
+		zeig(knoepfe);
+	};
+	const maske = e => e.buttons & 1 | (e.buttons & 4 ? 2 : 0) | (e.buttons & 2 ? 4 : 0);
+	const maus = e => {
+		if (!an) {
+			if (e.type !== "mousedown" || e.button !== 0 || e.target !== bild) return;
+			klick = performance.now();
+			if (versteckt && klick - versteckt > 300) fang();
+			return;
+		}
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		tasten = maske(e);
+		if (!relativ) return;                 /* gleich: QEMU schaltet noch um */
+		if (e.type === "wheel") {
+			rad += e.deltaY * (e.deltaMode ? 19 : 1);
+			if (Math.abs(rad) < 50) return;
+			zeig(tasten | (rad < 0 ? 8 : 16));
+			rad = 0;
+		} else if (e.type === "mousemove") { dx += Math.round(e.movementX); dy += Math.round(e.movementY); }
+		zeig(tasten);
+	};
+	const taste = e => { if (e.code === "Escape") esc = performance.now(); };
+	const arten = ["mousedown", "mouseup", "mousemove", "click", "contextmenu", "wheel"];
+	for (const t of arten) box.addEventListener(t, maus, { capture: true, passive: false });
+	document.addEventListener("pointerlockchange", wechsel);
+	addEventListener("keydown", taste, true);
+	r.addEventListener("disconnect", () => {
+		frei();
+		clearTimeout(uhr);
+		for (const t of arten) box.removeEventListener(t, maus, { capture: true });
+		removeEventListener("keydown", taste, true);
+		setTimeout(() => document.removeEventListener("pointerlockchange", wechsel), 1000);
+	});
+}
 /* Privat surfen: der Bildschirm hat die Form des Fensters, ist aber mindestens so gross, dass der Tor Browser darin
  * 1400 x 900 zeigen kann (seine Leisten, die Titelleiste und rand drumherum dazu). Auf genau diese Flaeche legt er die
  * Webseiten fest (Letterboxing, die Groesse der meisten Tor-Nutzer); was im Fenster sonst Platz hat, fuellen seine
@@ -550,8 +661,8 @@ export const privatgroesse = (w, h, rand) => { const f = Math.max(1, 1410 / (w -
 /* Bildschirm der VM in box. on: { an(), weg(), mass(breite, hoehe), ruhe }. mass: wie viele Punkte ihr Bildschirm haben soll,
  * wenn hier so viel Platz ist (r.passend() fragt nochmal). ruhe: so viele ms meldet die Seite der VM keine neue
  * Groesse. Beim Booten kann die Textkonsole nicht wachsen und fiele auf 1024 x 768 zurueck, der Desktop kann es. Gibt das RFB-Objekt von noVNC.
- * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU */
-export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, true);
+ * schirm: dasselbe an einer beliebigen Adresse, qemu: dort spricht QEMU, und so heisst die VM beim Hilfsprogramm */
+export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "bild?id=" + encodeURIComponent(id), on, id);
 export async function schirm(box, url, on, qemu) {
 	const [{ default: RFB }, geht] = await Promise.all([import("../novnc/core/rfb.js"), qemu && kannvideo()]);
 	const r = new RFB(box, url, { shared: true });
@@ -623,7 +734,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger) fangen(box, r, RFB, qemu, on); }
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
 	r.addEventListener("connect", () => on.an?.());

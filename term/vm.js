@@ -419,6 +419,7 @@ function menu(c) {
 		...(c.edition === "pro" && m ? [[T("Windows-Lizenz …"), () => lizenzblatt(m)]] : []),
 		...(systems[c.os].analyse ? [[T("Windows neu einrichten …"), () => neueinrichten(c)]] : []),
 		...(imrahmen(c) || lv(c) && m && !m.rfb ? [] : [[m ? T("Als PC benutzen (Vollbild)") : T("Als PC starten (Vollbild)"), () => pcmodus(c)]]),
+		...(m?.rfb?.mausfangen ? [[T("Maus einfangen (für Spiele)"), () => { view(1 << m.home); m.rfb.mausfangen(); }]] : []),
 		[T("Bearbeiten …"), () => edit(c)],
 		...(m && m.home != null ? [[T`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [[T("Ausschalten"), () => stop(m)]] : []),
@@ -607,7 +608,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 26;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 27;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -3834,7 +3835,7 @@ function makefast(m) {
 			setcur(m.c);
 			if (!m.rfb) return m.el.querySelector("input, button")?.focus();
 			m.rfb.focus();
-			status("tasten", d.grab === "alles" ? T("Tasten gehen an die VM, Strg+Alt+G gibt sie frei") : "");
+			tastentext(m);
 		},
 		blur() { if (m.rfb) { turbo.loslassen(m.rfb); m.rfb.blur(); } status("tasten", ""); },
 		merkgross: an => grossmerken(m, an) };   /* ihr Fenster hier (wm.js) wurde gross gemacht oder wieder klein */
@@ -3853,6 +3854,7 @@ function grossmerken(m, an) {
 	localStorage.glappaGanzgross = an ? "1" : "0";
 	if (m.c.ganzgross !== an && all.includes(m.c)) { m.c.ganzgross = an; keep(m.c); }
 }
+const tastentext = m => status("tasten", m.gefangen ? T("Das Spiel hat die Maus, Strg+Alt+G gibt sie frei") : m.desk.grab === "alles" ? T("Tasten gehen an die VM, Strg+Alt+G gibt sie frei") : "");
 /* Die Tasten gehen an die VM, sobald ihr Bildschirm da ist. Alt+1 bis 9 gehoeren der Seite, ausser
  * ein dwm mit eigener Leiste braucht sie (aeltere Grundplatten). */
 function griff(m) { m.desk.grab = m.rfb ? (systems[m.os].basis && !m.kann ? "alles" : true) : false; if (sel === m.desk) m.desk.focus(); }
@@ -3877,9 +3879,10 @@ function pcmodus(c) {
 	const passt = () => { m.rfb?.passend(); m.passt?.(); if (m.emu) d.refit?.(); };
 	alspc(eigen ? d : null, c.name, !eigen ? [] : [
 		...(fast(m) ? [[() => m.ton?.stumm ? T("Ton an") : T("Ton aus"), () => { if (m.ton) m.ton.stumm = !m.ton.stumm; }]] : []),
+		...(fast(m) ? [[T("Maus einfangen"), () => m.rfb?.mausfangen?.()]] : []),
 		["Strg+Alt+Entf", () => m.rfb ? m.rfb.sendCtrlAltDel() : m.emu?.keyboard_send_scancodes([0x1D, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xB8, 0x9D])],
 		[T("Ausschalten"), () => { raus(); stop(m); }],
-	], () => { m.pc = false; passt(); });
+	], () => { m.pc = false; m.rfb?.mausfrei?.(); passt(); });
 	passt();
 	/* Manche Desktops (Xfce) stellen sich nicht auf eine neue Groesse um, waehrend sie laufen. Beim Einschalten nimmt sie jeder.
 	 * Windows nicht: es braucht virtio-vga und den Grafiktreiber (mitwachsenwin), im Setup kommt er von selbst. */
@@ -4321,6 +4324,14 @@ async function verbinde(m, frisch) {
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
 			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
+		/* Ein Spiel will die Maus fuer sich (turbo.js fangen) */
+		maus(was) {
+			if (was === "bereit") { if (!m.mausgesagt && sel === m.desk) { m.mausgesagt = true; hinweis(T("Klick ins Bild: Das Spiel fängt dann die Maus ein. Strg+Alt+G gibt sie wieder frei.")); } return; }
+			if (was === "geht nicht") return hinweis(T("Diese VM kann die Maus gerade nicht einfangen. Hol dir das neue Hilfsprogramm, falls die Seite danach fragt, oder schalte die VM einmal aus und wieder ein."));
+			m.gefangen = was === "an";
+			if (m.gefangen) m.mausgesagt = true;
+			if (sel === m.desk) tastentext(m);
+		},
 		weg: async () => {
 			if (on.get(m.c.id) !== m || !m.rfb) return;
 			if (m.torzu) return halt(m);          /* der Tor Browser ging zu, das anonyme Linux ist schon unterwegs nach aus */

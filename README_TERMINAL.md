@@ -768,6 +768,18 @@ Der Schalter darin zieht einer VM das Netzwerkkabel. Wer lieber Zahlen in der Le
 Ton haben die schnellen VMs (QEMU schickt ihn auf der Leitung des Bildschirms, `term/turbo.js` tonweg), die Server-VM
 und eigene Systeme im Browser (Sound Blaster 16). "Privat surfen" hat mit Absicht keinen.
 
+**Damit er nicht aussetzt** (2026-12): QEMU liefert den Ton nach seiner eigenen Uhr. In WSL geht die gern falsch (gemessen: bis 5 %
+zu langsam, wenn dort zwei Zeitdienste gegeneinander stellen), dann war der Puffer der Seite alle anderthalb Sekunden leer. Unser
+QEMU nimmt darum `CLOCK_MONOTONIC_RAW` (`glappa.patch`), die stellt niemand. Und `term/ton-worklet.js` passt sich an: es spielt ein
+wenig schneller oder langsamer, je nachdem, was ankommt (bis 8 %), und haelt den Puffer so auf seiner Laenge. Setzt es doch einmal
+aus, wird er laenger. Nachmessen: 22 s Musik, 99,99 % kommen an, kein Loch; mit altem QEMU (95 %) auch keins.
+
+**Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Blendet ein Programm in der VM den Zeiger aus, meldet unser QEMU das
+als leeren Zeiger. Ein Klick ins Bild gibt ihm dann die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
+Lock), das Hilfsprogramm steckt der VM eine `usb-mouse` an (`/netz/turbo/spielmaus`), und QEMU schaltet vom Tablet auf Bewegungen um
+(VNC-Kennung -257). Zeigt das Programm den Zeiger wieder, ist sie frei, bei „Weiter“ im Spielmenue gleich wieder gefangen. Esc nimmt
+sich der Browser, die Seite reicht es nach. Strg+Alt+G gibt sie immer frei. Von Hand: ⋮, „Maus einfangen“.
+
 ## Sprache und Laufschriften
 
 Das Terminal spricht Deutsch oder Englisch. Gewaehlt wird ganz oben im Fenster "Aussehen" (oder per Rechtsklick auf

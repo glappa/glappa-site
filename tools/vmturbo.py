@@ -96,7 +96,8 @@ WIN = sys.platform == 'win32'
 #    offen waren (vorwaermen)
 # 26 Mini-XP fuer alle (minixpfrei, _docker/glappa-minixp): nur Eigenes und freie Software, darum zum Herunterladen (FERTIG). Die selbst
 #    gebaute Fassung (minixp) bleibt daneben, sie hat ihren eigenen Namen, damit keine die andere ersetzt
-WERKZEUGE = 26
+# 27 Maus einfangen fuer Spiele: steckt einer laufenden VM eine zweite Maus an, die nur Bewegungen meldet (/netz/turbo/spielmaus)
+WERKZEUGE = 27
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -115,7 +116,7 @@ FERTIG = {'glappa64': ('239f4dc2c24a', '7f7ccff82e29281a6a68187b328b884cb92a75d4
           # Mini-XP fuer alle (_docker/glappa-minixp): nur Eigenes und freie Software, nichts von Microsoft
           'minixpfrei': ('aaab9013e925', '824606a1098f34aea82dc3f79d8a73bb5f0bbb9e6c5a0e8ab3a04db296c7ec0b', 492),
           # unser QEMU (_docker/glappa-qemu): zeichnet auf der Grafikkarte, Bild bis 240 Hz, viel Bewegung als H.264
-          'qemu': ('d05d13f2c96f', '9de80a59067989cab0c1089f1fc76454ecd4f8894d90383f2ab2a931342cf3c4', 24)}
+          'qemu': ('e1098847ba64', '548205b3ae39b563b010d828c12b62f2bb7290a9a49eaabe9c72a28e78c3af1e', 24)}
 # Treiber fuer Windows-VMs: virtio-win vom Fedora-Projekt (Platte, Netz, Ballon ...). Es veroeffentlicht fuer das ISO keine
 # Pruefsumme, darum steht hier die einer festen Fassung: am 15.12.2026 ueber HTTPS von fedorapeople.org geladen und gemessen.
 # Neue Fassung: aus archive-virtio/ laden, sha256sum, Name, Summe, MB und Adresse hier eintragen.
@@ -5049,6 +5050,16 @@ class Turbo:
             except OSError:
                 pass
 
+    def spielmaus(self, d):
+        """Fuer Spiele: der laufenden VM eine zweite Maus anstecken (an), die nur Bewegungen meldet, oder sie wieder abziehen. Sobald
+        ihr Treiber sie benutzt, schaltet QEMU vom Tablet auf sie um, die Seite haelt derweil den Zeiger fest (turbo.js fangen)"""
+        vm = self.vms.get(str(d.get('id', '')))
+        if not vm or vm.get('analyse') or vm.get('lv'):
+            return {'fehler': 'Diese VM ist aus.'}
+        r = self.qmp(vm, ('device_add', {'driver': 'usb-mouse', 'id': 'spielmaus'}) if d.get('an') is True else ('device_del', {'id': 'spielmaus'}))
+        vm['spielmaus'] = d.get('an') is True and (r is not None or vm.get('spielmaus', False))
+        return {'ok': 'an' if vm['spielmaus'] else 'aus'} if r is not None or vm['spielmaus'] or not d.get('an') else {'fehler': 'Diese VM nimmt keine zweite Maus, ihr fehlt ein USB-Anschluss.'}
+
     def bildgroesse(self, d):
         """Das Fenster der Analyse-VM auf der Seite hat w x h Punkte: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst
         (ab 1280 x 720). Ohne Grafiktreiber (der verriete die VM) folgt das Bild dem Fenster sonst nicht, und klein gerechnet ist die
@@ -7130,6 +7141,8 @@ class Turbo:
             r = self.img(i, d, 'snapshot', {'aufnehmen': '-c', 'zurueck': '-a', 'loeschen': '-d'}[was], name)
             return r or {'ok': was, 'ram': False}
         vm['arbeit'] = True
+        if vm.get('spielmaus'):              # sonst passte der Schnappschuss spaeter nur zu einer VM, in der sie steckt
+            self.spielmaus({'id': i, 'an': False})
         try:
             if was == 'aufnehmen':
                 r = hmp('savevm')
@@ -8188,7 +8201,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'analysepro', 'wege', 'berichtweg'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'spielmaus', 'analysepro', 'wege', 'berichtweg'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:
