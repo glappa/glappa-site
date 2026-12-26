@@ -3128,7 +3128,7 @@ function fehltbox(i, war) {
 	if (i) return make("div", "fehlt", make("p", "", i.hinweis), button(T("So geht's"), anleitung));
 	if (war) return make("div", "fehlt", make("p", "", make("b", "", T("QEMU ist auf deinem PC installiert, nur das Hilfsprogramm läuft gerade nicht. ")),
 		T("Nach einem Neustart des PCs muss man es einmal starten, dann geht es hier von selbst weiter.")), ...befehl(war.befehl));
-	return make("div", "fehlt", make("p", "", T("Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit, mit Firefox und allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.")), button(T("So geht's"), anleitung));
+	return make("div", "fehlt", make("p", "", T("Glappa-Linux (64-Bit) mit Firefox, Mini-XP im Aussehen von Windows XP, Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit. Mit allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.")), button(T("So geht's"), anleitung));
 }
 /* Das Hilfsprogramm mit einem Befehl holen und einrichten: vmnetz.py und vmturbo.py von dieser Seite (sonst von GitHub) in einen
  * festen Ordner, dann --einrichten (startet es auch gleich und ersetzt eine aeltere Fassung, die noch laeuft). Genauso kommt spaeter

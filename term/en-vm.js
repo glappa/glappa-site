@@ -670,7 +670,7 @@ export default {
 	"So geht's": "How it works",
 	"QEMU ist auf deinem PC installiert, nur das Hilfsprogramm läuft gerade nicht. ": "QEMU is installed on your PC, only the helper program isn't running right now. ",
 	"Nach einem Neustart des PCs muss man es einmal starten, dann geht es hier von selbst weiter.": "After the PC restarts it has to be started once, then it continues here by itself.",
-	"Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit, mit Firefox und allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.": "Glappa-Linux (64-Bit), Linux Mint, Ubuntu, Debian or your own 64-bit system, with Firefox and all cores, almost as fast as your PC. For that you need a small program once.",
+	"Glappa-Linux (64-Bit) mit Firefox, Mini-XP im Aussehen von Windows XP, Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit. Mit allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.": "Glappa-Linux (64-Bit) with Firefox, Mini-XP with the look of Windows XP, Linux Mint, Ubuntu, Debian or your own 64-bit system. With all cores, almost as fast as your PC. For that you need a small program once.",
 	"Kopiert": "Copied",
 	"Moment …": "One moment …",
 	"Das Passwort passt nicht.": "The password doesn't match.",
