@@ -110,6 +110,11 @@ beim Ausschalten**, Passwort fuer die Platte, Arbeitsspeicher, Kerne, Plattengro
 
 - **Glappa-Linux**: Alpine 32 Bit mit dwm, st, dmenu. Startet in Sekunden, siehe unten.
 - **Wegwerf-VM**: dasselbe, aber die Platte liegt nur im Arbeitsspeicher. Ausschalten, alles weg.
+- **Alpine Linux (sofort da)**: aarch64, nach einer Sekunde an der Shell. Hier rechnet niemand einen PC nach: Der Linux-Kern
+  selbst ist WebAssembly ([unkernel](https://github.com/pithings/unkernel), GPL-2.0, `term/kern/`). Programme mit Fenster
+  gehen neben der Shell auf (Wayland), sogar Firefox. Platte, Passwort, Sicherung und Netz sind dieselben wie bei den
+  anderen VMs. Braucht Chrome oder Edge ab 137, Firefox ab 153 oder Safari ab 27. Alles Weitere samt Messwerten:
+  `term/kern/README.md`.
 - **Alpine Linux (64-Bit)**: x86_64 (hiess bis Dezember 2026 „Linux 64 Bit“). v86 kann nur 32 Bit, darum rechnet hier QEMU als WebAssembly
   ([qemu-wasm](https://github.com/ktock/qemu-wasm), GPL-2.0, `term/qemu/`), in einem eigenen
   Rahmen (`term/qemu/vm64.html`). Nur Shell, kein Desktop, langsamer. Gebaut aus
@@ -153,7 +158,8 @@ Firefox braucht in der VM mindestens 1 GB, darunter sagt die Shell das, statt ih
 `/etc/firefox/policies/policies.json` macht ihn schlank. NetSurf ist viel schneller.
 
 Jede Platte (4 GB, belegt wird nur, was drin ist) liegt in IndexedDB im Browser des
-Besuchers (`term/platte.js`). Je VM im Menue `⋮`: umbenennen, Passwort, sichern, CD, loeschen.
+Besuchers (`term/platte.js`). Wie viel belegt ist, wird nur alle paar Sekunden gezählt: Früher geschah das nach jedem
+Schreibschub, und mit 600 MB auf der Platte wartete die VM jedes Mal eine Sekunde darauf. Je VM im Menue `⋮`: umbenennen, Passwort, sichern, CD, loeschen.
 Im Menue (`Alt+P`) dasselbe fuer die zuletzt benutzte VM: `vm-neu`, `vm-übersicht`, `vm-sichern`,
 `vm-laden`, `vm-passwort`, `vm-wegwerf`, `vm-löschen`, `vm-aus`, `vm-umbenennen`, `vm-cd`. In der VM:
 `runterladen <datei>`, rein kommen Dateien per Ziehen ins Fenster.

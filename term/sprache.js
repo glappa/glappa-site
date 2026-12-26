@@ -11,7 +11,7 @@ import EN from "./en.js";
 
 const KEY = "glappaSprache";
 export const SPRACHEN = { de: "Deutsch", en: "English" };
-const gemerkt = localStorage.getItem(KEY);
+const gemerkt = globalThis.localStorage ? localStorage.getItem(KEY) : globalThis.name;   /* im Worker steht sie in seinem Namen (kern/vm.js) */
 export let sprache = SPRACHEN[gemerkt] ? gemerkt : /^de\b/i.test(navigator.language || "de") ? "de" : "en";
 /* Fuer Datum, Uhrzeit und Zahlen: auf Englisch die Form des Browsers, wenn er Englisch spricht (en-US, en-GB ...) */
 export const ort = () => sprache === "de" ? "de-DE" : /^en\b/i.test(navigator.language) ? navigator.language : "en-GB";
@@ -32,7 +32,7 @@ export const beide = w => EN[w] ? [w, EN[w]] : [w];
 
 /* Was in terminal.html selbst steht: die Tastenzeile fuers Handy */
 function seite() {
-	if (!document.getElementById("wm")) return;   /* nur im Terminal, nicht in der Secret Page oder im Rahmen von vm64 */
+	if (!globalThis.document?.getElementById("wm")) return;   /* nur im Terminal, nicht in der Secret Page oder im Rahmen von vm64 */
 	document.documentElement.lang = sprache;
 	for (const b of document.querySelectorAll("#keybar button")) {
 		b.dataset.text ??= b.textContent;

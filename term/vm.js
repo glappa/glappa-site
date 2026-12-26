@@ -15,7 +15,8 @@
  * Austausch-Ordner, der VGA-Schirm der Desktop, das Netz steckt in netz.js.
  *
  * v86 kann nur 32 Bit. Linux 64 Bit (engine: "qemu") laeuft deshalb in QEMU als WebAssembly,
- * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl.
+ * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl. Alpine (sofort da) (engine: "kern")
+ * rechnet gar keinen PC nach: Dort ist der Linux-Kern selbst WebAssembly (kern/vm.html, kern/README.md).
  */
 import { TITEL, rahmen, reste, platz, rein, kante, klebt } from "./rahmen.js";
 import { sel, alspc, raus, apps, anordnen, anordnung, aussehen, istgross, gleichgross, manage, unmanage, raise, focus, settitle, changed, seen, view, leer, lupe, status, nametag, freetag, popmenu, spawn, hinweis, programme } from "./wm.js";
@@ -37,7 +38,8 @@ const systems = {
 	 * weg: steht nicht mehr bei "Neue VM", vorhandene VMs laufen aber weiter. */
 	glappa: { name: "Glappa-Linux (32-Bit)", mem: 256, dwm: true, text: "Klein und flott, in ein paar Sekunden da.", merkmal: ["Desktop"] },
 	wegwerf: { name: "Wegwerf-VM", logo: "bombe", text: "Linux zum Ausprobieren: Tab zu, alles weg. Zum Surfen nimm „Privat surfen“.", merkmal: ["speichert nichts"] },
-	linux64: { name: "Alpine Linux (64-Bit)", logo: "alpine", mem: 512, engine: "qemu", text: "Klein und sparsam, Programme kommen mit apk. Das langsamste hier.", merkmal: ["nur Shell"] },
+	alpine: { name: "Alpine Linux (sofort da)", logo: "alpine", mem: 1024, cpus: 4, engine: "kern", text: "Ein aktuelles 64-Bit-Linux, dessen Kern selbst im Browser läuft. Programme kommen mit apk, auch solche mit Fenster, sogar Firefox.", merkmal: ["in 1 Sekunde da", "Programmfenster", "ARM64"] },
+	linux64: { name: "Alpine Linux (64-Bit)", logo: "alpine", mem: 512, engine: "qemu", text: "Für Programme, die einen x86-Prozessor brauchen. Das langsamste hier, der erste Start dauert fast eine Minute.", merkmal: ["nur Shell"] },
 	ubuntu: { name: "Ubuntu 18.04", mem: 512, weg: true, text: "Ein ganzes Ubuntu mit apt. Es ist das letzte für 32 Bit, neuere laufen im Browser nicht. Einrichten dauert ein paar Minuten.",
 		root: "ubuntu-base/releases/18.04/release/ubuntu-base-18.04.5-base-i386.tar.gz",
 		sha: "63c02ec569ddbbafd293bf1cbef139c601b130055aa0f244033e6bdf71ae8bd5" },
@@ -190,6 +192,7 @@ function say(m, text) {
 	if (z) zahlen(m.c);
 }
 const turbine = c => systems[c.os].engine === "turbo";
+const imrahmen = c => ["qemu", "kern"].includes(systems[c.os].engine);   /* rechnet im Browser in einem eigenen Rahmen */
 const fern = c => c.os === "server";
 const wirt = c => fern(c) ? server : turbo;   /* wo Bild, Draht und Dateien herkommen */
 const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts */
@@ -383,7 +386,7 @@ function draw() {
 	if (all.some(c => fern(c) && !on.has(c.id)) && Date.now() - (draw.fern || 0) > 4000) { draw.fern = Date.now(); server.frag().then(() => all.forEach(zahlen)); }
 	for (const c of all) if (c.mb === undefined && !on.has(c.id) && !c.fluechtig && !turbine(c) && !fern(c)) size(c);
 }
-async function size(c) { c.mb = 0; const d = await UserDisk.open(c.id); if (d.db) c.mb = d.mb; d.close(); if (page === null) draw(); }
+async function size(c) { c.mb = 0; const d = await UserDisk.open(c.id); if (d.db) { await d.zaehle(); c.mb = d.mb; } d.close(); if (page === null) draw(); }
 function card1(c) {
 	const m = on.get(c.id), b = button("", () => systems[c.os].analyse ? analysekarte(c) : open(c), "oeffnen");
 	if (systems[c.os].analyse) {              /* eine Datei auf die Karte: gleich das Blatt damit */
@@ -411,7 +414,7 @@ function menu(c) {
 		...(systems[c.os].analyse ? [[T("Datei oder Link analysieren …"), () => analysieren(c)], [T("Berichte …"), () => berichte(c)]] : []),
 		...(c.edition === "pro" && m ? [[T("Windows-Lizenz …"), () => lizenzblatt(m)]] : []),
 		...(systems[c.os].analyse ? [[T("Windows neu einrichten …"), () => neueinrichten(c)]] : []),
-		...(systems[c.os].engine === "qemu" || lv(c) && m && !m.rfb ? [] : [[m ? T("Als PC benutzen (Vollbild)") : T("Als PC starten (Vollbild)"), () => pcmodus(c)]]),
+		...(imrahmen(c) || lv(c) && m && !m.rfb ? [] : [[m ? T("Als PC benutzen (Vollbild)") : T("Als PC starten (Vollbild)"), () => pcmodus(c)]]),
 		[T("Bearbeiten …"), () => edit(c)],
 		...(m && m.home != null ? [[T`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [[T("Ausschalten"), () => stop(m)]] : []),
@@ -499,8 +502,10 @@ cmd("vm-klonen", schnelle(c => klonen(c), true));
  * anteil: Rechenzeit in Prozent, nur v86. Alle v86-VMs rechnen im selben Thread der Seite, mit
  * weniger Rechenzeit laesst eine VM den anderen und der Seite mehr uebrig. */
 /* v86 bleibt mit 2 GB schon im BIOS haengen (getestet), 1,5 GB starten. Wer mehr eingestellt hat, bekommt das Hoechste, was geht. */
-const RAM32 = [128, 256, 512, 1024, 1536], RAM64 = [256, 512, 1024, 1536];
-const ram = c => Math.min(c.mem || systems[c.os].mem || 256, (systems[c.os].engine ? RAM64 : RAM32).at(-1));
+const RAM32 = [128, 256, 512, 1024, 1536], RAM64 = [256, 512, 1024, 1536], RAMKERN = [256, 512, 1024, 1536, 2048, 3072];
+const ramwahl = os => systems[os].engine === "kern" ? RAMKERN : systems[os].engine ? RAM64 : RAM32;
+const ram = c => Math.min(c.mem || systems[c.os].mem || 256, ramwahl(c.os).at(-1));
+const KANN = "Suspending" in WebAssembly;       /* was der eigene Kern braucht (JSPI): Chrome und Edge 137, Firefox 153, Safari 27 */
 const maxkerne = () => Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
 const kerne = c => systems[c.os].engine ? Math.min(c.cpus || 1, maxkerne()) : 1;
 /* Nach jedem Rechenschub von v86 entsprechend lange Pause. Liest anteil jedes Mal neu, gilt also sofort. */
@@ -2942,7 +2947,7 @@ ${tab([T("Zeit"), T("Prozess"), T("Aufruf"), T("Pfad"), T("Ergebnis")], (b.aufru
 const NAMEN = { glappa: "Glappa", ubuntu: "Ubuntu", debian: "Debian", arch: "Arch", alpine: "Alpine", tux: "Linux (Tux)", windows: "Windows", dos: "DOS",
 	haiku: "Haiku", bsd: "BSD", cd: "CD", floppy: T("Diskette"), bombe: T("Bombe"), mint: "Linux Mint", fedora: "Fedora", huegel: T("Grüner Hügel") };
 function logowahl(c) {
-	const s = Object.assign(document.createElement("select"), { ariaLabel: "Logo" }), jetzt = c.logo || ({ linux64: "alpine", eigenes: "cd" })[c.os] || systems[c.os].logo || "glappa";
+	const s = Object.assign(document.createElement("select"), { ariaLabel: "Logo" }), jetzt = c.logo || ({ alpine: "alpine", linux64: "alpine", eigenes: "cd" })[c.os] || systems[c.os].logo || "glappa";
 	for (const n of LOGOS.filter(n => NAMEN[n])) s.append(Object.assign(document.createElement("option"), { value: n, textContent: wort(NAMEN[n]), selected: n === jetzt }));
 	const bild = make("span", "", logo(c));
 	s.onchange = () => bild.replaceChildren(logo({ logo: s.value }));
@@ -2955,7 +2960,7 @@ async function edit(c) {
 	if (lv(c)) return editlibvirt(c);
 	if (turbine(c)) return editfast(c);
 	const [bildwahl, bildchen] = c.bild ? [null, null] : logowahl(c);
-	const sys = systems[c.os], q = !!sys.engine, own = c.os === "eigenes", fluechtig = !!c.fluechtig;
+	const sys = systems[c.os], q = !!sys.engine, kern = sys.engine === "kern", own = c.os === "eigenes", fluechtig = !!c.fluechtig;
 	const wahl = (werte, jetzt, text, label) => {
 		const s = Object.assign(document.createElement("select"), { ariaLabel: label });
 		for (const v of werte) s.append(Object.assign(document.createElement("option"), { value: v, textContent: text(v), selected: v === jetzt }));
@@ -2963,7 +2968,7 @@ async function edit(c) {
 	};
 	const klein = t => make("small", "", t);
 	const name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") });
-	const mem = wahl(q ? RAM64 : RAM32, ram(c), mb, T("Arbeitsspeicher"));
+	const mem = wahl(ramwahl(c.os), ram(c), mb, T("Arbeitsspeicher"));
 	const cpus = q && wahl([1, 2, 3, 4].filter(n => n <= maxkerne()), kerne(c), n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne"));
 	const anteil = !q && wahl([100, 75, 50, 25], c.anteil || 100, p => p + " %", T("Rechenzeit"));
 	if (anteil) anteil.onchange = () => { c.anteil = +anteil.value; keep(c); };   /* gilt sofort */
@@ -2979,20 +2984,20 @@ async function edit(c) {
 			["Name", name],
 			bildwahl && ["Logo", bildwahl, " ", bildchen],
 			["System", sys.name],
-			["Emulator", q ? T("QEMU 8.2 für x86_64 als WebAssembly, im eigenen Rahmen") : T("v86 für x86 (32 Bit) als WebAssembly")],
+			["Emulator", kern ? T("keiner: Der Linux-Kern ist selbst WebAssembly (unkernel), nur die ARM-Programme werden übersetzt") : q ? T("QEMU 8.2 für x86_64 als WebAssembly, im eigenen Rahmen") : T("v86 für x86 (32 Bit) als WebAssembly")],
 			[T("Zustand"), m ? T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : T("aus")],
 			[T("Kennung"), c.id || T("(die allererste VM)")]),
 		...teil("Hardware",
 			[T("Arbeitsspeicher"), mem, m?.ui?.ram?.textContent && !q ? klein(T(" belegt: ") + m.ui.ram.textContent.replace(/^RAM /, "")) : "", nachher],
 			q ? [T("Prozessoren"), cpus, klein(T` von ${navigator.hardwareConcurrency || "?"} Threads dieses PCs`), nachher]
 				: [T("Prozessor"), T("1 Kern (v86 rechnet mit einem)"), make("br"), T("Rechenzeit "), anteil, klein(T(" gilt sofort. Weniger lässt anderen VMs und der Seite mehr übrig."))],
-			[T("Festplatte"), T`${mb(c.disk)}, belegt ${fluechtig ? "–" : mb(c.mb || 0)}`, klein(own ? T(" (dein Abbild)") : q ? " (ext4, vda)" : T(" (deine Dateien, sdb; das System liegt gemeinsam auf sda)"))],
+			[T("Festplatte"), T`${mb(c.disk)}, belegt ${fluechtig ? "–" : mb(c.mb || 0)}`, klein(own ? T(" (dein Abbild)") : kern ? T(" (ext4, nur was sich vom System unterscheidet)") : q ? " (ext4, vda)" : T(" (deine Dateien, sdb; das System liegt gemeinsam auf sda)"))],
 			[T("Verschlüsselung"), fluechtig ? T("keine, sie liegt nur im Arbeitsspeicher") : c.key ? (c.offen ? T("Passwort gesetzt, verschlüsselt wird beim nächsten Start") : T("mit Passwort (AES-GCM)")) : T("keine")],
-			[T("Bildschirm"), q ? T("keiner, nur die Konsole (ttyS0)") : m && m.home != null ? T`Desktop ${m.home + 1} (Alt+${m.home + 1}), 16 MB Grafikspeicher` : T("geht auf dem Desktop auf, auf dem du sie einschaltest")],
+			[T("Bildschirm"), kern ? T("keiner: Fenster von Programmen gehen neben der Shell auf (Wayland)") : q ? T("keiner, nur die Konsole (ttyS0)") : m && m.home != null ? T`Desktop ${m.home + 1} (Alt+${m.home + 1}), 16 MB Grafikspeicher` : T("geht auf dem Desktop auf, auf dem du sie einschaltest")],
 			own ? [T("CD / Diskette"), T("über das Menü ⋮ einlegen und auswerfen")] : !q && [T("Austausch-Ordner"), T("/mnt/austausch in der VM (Dateien ins Fenster ziehen)")],
 			[T("Tastatur"), kb, klein(belegung ? T(" (sagt der Browser)") : gelernt ? T(" (erkannt an deinen Tasten)") : T(" (geschätzt aus Sprache und Zeitzone, tipp einmal Y oder Z)"))]),
 		...teil(T("Netzwerk"),
-			[T("Karte"), q ? "virtio-net (QEMU)" : own ? "NE2000" : "virtio-net"],
+			[T("Karte"), kern ? "kwnet (unkernel)" : q ? "virtio-net (QEMU)" : own ? "NE2000" : "virtio-net"],
 			[T("Anschluss"), m ? (m.lan ? T("voll: TCP überallhin, über vmnetz.py auf diesem PC") : T("nur HTTP über den Browser")) : T("beim Einschalten: voll, wenn vmnetz.py läuft, sonst nur HTTP")],
 			[T("IP-Adresse"), own ? T("per DHCP, meist 192.168.86.100") : "192.168.86.100/24"],
 			[T("Router und DNS"), "192.168.86.1", klein(T(" (die Webseite spielt ihn)"))],
@@ -3085,7 +3090,7 @@ function choose() {
 	};
 	const aufpc = gruppe(T("Schnell, auf deinem PC"), stand, pc);
 	const browserraster = raster(...Object.entries(systems).filter(([id, s]) => !s.weg && s.engine !== "turbo" && id !== "eigenes")
-		.map(([id, s]) => karte(id, s, () => id === "wegwerf" ? create(id) : einrichten(id))));
+		.map(([id, s]) => karte(id, s, () => id === "wegwerf" ? create(id) : einrichten(id), s.engine === "kern" && !KANN ? [[T("dein Browser ist zu alt dafür"), "laedt"]] : [])));
 	const imbrowser = gruppe(T("Im Browser, ohne Installation"), "", browserraster);
 	wahl.append(imbrowser, make("footer", "", T("Hast du eine gesicherte VM? "), button(T("Sicherung laden …"), restore, "leise")));
 	zeige(turbo.jetzt);
@@ -3204,7 +3209,7 @@ function start(c, at) {
 	if (m) return m;
 	/* Sie kommt dorthin, wo man gerade ist, auch wenn dort schon etwas liegt. Glappa-Linux (32-Bit) belegt keinen
 	 * Desktop: ihr Bildschirm zeigt sich erst mit dem ersten Fenster. */
-	m = { c, os: c.os, home: systems[c.os].engine === "qemu" ? null : at ?? jetzt(), title: c.name, text: "", waits: [], queue: [], shells: [], el: make("div", "maschine") };
+	m = { c, os: c.os, home: imrahmen(c) ? null : at ?? jetzt(), title: c.name, text: "", waits: [], queue: [], shells: [], el: make("div", "maschine") };
 	m.up = new Promise(r => m.isup = r);
 	m.xup = new Promise(r => m.isx = r);
 	m.seit = Date.now();
@@ -3317,10 +3322,12 @@ async function boot(m) {
 	if (tar) m.emu.add_listener("emulator-ready", async () => { await m.emu.create_file("/rootfs.tar", tar); m.emu.run(); });
 	if (sel === win && page === c.id) focus(win);
 }
-/* Linux 64 Bit: QEMU im eigenen Rahmen. Der bringt sein Terminal mit und haelt die Platte selbst. */
+/* Linux 64 Bit: QEMU im eigenen Rahmen. Der bringt sein Terminal mit und haelt die Platte selbst. Genauso Alpine mit
+ * eigenem Kern (kern/vm.js), nur ist dort kein PC dazwischen. */
 async function startqemu(m, key) {
-	const { c } = m, sys = systems[m.os], f = Object.assign(document.createElement("iframe"), { className: "qemu", title: c.name });
-	f.src = "term/qemu/vm64.html?" + (JSON.parse(localStorage.getItem("glappaVmBase") || "{}").version || "");
+	const { c } = m, kern = systems[m.os].engine === "kern", f = Object.assign(document.createElement("iframe"), { className: "qemu", title: c.name });
+	if (kern && !KANN) throw new Error(T("Dein Browser kann das noch nicht. Nimm Chrome oder Edge ab 137, Firefox ab 153 oder Safari ab 27, oder leg stattdessen Glappa-Linux an."));
+	f.src = kern ? "term/kern/vm.html" : "term/qemu/vm64.html?" + (JSON.parse(localStorage.getItem("glappaVmBase") || "{}").version || "");
 	m.el.classList.remove("card");
 	m.info = make("div", "info");
 	m.el.replaceChildren(f, m.info);
@@ -3328,15 +3335,15 @@ async function startqemu(m, key) {
 	await new Promise(r => f.onload = r);
 	if (on.get(c.id) !== m) return;
 	const off = new Date().getTimezoneOffset(), host = location.hostname, local = host === "localhost" || host === "127.0.0.1";
+	const tz = "LOC" + (off < 0 ? "-" : "") + Math.floor(Math.abs(off) / 60) + ":" + String(Math.abs(off) % 60).padStart(2, "0"), spiegel = local ? location.port + ".external" : host;
 	m.q = f.contentWindow;
 	m.term = { focus: () => m.q.fokus(), close() {}, write() {}, resend() {} };
 	const nic = await net64(m);
 	if (on.get(c.id) !== m) return;
 	await m.q.start({ id: c.id, key, ram: c.fluechtig, mem: ram(c), cpus: kerne(c), font: getComputedStyle(m.el).fontFamily,
-		frame: nic && (b => nic.send("net0-send", b)), mac: MAC,
-		cmdline: ["glappa.name=" + hostname(c), "glappa.time=" + Math.floor(Date.now() / 1000),
-			"glappa.tz=LOC" + (off < 0 ? "-" : "") + Math.floor(Math.abs(off) / 60) + ":" + String(Math.abs(off) % 60).padStart(2, "0"),
-			"glappa.netz=" + (m.lan ? "voll" : "browser"), "glappa.mirror=" + (local ? location.port + ".external" : host)].join(" "),
+		frame: nic && (b => nic.send("net0-send", b)), mac: MAC, name: hostname(c), tz, voll: !!m.lan, spiegel, disk: c.disk, kb: tastatur(), dateien: d => gib(m, d), gib: save,
+		cmdline: ["glappa.name=" + hostname(c), "glappa.time=" + Math.floor(Date.now() / 1000), "glappa.tz=" + tz,
+			"glappa.netz=" + (m.lan ? "voll" : "browser"), "glappa.mirror=" + spiegel].join(" "),
 		zeile: t => t === "zu" ? on.get(c.id) === m && stop(m) : t.startsWith("stat ") && stats(m, t.slice(5)),
 		say: text => say(m, text), title: t => { m.title = t || c.name; if (page === c.id) settitle(win, m.title); },
 		/* Tasten mit Alt gehoeren der Fensterverwaltung, auch wenn der Rahmen den Fokus hat */
@@ -4468,9 +4475,9 @@ function einrichten(os, eigen) {
 			[cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: i.kerne }, (_, k) => k + 1), Math.min(i.kerne, klein ? (/win|dos/i.test(datei) ? 1 : 2) : s.cpus || turbo.kerne(i)), n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
 			if (!weg.checked && !fenster) [disk, teile[2]] = wahl(T("Platte"), [8, 16, 32, 64, 128, 256, 512].map(g => g << 10), tor ? 16 << 10 : 64 << 10, v => T("bis ") + mb(v));
 		} else {
-			const q = s.engine === "qemu";
-			[mem, teile[0]] = wahl(T("Arbeitsspeicher"), q ? RAM64 : RAM32, s.mem || 256, mb);
-			if (q && maxkerne() > 1) [cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: maxkerne() }, (_, k) => k + 1), 1, n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
+			const q = !!s.engine;
+			[mem, teile[0]] = wahl(T("Arbeitsspeicher"), ramwahl(os), s.mem || 256, mb);
+			if (q && maxkerne() > 1) [cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: maxkerne() }, (_, k) => k + 1), Math.min(s.cpus || 1, Math.max(1, navigator.hardwareConcurrency >> 1)), n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
 		}
 		geraet.replaceChildren(...teile, make("small", "", pc ? T`Dein PC hat ${i.kerne} Kerne und ${mb(i.ram)}. ${weg.checked ? "" : T("Die Platte belegt nur, was drin ist. ")}Ändern kannst du es später unter „Bearbeiten …“.` : T("Im Browser rechnet sie langsamer. Die Platte fasst 4 GB und belegt nur, was drin ist.")));
 	};
@@ -5161,7 +5168,7 @@ async function halt(m) {
 			await m.emu.stop();
 			await m.disk.flush();
 			await m.emu.destroy();
-			if (m.disk.db && !c.fluechtig) { c.mb = m.disk.mb; keep(c); }
+			if (m.disk.db && !c.fluechtig) { await m.disk.zaehle(); c.mb = m.disk.mb; keep(c); }
 		}
 		if (m.disk) m.disk.close();
 		if (m.lan) m.lan.close();
@@ -5532,12 +5539,15 @@ const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
 async function push(m, name, bytes) {
 	name = name.replace(/[\x00-\x1f/]/g, "_");
 	show(m.c.id);
-	await m.emu.create_file("/" + name, bytes);
-	await ctl(m, "run cp /mnt/austausch/" + quote(name) + " ~/", "done");
+	if (m.q) await m.q.nimm(name, bytes);
+	else {
+		await m.emu.create_file("/" + name, bytes);
+		await ctl(m, "run cp /mnt/austausch/" + quote(name) + " ~/", "done");
+	}
 	enter(m, "ls -l " + quote(name));
 }
-/* Nimmt diese VM Dateien an? Im Browser nur Glappa-Linux (32-Bit), auf dem PC alle ausser "Privat surfen". */
-const nimmt = m => m.ready && !lv(m.c) && (m.rfb ? !privat(m.c) : m.emu && m.os !== "eigenes");
+/* Nimmt diese VM Dateien an? Im Browser Glappa-Linux (32-Bit) und Alpine (sofort da), auf dem PC alle ausser "Privat surfen". */
+const nimmt = m => m.ready && !lv(m.c) && (m.rfb ? !privat(m.c) : m.q ? !!m.q.nimm : m.emu && m.os !== "eigenes");
 async function gib(m, files) {
 	files = [...files];
 	let r = {};
@@ -5586,7 +5596,8 @@ addEventListener("drop", e => {
 const MAGIC = "GLAPPAVM1\n";
 async function backup(c) {
 	const m = on.get(c.id);
-	if (m && m.ready) { await ctl(m, "sync", "synced"); await m.disk.flush(); }
+	if (m?.q) await m.q.sichere?.();
+	else if (m && m.ready) { await ctl(m, "sync", "synced"); await m.disk.flush(); }
 	const d = await UserDisk.open(c.id), { id, mb, ...conf } = c;
 	if (!d.db) return alert(T("Der Browser gibt den Speicher nicht her (privates Fenster?)."));
 	note(T`Sichere „${c.name}“ …`);

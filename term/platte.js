@@ -134,7 +134,9 @@ export class UserDisk extends Disk {
 			const o = indexedDB.open(d.name, 1);
 			o.onupgradeneeded = () => { o.result.createObjectStore("disk"); o.result.createObjectStore("cd"); };
 			d.db = await done(o);
-			d.count = await done(d.store().count());
+			/* Nur nachsehen, ob schon etwas da ist. Alle Bloecke zu zaehlen dauert bei 600 MB eine Sekunde (zaehle) */
+			d.count = (await done(d.store().getAllKeys(null, 1))).length;
+			d.ungezaehlt = d.count > 0;
 		} catch (e) { d.db = null; d.count = 0; d.ram = new Map(); }
 		return d;
 	}
@@ -219,7 +221,7 @@ export class UserDisk extends Disk {
 				} else for (const [i, v] of this.saving) this.ram.set(i, v);
 			}
 			this.saving = null;
-			if (this.db) this.count = await done(this.store().count());
+			this.zaehlbald();
 			/* Erst nach ein paar ruhigen Sekunden "gespeichert", sonst springt die Anzeige
 			 * bei jedem Schreibschub hin und her (etwa waehrend eines Downloads) */
 			clearTimeout(this.calm);
@@ -227,12 +229,22 @@ export class UserDisk extends Disk {
 			this.show();
 		})();
 	}
+	/* Wie viel belegt ist. Frueher geschah das nach jedem Schreibschub, und jeder Schreibschub der VM wartete darauf */
+	async zaehle() {
+		clearTimeout(this.zt);
+		this.zt = 0;
+		if (!this.db) return;
+		this.count = await done(this.store().count());
+		this.ungezaehlt = false;
+		this.show();
+	}
+	zaehlbald() { if (this.db) this.zt ||= setTimeout(() => this.zaehle().catch(() => {}), 4000); }
 	get mb() { return Math.max(1, Math.round(this.count * BS / 1048576)); }
 	show() {
 		this.say(this.full ? t("Browser-Speicher voll!") : !this.db ? t("wird nicht gespeichert")
-			: this.mb + " MB" + (this.writing ? t(", speichert …") : this.key ? t(" verschlüsselt") : t(" gespeichert")));
+			: ((this.ungezaehlt ? "" : this.mb + " MB") + (this.writing ? t(", speichert …") : this.key ? t(" verschlüsselt") : t(" gespeichert"))).replace(/^[, ]+/, ""));
 	}
-	close() { if (this.db) this.db.close(); this.db = null; }
+	close() { clearTimeout(this.zt); if (this.db) this.db.close(); this.db = null; }
 	async wipe() {
 		for (const n of ["disk", "cd"]) await done(this.store("readwrite", n).clear());
 		this.close();

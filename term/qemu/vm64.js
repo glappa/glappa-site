@@ -60,6 +60,9 @@ async function hole(url) {
 }
 const zeige = text => term.write("\r\x1b[K" + text);
 
+/* Fuer "Sichern", waehrend sie laeuft: was sie schon geschrieben hat, kommt auf die Platte */
+window.sichere = () => disk?.flush();
+
 /* Die Platte fuer QEMU: eine Datei /platte, deren Lesen und Schreiben hier landet */
 function lies(stream, buffer, offset, length, position) {
 	const end = Math.min(position + length, size);
@@ -162,6 +165,7 @@ window.stop = async () => {
 	off = true;
 	if (!disk) return 0;
 	while (disk.saving || disk.dirty.size) await disk.flush();
+	await disk.zaehle();
 	const mb = disk.db ? disk.mb : 0;
 	disk.close();
 	return mb;
