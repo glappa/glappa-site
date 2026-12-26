@@ -110,13 +110,13 @@ beim Ausschalten**, Passwort fuer die Platte, Arbeitsspeicher, Kerne, Plattengro
 
 - **Glappa-Linux**: Alpine 32 Bit mit dwm, st, dmenu. Startet in Sekunden, siehe unten.
 - **Wegwerf-VM**: dasselbe, aber die Platte liegt nur im Arbeitsspeicher. Ausschalten, alles weg.
-- **Alpine Linux (sofort da)**: aarch64, nach einer Sekunde an der Shell. Hier rechnet niemand einen PC nach: Der Linux-Kern
+- **Alpine Linux**: aarch64, nach einer Sekunde an der Shell. Hier rechnet niemand einen PC nach: Der Linux-Kern
   selbst ist WebAssembly ([unkernel](https://github.com/pithings/unkernel), GPL-2.0, `term/kern/`). Programme mit Fenster
-  gehen neben der Shell auf (Wayland, seit Dezember 2026 auch X11), sogar Firefox, mit Ton und mit der Grafikkarte des Besuchers.
-  „❄ Einfrieren“ (`vm-einfrieren`) haelt sie an, beim naechsten Einschalten geht es genau dort weiter. Platte, Passwort,
+  bekommen ein eigenes Fenster der Seite wie bei den schnellen VMs (Wayland und X11), sogar Firefox, mit Ton und mit der Grafikkarte des Besuchers.
+  „❄“ auf ihrer Karte in der VM-Uebersicht (oder `vm-einfrieren`) haelt sie an, beim naechsten Einschalten geht es genau dort weiter. Platte, Passwort,
   Sicherung und Netz sind dieselben wie bei den anderen VMs. Braucht Chrome oder Edge ab 137, Firefox ab 153 oder Safari ab 27. Alles Weitere samt Messwerten:
   `term/kern/README.md`.
-- **Alpine Linux (64-Bit)**: x86_64 (hiess bis Dezember 2026 „Linux 64 Bit“). v86 kann nur 32 Bit, darum rechnet hier QEMU als WebAssembly
+- **Alpine Linux (64-Bit)**: der Vorgaenger, x86_64. Neu anlegen geht nicht mehr, wer noch eine hat, behaelt sie. v86 kann nur 32 Bit, darum rechnet hier QEMU als WebAssembly
   ([qemu-wasm](https://github.com/ktock/qemu-wasm), GPL-2.0, `term/qemu/`), in einem eigenen
   Rahmen (`term/qemu/vm64.html`). Nur Shell, kein Desktop, langsamer. Gebaut aus
   `_docker/glappa-linux64/` (Kernel und initramfs nach `term/vm64/`), QEMU mit
@@ -793,9 +793,17 @@ aus, wird er laenger. Nachmessen: 22 s Musik, 99,99 % kommen an, kein Loch; mit 
 
 **Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Blendet ein Programm in der VM den Zeiger aus, meldet unser QEMU das
 als leeren Zeiger. Ein Klick ins Bild gibt ihm dann die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
-Lock), das Hilfsprogramm steckt der VM eine `usb-mouse` an (`/netz/turbo/spielmaus`), und QEMU schaltet vom Tablet auf Bewegungen um
-(VNC-Kennung -257). Zeigt das Programm den Zeiger wieder, ist sie frei, bei „Weiter“ im Spielmenue gleich wieder gefangen. Esc nimmt
+Lock), das Hilfsprogramm schaltet vom Tablet auf eine Maus um, die nur Bewegungen meldet (`/netz/turbo/spielmaus`), und QEMU sagt es
+der Seite (VNC-Kennung -257). Zeigt das Programm den Zeiger wieder, ist sie frei, bei „Weiter“ im Spielmenue gleich wieder gefangen. Esc nimmt
 sich der Browser, die Seite reicht es nach. Strg+Alt+G gibt sie immer frei. Von Hand: ⋮, „Maus einfangen“.
+
+**Damit das Umsehen fluessig ist** (Hilfsprogramm ab 32): Die Maus ist eine `virtio-mouse-pci`, die von Anfang an in der VM steckt
+(`virtmaus`). Eine `usb-mouse` meldet sich nur 125-mal in der Sekunde und je Mal hoechstens 127 Punkte weit, sie kommt nur noch in VMs,
+die ein aelteres Hilfsprogramm gestartet hat. Die Seite schickt jede Bewegung sofort (`pointerrawupdate`) und hebt Bruchteile eines
+Punktes auf. Und unser QEMU bleibt in Spielen beim Video: Frueher hoerte es nach 350 ms Ruhe auf, schickte ein grosses Einzelbild, und
+das naechste Bild nach einer Pause kam gut 100 ms zu spaet (`vnc_spiel` in `glappa.patch`). Gemessen an der Seite mit Counter-Strike:
+das erste Bild nach 26 bis 42 ms (vorher rund 120), danach um die 100 Bilder je Sekunde. Mini-XP beschleunigt die Maus nicht mehr
+(`etc/glappa/desktop`). Wer noch ein abgeloestes QEMU hat (`QEMU_ALT`), bekommt das neue beim naechsten Einschalten.
 
 ## Sprache und Laufschriften
 

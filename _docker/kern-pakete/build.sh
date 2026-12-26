@@ -1,5 +1,5 @@
 #!/bin/sh
-# Baut die Pakete fuer "Alpine Linux (sofort da)" und legt sie nach term/kern/pakete. Braucht Docker (unter Windows in WSL), rund 3 Minuten.
+# Baut die Pakete fuer "Alpine Linux" und legt sie nach term/kern/pakete. Braucht Docker (unter Windows in WSL), rund 3 Minuten.
 set -e
 cd "$(dirname "$0")/.."
 docker build "$@" -t kern-pakete -f kern-pakete/Dockerfile .

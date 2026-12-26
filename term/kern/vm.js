@@ -2,8 +2,8 @@
  *
  * Anders als bei v86 und QEMU wird hier kein PC nachgerechnet: Der Linux-Kern selbst ist WebAssembly
  * (unkernel, github.com/pithings/unkernel), nur die Programme darin laufen auf einem nachgemachten ARM-Prozessor.
- * Er rechnet in einem eigenen Worker (rechner.js), damit die Seite fluessig bleibt. Hier sind nur Terminal,
- * Programmfenster (wland, github.com/pithings/wland) und das Hin und Her mit der Seite.
+ * Er rechnet in einem eigenen Worker (rechner.js), damit die Seite fluessig bleibt. Hier sind nur Terminal und das Hin und
+ * Her mit der Seite. Programme mit Fenster zeigt die Seite selbst, jedes in seinem eigenen (fenster.js).
  *
  * Nach aussen dieselben Griffe wie der Rahmen der 64-Bit-VM (term/qemu/vm64.js): start, stop, fokus, tippe, netz. */
 import { colors } from "../farben.js";
@@ -16,7 +16,7 @@ const frag = (was, mehr = {}, weg = []) => new Promise((ok, bad) => { offen.set(
 
 /* o: wie in qemu/vm64.js: { id, key, ram, mem, cpus, font, name, tz, voll, spiegel, say(text), title(text), zeile(text),
  *     alt(event), frame(rahmen), mac, kb (Tastatur), dateien(liste) (hereingezogen), gib(daten, name) (kommt heraus),
- *     ton() (sie macht den ersten Ton) } */
+ *     ton() (sie macht den ersten Ton), fenster(port) (ein Programm mit Fenster), hw (was sie haben soll, siehe rechner.js) } */
 window.start = async o => {
 	term = window.term = new Terminal({ cursorBlink: true, fontFamily: o.font, fontSize: 16, scrollback: 5000, theme: colors });
 	const fit = new FitAddon.FitAddon(), passe = () => { if (el("t").clientWidth > 40) fit.fit(); };
@@ -44,7 +44,7 @@ window.start = async o => {
 			else if (d.a === "zeile") o.zeile(d.t);
 			else if (d.a === "say") o.say(d.t);
 			else if (d.a === "antwort") { const [gut, schlecht] = offen.get(d.nr) || []; offen.delete(d.nr); d.fehler ? schlecht?.(new Error(d.fehler)) : gut?.(d.wert); }
-			else if (d.a === "fenster") fenster(d.port, o);
+			else if (d.a === "fenster") o.fenster(d.port);
 			else if (d.a === "gib") o.gib(d.b, d.name);
 			else if (d.a === "da") ok();
 			else if (d.a === "schirm") term.write(d.s);          /* aufgetaut: was vorher dastand */
@@ -52,7 +52,7 @@ window.start = async o => {
 			else if (d.a === "fehler") bad(new Error(d.t));
 		};
 	});
-	const { font, say, title, zeile, alt, frame, dateien, gib, kb, ton, ...rest } = o;
+	const { font, say, title, zeile, alt, frame, dateien, gib, ton, fenster, ...rest } = o;
 	arbeiter.postMessage({ a: "an", o: { ...rest, netz: !!frame, cols: term.cols, rows: term.rows } });
 	await los;
 	ablegen(o);
@@ -75,8 +75,6 @@ window.ton = rein => { hoerer = rein; if (rein) anfang?.forEach(rein); anfang = 
 /* Einfrieren: Der Speicher kommt neben die Platte, danach steht sie. Gibt die MB davon. Geht es nicht, laeuft sie weiter (Fehler).
  * alle: Was die Grafikkarte benutzt, darf zugehen */
 window.einfrieren = alle => frag("einfrieren", { alle });
-/* Wie viele Programme mit Fenster offen sind: Die ueberstehen das Einfrieren nicht */
-window.fensterzahl = () => wl?.windows?.().length || 0;
 
 /* Alles auf die Platte bringen, die VM laeuft weiter (fuer "Sichern") */
 window.sichere = () => frag("sichere");
@@ -95,59 +93,14 @@ function ablegen(o) {
 	});
 }
 
-/* ── Programme mit Fenster (Wayland). Das Relais in der VM meldet sich beim ersten Programm, dann laedt der
- * Fenster-Teil. Die Bilder liest er aus dem Speicher der VM. ── */
-let wl = null, warten = [], wach = null;
-const quelle = { [Symbol.asyncIterator]: () => ({ next: async () => { while (!warten.length) await new Promise(r => wach = r); return { value: warten.shift(), done: false }; } }), close() {} };
-function strom(port) {
-	let rein;
-	const lesbar = new ReadableStream({ start: c => rein = c });
-	port.onmessage = ({ data }) => { try { data ? rein.enqueue(data) : rein.close(); } catch { /* schon zu */ } };
-	return { readable: lesbar, writable: new WritableStream({ write: b => port.postMessage(b), close: () => port.postMessage(null), abort: () => port.postMessage(null) }), close: () => port.postMessage(null) };
-}
-async function fenster(port, o) {
-	warten.push(strom(port));
-	wach?.();
-	if (wl) return;
-	wl = {};
-	teilen();
-	const [{ createWland, createStreamLink }, { KEYMAP_LAYOUTS, layoutKeymap }] = await Promise.all([import("./wland/client.js"), import("./wland/keymaps.js")]);
-	const bekannt = new Set();
-	const zeig = () => {
-		const an = wl.windows().length > 0;
-		if (an !== body.classList.contains("fenster")) { body.classList.toggle("fenster", an); if (!an) term.focus(); }
-		/* Ein neues Fenster, das groesser ist als der Platz: gross machen, dann passt es genau */
-		for (const f of wl.view.windows()) if (!bekannt.has(f.key)) { bekannt.add(f.key); setTimeout(() => {
-			if (f.element.offsetWidth > el("f").clientWidth || f.element.offsetHeight > el("f").clientHeight) wl.windows().find(x => x.key === f.key)?.setMaximized(true);
-		}, 100); }
-	};
-	wl = await createWland({
-		container: el("f"), link: createStreamLink(quelle), onWindowsChange: () => wl.windows && zeig(), shortcuts: { keys: false, drag: true },
-		keymap: layoutKeymap(KEYMAP_LAYOUTS[o.kb] ? o.kb : "us"),
-		buffers: {
-			open: async h => { await frag("bildauf", { id: h.id }); return h.id; },
-			readv: async (id, lese) => { const teile = await frag("bild", { id, lese: lese.map(l => [l.offset, l.dst.length]) }); teile.forEach((b, i) => lese[i].dst.set(b)); },
-			read: async (id, offset, dst) => { const [b] = await frag("bild", { id, lese: [[offset, dst.length]] }); dst.set(b); },
-			close: id => arbeiter.postMessage({ a: "bildzu", id }),
-		},
-		/* OpenGL-Programme zeichnen auf der Grafikkarte (WebGL im Worker), ihr Bild kommt fertig von dort. Ohne Deckkraft: XR24, XB24 */
-		gpu: {
-			resolve: r => r.offset ? null : frag("glbild", { id: r.resource, wie: { width: r.width, height: r.height, opaque: r.format === 0x34325258 || r.format === 0x34324258, flipY: !!(r.flags & 1) } }).catch(() => null),
-			release: b => b?.close?.(),
-		},
-	});
-	window.wland = wl;
-}
-/* Die Trennlinie zwischen Shell und Fenstern */
-function teilen() {
-	const g = el("griff");
-	g.onpointerdown = e => {
-		g.setPointerCapture(e.pointerId);
-		g.classList.add("zieht"); body.classList.add("zieht-gerade");
-		g.onpointermove = z => {
-			const hoch = getComputedStyle(body).flexDirection !== "row", teil = hoch ? z.clientY / innerHeight : 1 - z.clientX / innerWidth;
-			body.style.setProperty("--teil", Math.round(Math.max(0.2, Math.min(0.85, teil)) * 100) + "%");
-		};
-		g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; g.classList.remove("zieht"); body.classList.remove("zieht-gerade"); };
-	};
-}
+/* ── Fuer die Seite: Programme starten (Alt+P) und was fenster.js von einem Fenster braucht, naemlich sein Bild. Das liegt im
+ * Speicher der VM, das von OpenGL-Programmen auf der Grafikkarte ── */
+window.wieder = () => frag("wieder");                      /* eine neue Shell, die alte ist zu */
+window.liste = befehl => frag("liste", { befehl });
+window.starte = befehl => frag("starte", { befehl });
+window.bilder = {
+	auf: id => frag("bildauf", { id }),
+	lies: (id, lese) => frag("bild", { id, lese }),
+	zu: id => arbeiter.postMessage({ a: "bildzu", id }),
+	gl: (id, wie) => frag("glbild", { id, wie }),
+};

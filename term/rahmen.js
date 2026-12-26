@@ -152,6 +152,8 @@ export function rahmen(o, luecke = () => 0) {
 			box.classList.toggle("mit", !!titel);
 			box.classList.toggle("rund", !!rund);
 		},
+		/* Das Programm darin will, dass man es hier anfasst (kern/fenster.js). p: der Druck, der schon im Gange ist, art wie bei zieh */
+		fass(p, art) { if (art) zieh({ button: 0, preventDefault() {}, currentTarget: leiste, pointerId: p.pointerId, clientX: p.clientX, clientY: p.clientY }, art); },
 		weg() { box.remove(); vorschau(null); },
 	};
 }

@@ -1,4 +1,4 @@
-# Linux mit eigenem Kern im Browser (für „Alpine Linux (sofort da)“ in terminal.html)
+# Linux mit eigenem Kern im Browser (für „Alpine Linux“ in terminal.html)
 
 v86 und QEMU rechnen einen ganzen PC nach, darauf startet dann ein gewöhnliches Linux. Hier fällt der PC weg: Der
 Linux-Kern (7.3) selbst ist nach WebAssembly übersetzt ([unkernel](https://github.com/pithings/unkernel)), nur die
@@ -16,6 +16,7 @@ Programme darin sind gewöhnliche ARM64-Programme, die er beim Laufen übersetzt
 | `wlandr` | sein Gegenstück in der VM (aarch64) | Release `v0.1.0-261208-e72f4c9` von wland (`wlandr-link-linux-arm64.tar.gz`), MPL-2.0 |
 | `pakete/*` | eigene Paketquelle für `apk`, siehe unten | gebaut mit `_docker/kern-pakete`, Mesa 26.1.6 unter MIT und weiteren (`LICENSE-MESA.txt`) |
 | `vm.html`, `vm.js`, `rechner.js`, `gast.txt` | Rahmen, Worker und Einrichtung | eigener Code |
+| `fenster.js` | die Fenster der Programme als Fenster der Seite | eigener Code |
 
 Lizenztexte: `unkernel/LICENSE` (GPL-2.0), `unkernel/LICENSE-MIT`, `unkernel/THIRD-PARTY.md`, `wland/LICENSE`.
 
@@ -31,11 +32,16 @@ Lizenztexte: `unkernel/LICENSE` (GPL-2.0), `unkernel/LICENSE-MIT`, `unkernel/THI
 - **Netz:** rohe Rahmen an `net64` in `vm.js`, wie bei QEMU. `apk` holt über den Paketspiegel der Seite (`/alpine/`).
 - **Beim Start** läuft `gast.txt` als root (ein Shellskript; `.sh` liefert der Apache nicht aus): Name, Zeit, Netz, Pakete, Prompt, Übersicht. Das passiert jedes Mal, damit
   Neues auch in alten VMs ankommt.
-- **Fenster:** Startet ein Programm mit Fenster, meldet sich `wlandr` über vsock 1023, erst dann lädt `wland/`.
+- **Fenster:** Startet ein Programm mit Fenster, meldet sich `wlandr` über vsock 1023, erst dann lädt `wland/`. Jedes Fenster ist ein
+  eigenes der Seite (`fenster.js` und `term/wm.js`), genau wie bei den anderen VMs: Es steht in der Leiste, lässt sich ziehen, kacheln, minimieren
+  und auf andere Desktops legen. Menüs und Klapplisten dürfen über den Rand ragen. Alt+P startet auch Programme aus dieser VM.
+  Die Shell darf zugehen, solange noch ein Fenster offen ist; geht das letzte zu, schaltet sich die VM aus.
+- **`apk`** ist dort ein kleines Skript um das echte (`gast.txt`): Kommt ein Paket nicht ganz an, gibt apk es auf, und dem Programm fehlt
+  etwas (Firefox startete so nicht). Das Skript sieht nach, was noch fehlt, und holt es bis zu dreimal nach.
 
 ## Einfrieren
 
-„❄ Einfrieren“ (Leiste unten, Menü ⋮ oder `vm-einfrieren`) hält den Kern an und legt seinen ganzen Speicher neben die Platte
+„❄“ (in der VM-Übersicht auf der Karte, im Menü ⋮, unter „Bearbeiten …“ oder `vm-einfrieren`) hält den Kern an und legt seinen ganzen Speicher neben die Platte
 (`UserDisk.eisrein` in `platte.js`, Eintrag `eis` im Speicher `cd`), gepackt und mit dem Passwort der VM verschlüsselt. Beim nächsten Einschalten
 geht es dort weiter, auch laufende Programme in der Shell und der Bildschirm (addon-serialize von xterm).
 
@@ -70,7 +76,7 @@ Getestet nur in Chromium 149.
 
 ## Gemessen (26.12.2026, 28-Thread-PC, Chromium 149 ohne Bildschirm)
 
-| | Alpine (64-Bit) in QEMU, 1 Kern | Alpine (sofort da), 4 Kerne |
+| | altes Alpine Linux (64-Bit) in QEMU, 1 Kern | Alpine Linux, 4 Kerne |
 |:---|---:|---:|
 | erster Start, vom Klick bis zur Shell | 51 s | 0,8 bis 1,0 s |
 | wieder einschalten | 20 s | 0,8 bis 1,1 s |

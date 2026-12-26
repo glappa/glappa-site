@@ -13,11 +13,63 @@ sed -i '\#/term/kern/pakete/#d' /etc/apk/repositories
 printf '%s\n' "$G_SCHLUESSEL" > /etc/apk/keys/glappa.rsa.pub
 q=http; [ -n "$G_VOLL" ] && q=https
 [ -z "$G_SPIEGEL" ] || case $G_VOLL$G_SPIEGEL in 1*.external) ;; *) echo "$q://$G_SPIEGEL/term/kern/pakete/packages.adb" >> /etc/apk/repositories ;; esac
+# Kommt ein Paket nicht ganz an, gibt apk es sofort auf ("1 error"), und dem Programm fehlt etwas: Firefox startete so nicht.
+# Darum steht dies davor: Es sieht nach, was noch fehlt, und holt es nach. sudo sucht auch zuerst hier.
+if [ "$G_SPRACHE" = en ]; then m='%s package(s) did not arrive, fetching again ...' f='Everything is there now.'
+else m='%s Paket(e) kamen nicht an, ich hole sie nach ...' f='Jetzt ist alles da.'; fi
+mkdir -p /usr/local/sbin
+cat > /usr/local/sbin/apk <<X
+#!/bin/sh
+/sbin/apk "\$@"; r=\$?
+[ \$r != 0 ] && [ \$r -lt 128 ] && [ "\$(id -u)" = 0 ] || exit \$r
+was=
+for x; do case \$x in -s|--simulate|-p|--root*|-h|--help) exit \$r ;; -*) ;; *) was=\${was:-\$x} ;; esac; done
+case \$was in add|upgrade|fix) ;; *) exit \$r ;; esac
+vor=0 gleich=0
+read -r quelle < /etc/apk/repositories
+for runde in 1 2 3; do
+	n=\$(/sbin/apk "\$@" -s -v 2>/dev/null | grep -c '^(')    # "(1/3) Installing ...": das fehlt noch
+	[ "\$n" -gt 0 ] || break
+	[ "\$n" != "\$vor" ] || gleich=\$((gleich + 1))
+	[ \$gleich -lt 2 ] || break
+	vor=\$n
+	timeout 5 wget -q --spider "\$quelle/\$(cat /etc/apk/arch)/APKINDEX.tar.gz" 2>/dev/null || break    # gar kein Netz
+	printf "\033[93m$m\033[0m\n" "\$n" >&2
+	sleep 1
+	/sbin/apk "\$@"; r=\$?
+	[ \$r != 0 ] || break
+done
+# Alles da, aber ein Paket konnte sich vorhin nicht fertig einrichten, weil noch etwas fehlte: das holt "fix" nach
+[ \$r = 0 ] || [ "\$n" != 0 ] || [ \$vor = 0 ] || { /sbin/apk fix -q; r=\$?; }
+[ \$r != 0 ] || printf "\033[92m$f\033[0m\n" >&2
+exit \$r
+X
+chmod 755 /usr/local/sbin/apk
+# Fenster haben ihre Titelleiste von der Seite: Knoepfe zum Schliessen im Programm selbst waeren doppelt
+for v in 3 4; do
+	f=/etc/gtk-$v.0/settings.ini
+	grep -qs gtk-decoration-layout $f || { [ -s $f ] || { mkdir -p ${f%/*}; echo '[Settings]' > $f; }; echo gtk-decoration-layout=: >> $f; }
+done
+# Firefox: beim ersten Start gleich die Seite, die man wollte, statt einer zweiten mit Mozillas Datenschutzhinweisen (dafuer schickt er auch nichts)
+[ -e /etc/firefox/policies/policies.json ] || { mkdir -p /etc/firefox/policies; echo '{ "policies": { "DisableTelemetry": true, "OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "DontCheckDefaultBrowser": true } }' > /etc/firefox/policies/policies.json; }
+# Das Terminal mit Fenster (foot) sieht aus wie die Shell der Seite. Ohne die Schriftregel naehme es eine, die nicht gleich breit ist
+[ -e /etc/fonts/local.conf ] || { mkdir -p /etc/fonts; cat > /etc/fonts/local.conf <<'X'; }
+<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig><match><test name="family"><string>monospace</string></test><edit name="family" mode="append" binding="same"><string>Liberation Mono</string></edit></match></fontconfig>
+X
+[ -e /etc/xdg/foot/foot.ini ] || { mkdir -p /etc/xdg/foot; cat > /etc/xdg/foot/foot.ini <<'X'; }
+font=monospace:pixelsize=16
+pad=6x4
+[colors-dark]
+foreground=00ff00
+background=0a0a0a
+X
 # kw-*.sh liest jede Shell, auch eine ohne Anmeldung (/usr/lib/kw/shrc). Dieses kommt nach denen von unkernel.
 cat > /etc/profile.d/kw-zz-glappa.sh <<'X'
 . /etc/glappa/tz
 if [ "$(id -u)" = 0 ]; then PS1='\[\033[91m\]\u@\h\[\033[0m\]:\[\033[93m\]\w\[\033[95m\]#\[\033[0m\] '; else PS1='\[\033[96m\]\u@\h\[\033[0m\]:\[\033[93m\]\w\[\033[95m\]$\[\033[0m\] '; fi
-alias ll='ls -la'
+alias ll='ls -la' foot='foot -d error'
+export NO_AT_BRIDGE=1 GTK_A11Y=none    # keine Hilfen fuer Vorleseprogramme: GTK wartet sonst auf einen Dienst, den es hier nicht gibt
 export GSK_RENDERER="${GSK_RENDERER:-gl}"    # GTK 4 probiert sonst erst Vulkan, das reicht ihm hier nicht
 [ -n "$DISPLAY" ] || [ ! -r "$XDG_RUNTIME_DIR/wayland-0.x11" ] || read -r DISPLAY < "$XDG_RUNTIME_DIR/wayland-0.x11" && export DISPLAY    # X11, siehe /etc/glappa/x11
 [ -z "$GLAPPA_ERST" ] || { unset GLAPPA_ERST; /etc/glappa/uebersicht; }    # nur in der ersten Shell

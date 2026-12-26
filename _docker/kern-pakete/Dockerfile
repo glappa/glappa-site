@@ -1,4 +1,4 @@
-# Pakete fuer "Alpine Linux (sofort da)" (term/kern/pakete). Das wichtigste ist Mesa: dieselbe Fassung wie in Alpine 3.24, aber mit dem Treiber fuer die virtuelle
+# Pakete fuer "Alpine Linux" (term/kern/pakete). Das wichtigste ist Mesa: dieselbe Fassung wie in Alpine 3.24, aber mit dem Treiber fuer die virtuelle
 # Grafikkarte (virgl). Alpine baut ihn fuer 3.24 nicht mit, damit zeichnet dort alles in Software (1 bis 2 Bilder/s statt 1000).
 # Dafuer ohne LLVM (170 MB) und ohne Treiber fuer echte Karten, die gibt es in der VM nicht. Gebaut wird auf x86 fuer ARM (clang).
 FROM alpine:3.24 AS bau

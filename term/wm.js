@@ -136,7 +136,8 @@ function el(cls, text, parent) {
  * hat. Dafuer kann ein Client zusaetzlich mitbringen:
  *   where(clients)  auf welchen Tags er gerade liegt     on(tag), off()  zu sehen / nicht mehr
  *   wins(i)         seine Fenster auf Tag i: [{ id, title, floating, active, mini }]
- *   selbst          zoomt selbst (Strg+Mausrad geht hinein)
+ *   selbst          zoomt selbst (Strg+Mausrad geht hinein)      tasten   dort landen seine Tasten, falls nicht in el
+ *   haelt()         behaelt gerade den Fokus (Menue offen)       bewegt() es liegt jetzt woanders (nach jedem Setzen)
  *   zu(id)          eins davon schliessen               klein(id)     eins minimieren, ohne id das vorderste
  *   pick(id)        Fenster nach vorn      move(id, tag)  dorthin legen     options(win)  Menue */
 export function manage(c, keepfocus) {
@@ -186,7 +187,11 @@ function minimieren() {
 	if (sel.klein || sel.durchsichtig) return sel.klein?.();
 	klein(sel);
 }
-function klein(c) { c.mini = true; arrange(); focus(null); }
+export function klein(c) { c.mini = true; arrange(); focus(null); }
+/* Ein Programm in Alpine (kern/fenster.js) will das ganze Bild, etwa ein Video: ohne Rahmen ueber allem anderen */
+export function vollbild(c, an) { c.voll = an; c.el.classList.toggle("voll", an); arrange(); if (an && visible(c)) focus(c); }
+/* Hat dieses Fenster die Tasten? tasten: wer sie woanders annimmt als in seinem eigenen Element (kern/fenster.js) */
+export const darin = c => c.el.contains(document.activeElement) || !!c.tasten?.contains(document.activeElement);
 export function raise(c) { auf(c); if (!visible(c)) view(c.tags); focus(c); }
 /* Aus dem Menue gerufen und schon offen, aber woanders: es kommt hierher, statt dass man dorthin springt */
 export function hierher(c) { auf(c); if (!visible(c)) { c.tags = tagset[seltags]; arrange(); } focus(c); }
@@ -209,7 +214,7 @@ export function focus(c) {
 /* Schwebt ein Fenster dieser Seite, bekommt es Titelleiste und Griffe (rahmen.js). Eine VM, deren dwm hier
  * mitmacht, hat das je Fenster selbst (vm.js). Als PC (alspc) hat keins einen Rahmen: der bliebe sonst dort stehen,
  * wo das Fenster vorher war, und laege als leuchtende Linie quer ueber dem Bild. */
-const schwebt = c => visible(c) && !c.durchsichtig && (c.floating || !layout()[1]) && !pc?.c;
+const schwebt = c => visible(c) && !c.durchsichtig && !c.voll && (c.floating || !layout()[1]) && !pc?.c;
 /* Ganz gross (Knopf, Doppelklick, Alt+Pfeil hoch, an den oberen Rand gezogen, Alt+Umschalt+M)? Wer es wissen will
  * (c.merkgross, eine VM), bekommt es nach jedem davon gesagt. gleichgross: so faengt es an, zurueck geht es wie sonst. */
 export const istgross = c => !!c.max || klebt({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight }, screen.clientWidth, screen.clientHeight, aussehen.luecke) === "oben";
@@ -218,29 +223,37 @@ export function gleichgross(c) {
 	const W = screen.clientWidth, H = screen.clientHeight, w = Math.round(W * 0.6), h = Math.round(H * 0.6);
 	if (W > 99 && H > 99) Object.assign(c, platz("oben", W, H, aussehen.luecke), { vor: { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h } });
 }
+/* Ganz gross und zurueck: der Knopf in der Titelleiste, ein Doppelklick darauf, oder ein Programm in Alpine will es */
+const lage = c => ({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight });
+const setz = (c, r) => { Object.assign(c, r); place(c); raender(); };
+export function gross(c) {
+	if (!schwebt(c)) { c.max = !c.max; arrange(); }
+	else if (c.vor) { const v = c.vor; c.vor = null; setz(c, v); }
+	else { c.vor = lage(c); const g = aussehen.luecke; setz(c, { x: g, y: TITEL + g, w: screen.clientWidth - 2 * g, h: screen.clientHeight - TITEL - 2 * g }); }
+	focus(c);
+	gemerkt(c);
+}
 function raender() {
 	for (const c of clients) {
 		if (!schwebt(c)) { c.fr?.weg(); c.fr = null; continue; }
 		if (!c.fr) {
-			const lage = () => ({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight });
-			const setz = r => { Object.assign(c, r); place(c); raender(); };
-			c.fr = rahmen({ flaeche: () => screen, lage,
+			c.fr = rahmen({ flaeche: () => screen, lage: () => lage(c),
 				start: () => { c.max = false; focus(c); }, vorn: () => focus(c), vorher: () => { const v = c.vor; c.vor = null; return v; },
-				live: (r, art) => { setz(r); if (held && art === "zug") held.w = { c }; },
-				ende: (r, art, rand) => { if (!r) return; const v = lage(); setz(r); if (rand) c.vor = c.vorzug || v; c.vorzug = null; if (art === "zug") gemerkt(c); },
-				gross: () => { if (c.vor) { const v = c.vor; c.vor = null; setz(v); } else { c.vor = lage(); const g = aussehen.luecke; setz({ x: g, y: TITEL + g, w: screen.clientWidth - 2 * g, h: screen.clientHeight - TITEL - 2 * g }); } focus(c); gemerkt(c); },
+				live: (r, art) => { setz(c, r); if (held && art === "zug") held.w = { c }; },
+				ende: (r, art, rand) => { if (!r) return; const v = lage(c); setz(c, r); if (rand) c.vor = c.vorzug || v; c.vorzug = null; if (art === "zug") gemerkt(c); },
+				gross: () => gross(c),
 				klein: () => klein(c),
 				rast: c.oben ? null : () => { c.floating = false; if (!layout()[1]) setlayout(0); arrange(); focus(c); },
 				zu: () => (c.weg || c.kill)(), menue: e => context({ c, title: c.title }, e) }, () => aussehen.luecke);
 			screen.append(c.fr.el);
 		}
-		c.fr.leg({ x: c.el.offsetLeft, y: c.el.offsetTop, w: c.el.offsetWidth, h: c.el.offsetHeight }, { titel: true, aktiv: c === sel, text: c.title, vm: c.vm });
+		c.fr.leg(lage(c), { titel: true, aktiv: c === sel, text: c.title, vm: c.vm });
 		c.fr.el.style.zIndex = c.el.style.zIndex;
 	}
 }
 function restack() {
 	/* schwebende Fenster oben, darin und darunter nach Fokus */
-	stack.forEach((c, i) => c.el.style.zIndex = (c.oben ? 380 : c.max ? 300 : c.floating || !layout()[1] ? 200 : 100) - i);
+	stack.forEach((c, i) => c.el.style.zIndex = (c.oben ? 380 : c.voll ? 340 : c.max ? 300 : c.floating || !layout()[1] ? 200 : 100) - i);
 	raender();
 }
 
@@ -260,6 +273,7 @@ function arrange() {
 		if (c.durchsichtig) resize(c, 0, 0, screen.clientWidth, screen.clientHeight); else place(c);
 	}
 	for (const c of clients) if (visible(c) && c.max) { const t = schwebt(c) ? TITEL : 0; resize(c, 0, t, screen.clientWidth, screen.clientHeight - t); }
+	for (const c of clients) if (visible(c) && c.voll) resize(c, 0, 0, screen.clientWidth, screen.clientHeight);
 	restack();
 	drawbar();
 	for (const c of clients) if (c.on) visible(c) ? c.on(tagset[seltags] & c.tags) : c.off();
@@ -275,6 +289,7 @@ screen.append(leer);
 
 function resize(c, x, y, w, h) {
 	Object.assign(c.el.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+	c.bewegt?.();
 }
 
 function place(c) {
@@ -550,7 +565,7 @@ for (const t of ["keydown", "keyup"]) addEventListener(t, e => {
 	strg = e.key === "Control" ? t === "keydown" : e.ctrlKey;
 	if (e.key?.toLowerCase() !== "w") return;   /* der Buchstabe, nicht die Stelle: so sucht auch der Browser (AZERTY) */
 	if (t === "keydown") return void (wunten = true);
-	if (!wunten && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && sel?.strgw && sel.el.contains(document.activeElement)) strgw(sel);
+	if (!wunten && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && sel?.strgw && darin(sel)) strgw(sel);
 	wunten = false;
 }, true);
 addEventListener("blur", () => strg = wunten = false);
@@ -561,7 +576,7 @@ addEventListener("appinstalled", () => { app = null; delete apps["als-app"]; });
 async function installieren() { const a = app; app = null; delete apps["als-app"]; await a.prompt(); }
 addEventListener("beforeunload", e => {
 	const c = sel;
-	if (!strg || !c?.strgw || !c.el.contains(document.activeElement)) return;
+	if (!strg || !c?.strgw || !darin(c)) return;
 	e.preventDefault();
 	setTimeout(() => {                        /* laeuft nur, wenn man geblieben ist */
 		strgw(c);
@@ -588,7 +603,7 @@ function andocken(pfeil) {
 }
 function killclient() { if (sel && sel.kill) sel.kill(); }
 /* Wie bei dwm: noch ein Terminal, gleich hier daneben */
-function term() { spawn({ vm: "add-shell", "vm-shell": "add-shell" }[sel?.name] || "terminal"); }
+function term() { spawn({ vm: "add-shell", "vm-shell": "add-shell", "vm-fenster": "add-shell" }[sel?.name] || "terminal"); }
 /* Eine Groesse fuer alle Terminals, auch die in Glappa-Linux (ansicht.js reicht sie weiter) */
 export function setfont(d) {
 	font = Math.min(30, Math.max(9, font + d));
@@ -847,7 +862,7 @@ addEventListener("keydown", e => {
 	const unsere = e.altKey && !e.ctrlKey && (/^Digit[1-9]$/.test(e.code) || !e.shiftKey && e.code === "KeyP" || e.shiftKey && e.code === "KeyN" && !!sel?.lay || sel?.lay && !e.shiftKey && (e.code === "KeyB" || /^[+-]$/.test(e.key) || /^Arrow/.test(e.code)));
 	/* An die VM gehen die Tasten nur, wenn man wirklich in ihr ist (sie hat den Fokus). Sonst gehoeren sie der
 	 * Seite, auch wenn die VM zuletzt gewaehlt war: Alt+P soll dann das Menue hier oeffnen, nicht Firefox' eigenes. */
-	const drin = sel?.el.contains(document.activeElement);
+	const drin = sel && darin(sel);
 	if (pc?.c && e.code === "KeyG" && mods(e) === (CTRL | ALT)) { e.preventDefault(); e.stopImmediatePropagation(); return raus(); }
 	if (sel && sel.grab && drin && !(sel.grab !== "alles" && !pc?.c && unsere)) {
 		if (e.code !== "KeyG" || mods(e) !== (CTRL | ALT)) return;
@@ -937,7 +952,7 @@ screen.addEventListener("pointerover", e => {
 	const win = e.target.closest(".win");
 	/* Fokus folgt der Maus nur beim Kacheln. Was schwebt, holt erst ein Klick nach vorn (wie bei Windows), sonst
 	 * springt beim Drueberfahren ein anderes Fenster nach vorn und verdeckt das, in dem man gerade ist. */
-	if (sloppyfocus && layout()[1] && !win?.client.floating && e.pointerType === "mouse" && !e.buttons && !menu && win && win.client !== sel && win.client !== frei) focus(win.client);
+	if (sloppyfocus && !sel?.haelt?.() && layout()[1] && !win?.client.floating && e.pointerType === "mouse" && !e.buttons && !menu && win && win.client !== sel && win.client !== frei) focus(win.client);
 });
 new ResizeObserver(() => arrange()).observe(screen);
 let letzte = 0;

@@ -5,7 +5,7 @@
  * Es nimmt sie nur, solange diese Seite es frisch bestaetigt (hier alle 0,4 s, gilt 3 s) und ihr Tab vorn ist: das Fenster im
  * Vordergrund muss mit document.title anfangen. Hat keine VM den Fokus, ist der Tab hinten oder das Fenster nicht vorn, bekommt
  * der Browser seine Tasten wie immer. Esc 1,5 s gedrueckt halten verlaesst das Vollbild, wie in Chrome. */
-import { sel } from "./wm.js";
+import { darin, sel } from "./wm.js";
 import * as turbo from "./turbo.js";
 
 let ws = null, zuletzt = "", gesagt = 0;
@@ -14,7 +14,7 @@ const unten = new Map();                      /* code -> die VM, die das Druecke
 function art() {
 	if (document.visibilityState !== "visible" || !document.hasFocus()) return "aus";
 	const c = sel;
-	if (!c?.taste || !c.el?.contains(document.activeElement)) return "aus";
+	if (!c?.taste || !darin(c)) return "aus";
 	return document.fullscreenElement ? "voll" : "fenster";
 }
 function sag() {

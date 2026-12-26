@@ -15,7 +15,7 @@
  * Austausch-Ordner, der VGA-Schirm der Desktop, das Netz steckt in netz.js.
  *
  * v86 kann nur 32 Bit. Linux 64 Bit (engine: "qemu") laeuft deshalb in QEMU als WebAssembly,
- * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl. Alpine (sofort da) (engine: "kern")
+ * in einem eigenen Rahmen (qemu/vm64.html): nur Shell, ohne Desktop, ohne ctl. Alpine Linux (engine: "kern")
  * rechnet gar keinen PC nach: Dort ist der Linux-Kern selbst WebAssembly (kern/vm.html, kern/README.md).
  */
 import { TITEL, rahmen, reste, platz, rein, kante, klebt } from "./rahmen.js";
@@ -38,8 +38,8 @@ const systems = {
 	 * weg: steht nicht mehr bei "Neue VM", vorhandene VMs laufen aber weiter. */
 	glappa: { name: "Glappa-Linux (32-Bit)", mem: 256, dwm: true, text: "Klein und flott, in ein paar Sekunden da.", merkmal: ["Desktop"] },
 	wegwerf: { name: "Wegwerf-VM", logo: "bombe", text: "Linux zum Ausprobieren: Tab zu, alles weg. Zum Surfen nimm „Privat surfen“.", merkmal: ["speichert nichts"] },
-	alpine: { name: "Alpine Linux (sofort da)", logo: "alpine", mem: 1024, cpus: 4, engine: "kern", text: "Ein aktuelles 64-Bit-Linux, dessen Kern selbst im Browser läuft. Programme kommen mit apk, auch solche mit Fenster, sogar Firefox und 3D-Spiele. Einfrieren und später genau dort weitermachen geht auch.", merkmal: ["in 1 Sekunde da", "Programmfenster", "Ton und 3D", "ARM64"] },
-	linux64: { name: "Alpine Linux (64-Bit)", logo: "alpine", mem: 512, engine: "qemu", text: "Für Programme, die einen x86-Prozessor brauchen. Das langsamste hier, der erste Start dauert fast eine Minute.", merkmal: ["nur Shell"] },
+	alpine: { name: "Alpine Linux", logo: "alpine", mem: 1024, cpus: 4, engine: "kern", text: "Ein aktuelles 64-Bit-Linux, dessen Kern selbst im Browser läuft. Programme kommen mit apk, auch solche mit Fenster, sogar Firefox und 3D-Spiele. Einfrieren und später genau dort weitermachen geht auch.", merkmal: ["in 1 Sekunde da", "Programmfenster", "Ton und 3D", "ARM64"] },
+	linux64: { name: "Alpine Linux (64-Bit)", logo: "alpine", mem: 512, engine: "qemu", weg: true, text: "Alpine in QEMU, mit einem x86-Prozessor. Neu gibt es nur noch das schnelle Alpine Linux.", merkmal: ["nur Shell"] },
 	ubuntu: { name: "Ubuntu 18.04", mem: 512, weg: true, text: "Ein ganzes Ubuntu mit apt. Es ist das letzte für 32 Bit, neuere laufen im Browser nicht. Einrichten dauert ein paar Minuten.",
 		root: "ubuntu-base/releases/18.04/release/ubuntu-base-18.04.5-base-i386.tar.gz",
 		sha: "63c02ec569ddbbafd293bf1cbef139c601b130055aa0f244033e6bdf71ae8bd5" },
@@ -109,7 +109,7 @@ addEventListener("keydown", e => {
 	if (tastatur() !== war) for (const m of on.values()) tasten(m);
 }, true);
 /* Laeuft die VM schon (oder mit einer anderen Tastatur), stellt ihr X sie jetzt um */
-function tasten(m) { if (m.draht && m.eins && !fern(m.c) && m.kb !== tastatur()) { m.kb = tastatur(); ctl(m, "prog setxkbmap " + m.kb); } }
+function tasten(m) { if (m.welt?.tastatur) return m.welt.tastatur(m.c.kb || tastatur()); if (m.draht && m.eins && !fern(m.c) && m.kb !== tastatur()) { m.kb = tastatur(); ctl(m, "prog setxkbmap " + m.kb); } }
 turbo.frag();                                 /* frueh fragen, ob das Hilfsprogramm da ist: schnelle VMs */
 melde.note = text => status("note", text);
 
@@ -128,7 +128,7 @@ const b64url = s => { let b; while ((b = new TextEncoder().encode(s)).length > 3
 const erstkonto = new Map();                  /* id -> Benutzer fuer Glappa-Linux (64-Bit), bis zu ihrem ersten Start */
 const laden = new Map();                      /* id -> Schnappschuss mit Arbeitsspeicher, mit dem sie beim naechsten Start weitermacht */
 /* Seit Dezember 2026 steht im Namen, wie viele Bit: so weiss man gleich, was die 64 heisst */
-const NEUNAME = { glappa: [/^Glappa-Linux( \d+)?$/, "Glappa-Linux (32-Bit)"], glappa64: [/^Glappa-Linux 64( \d+)?$/, "Glappa-Linux (64-Bit)"], linux64: [/^Linux 64 Bit( \d+)?$/, "Alpine Linux (64-Bit)"] };
+const NEUNAME = { glappa: [/^Glappa-Linux( \d+)?$/, "Glappa-Linux (32-Bit)"], glappa64: [/^Glappa-Linux 64( \d+)?$/, "Glappa-Linux (64-Bit)"], linux64: [/^Linux 64 Bit( \d+)?$/, "Alpine Linux (64-Bit)"], alpine: [/^Alpine Linux \(sofort da\)( \d+)?$/, "Alpine Linux"] };
 const umbenannt = c => { const [alt, neu] = NEUNAME[c.os] || []; return alt?.test(c.name) ? { ...c, name: c.name.replace(alt, neu + "$1") } : c; };
 const stored = () => JSON.parse(localStorage.getItem(LIST) || "[]").map(umbenannt);
 let all = [], curid = localStorage.getItem(LAST);
@@ -198,7 +198,7 @@ function say(m, text) {
 const turbine = c => systems[c.os].engine === "turbo";
 const imrahmen = c => ["qemu", "kern"].includes(systems[c.os].engine);   /* rechnet im Browser in einem eigenen Rahmen */
 const fern = c => c.os === "server";
-const kern = c => systems[c.os]?.engine === "kern";   /* Alpine (sofort da): laesst sich einfrieren, c.eis: so liegt sie da */
+const kern = c => systems[c.os]?.engine === "kern";   /* Alpine Linux: laesst sich einfrieren, c.eis: so liegt sie da */
 const wirt = c => fern(c) ? server : turbo;   /* wo Bild, Draht und Dateien herkommen */
 const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts */
 const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist er zu, geht sie aus */
@@ -209,10 +209,11 @@ const profil = c => lv(c) ? "libvirt" : c.os === "win64" || c.os === "winanalyse
 const ALTWIN = /xp|vista|win(dows)?[ _.-]?(7|8(?!\d)|nt)|(^|\D)200[038](\D|$)/i;
 const state = c => {
 	const m = on.get(c.id), x = m?.mess;
-	if (m) return (m.eis ? T("eingefroren") : T("an")) + (m.home == null ? T(" · nur Shell") : " · Desktop " + (m.home + 1)) + (m.zu ? T(" · Shell zu") : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
+	if (m) return (m.eis ? T("eingefroren") : T("an")) + (m.home != null ? " · Desktop " + (m.home + 1) : m.welt?.zahl?.() ? fensterzahl(m.welt.zahl()) : T(" · nur Shell")) + (m.zu ? T(" · Shell zu") : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
 	if (fern(c)) return T("aus") + (server.jetzt?.an ? T(" (läuft noch)") : "") + T(" · auf dem Server · 🔒");
 	return (c.eis ? T("eingefroren") : T("aus")) + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? T(" (läuft noch)") : lv(c) ? " · libvirt" : turbine(c) ? T(" · auf deinem PC") : T(" · im Browser")) + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
+const fensterzahl = n => n > 1 ? T` · ${n} Fenster` : T(" · 1 Fenster");
 let torfrage = 0;
 /* Fuer die Symbole in der Leiste (symbole.js): die VMs, die laufen, zuerst die, die man gerade ansieht */
 export function laufende() {
@@ -350,7 +351,7 @@ function show(id, quiet) {
 	bau();
 	const m = on.get(id);
 	if (m) setcur(m.c);
-	if (m && m.zu) { m.zu = false; m.term?.write("\x1bc"); ctl(m, "auf"); }   /* Reiter wieder auf: neu anmelden */
+	if (m && m.zu) { m.zu = false; m.term?.write("\x1bc"); if (m.q) { m.shell = true; m.q.wieder(); } else ctl(m, "auf"); }   /* Reiter wieder auf: neu anmelden */
 	win.list.hidden = id !== null;
 	win.sheet.hidden = id !== BLATT;
 	for (const x of on.values()) if (!fast(x)) x.el.hidden = x !== m;
@@ -404,6 +405,7 @@ function card1(c) {
 	const r = make("div", "rechner" + (m ? " an" : ""), b,
 		Object.assign(button("⏻", () => m ? stop(m) : open(c), "power"), { title: m ? T("Ausschalten") : c.eis ? T("Auftauen") : T("Einschalten"), ariaLabel: (m ? T("Ausschalten: ") : c.eis ? T("Auftauen: ") : T("Einschalten: ")) + c.name }),
 		Object.assign(button("⋮", e => popmenu(c.name, menu(c), e), "mehr"), { title: T("Bearbeiten, umbenennen, sichern, löschen …"), ariaLabel: T("Mehr zu ") + c.name }));
+	if (m && kern(c) && !c.fluechtig) r.append(Object.assign(button("❄", () => vereise(m), "frost"), { title: T("Einfrieren: anhalten und speichern. Beim nächsten Einschalten geht es genau dort weiter"), ariaLabel: T("Einfrieren: ") + c.name }));
 	r.dataset.id = c.id;
 	r.oncontextmenu = e => { e.preventDefault(); popmenu(c.name, menu(c), e); };
 	return r;
@@ -512,12 +514,13 @@ cmd("vm-klonen", schnelle(c => klonen(c), true));
  * anteil: Rechenzeit in Prozent, nur v86. Alle v86-VMs rechnen im selben Thread der Seite, mit
  * weniger Rechenzeit laesst eine VM den anderen und der Seite mehr uebrig. */
 /* v86 bleibt mit 2 GB schon im BIOS haengen (getestet), 1,5 GB starten. Wer mehr eingestellt hat, bekommt das Hoechste, was geht. */
-const RAM32 = [128, 256, 512, 1024, 1536], RAM64 = [256, 512, 1024, 1536], RAMKERN = [256, 512, 1024, 1536, 2048, 3072];
+const RAM32 = [128, 256, 512, 1024, 1536], RAM64 = [256, 512, 1024, 1536], RAMKERN = [256, 512, 1024, 1536, 2048, 3072, 4096];
 const ramwahl = os => systems[os].engine === "kern" ? RAMKERN : systems[os].engine ? RAM64 : RAM32;
 const ram = c => Math.min(c.mem || systems[c.os].mem || 256, ramwahl(c.os).at(-1));
 const KANN = "Suspending" in WebAssembly;       /* was der eigene Kern braucht (JSPI): Chrome und Edge 137, Firefox 153, Safari 27 */
-const maxkerne = () => Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-const kerne = c => systems[c.os].engine ? Math.min(c.cpus || 1, maxkerne()) : 1;
+/* QEMU im Browser bringt mit mehr als 4 Kernen nichts mehr, der eigene Kern von Alpine nimmt bis zu 16. Einer bleibt der Seite */
+const maxkerne = os => Math.max(1, Math.min(systems[os]?.engine === "kern" ? 16 : 4, (navigator.hardwareConcurrency || 2) - 1));
+const kerne = c => systems[c.os].engine ? Math.min(c.cpus || 1, maxkerne(c.os)) : 1;
 /* Nach jedem Rechenschub von v86 entsprechend lange Pause. Liest anteil jedes Mal neu, gilt also sofort. */
 function rechenzeit(m) {
 	const g = m.emu?.v86;
@@ -613,7 +616,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 31;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 32;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -1110,10 +1113,10 @@ async function frieren(m) {
 	zahlen(m.c);
 	note(m.eis ? T`„${m.c.name}“ ist eingefroren: sie rechnet nichts mehr, alles bleibt so, wie es ist. Auftauen im Menü ⋮.` : T`„${m.c.name}“ läuft weiter.`);
 }
-/* Alpine (sofort da) einfrieren: Ihr ganzer Speicher kommt neben ihre Platte im Browser (kern/rechner.js), dann ist sie aus. Beim
+/* Alpine Linux einfrieren: Ihr ganzer Speicher kommt neben ihre Platte im Browser (kern/rechner.js), dann ist sie aus. Beim
  * naechsten Einschalten geht es genau dort weiter, auch nach einem Neustart des PCs. */
 async function vereise(m) {
-	const { c } = m, n = m.q?.fensterzahl?.() || 0;
+	const { c } = m, n = m.welt?.zahl?.() || 0;
 	if (!m.ready) return note(T("Dafür muss sie laufen."));
 	if (m.friert || n && !confirm(T`„${c.name}“ einfrieren? Programme mit Fenster (${n}) und alles, was die Grafikkarte benutzt, gehen dabei zu, speichere dort vorher. Alles in der Shell läuft später weiter.`)) return;
 	m.friert = true;
@@ -3003,8 +3006,9 @@ async function edit(c) {
 	if (fern(c)) return editfern(c);
 	if (lv(c)) return editlibvirt(c);
 	if (turbine(c)) return editfast(c);
+	if (kern(c)) return editkern(c);
 	const [bildwahl, bildchen] = c.bild ? [null, null] : logowahl(c);
-	const sys = systems[c.os], q = !!sys.engine, kern = sys.engine === "kern", own = c.os === "eigenes", fluechtig = !!c.fluechtig;
+	const sys = systems[c.os], q = !!sys.engine, own = c.os === "eigenes", fluechtig = !!c.fluechtig;
 	const wahl = (werte, jetzt, text, label) => {
 		const s = Object.assign(document.createElement("select"), { ariaLabel: label });
 		for (const v of werte) s.append(Object.assign(document.createElement("option"), { value: v, textContent: text(v), selected: v === jetzt }));
@@ -3013,10 +3017,10 @@ async function edit(c) {
 	const klein = t => make("small", "", t);
 	const name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") });
 	const mem = wahl(ramwahl(c.os), ram(c), mb, T("Arbeitsspeicher"));
-	const cpus = q && wahl([1, 2, 3, 4].filter(n => n <= maxkerne()), kerne(c), n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne"));
+	const cpus = q && wahl([1, 2, 3, 4].filter(n => n <= maxkerne(c.os)), kerne(c), n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne"));
 	const anteil = !q && wahl([100, 75, 50, 25], c.anteil || 100, p => p + " %", T("Rechenzeit"));
 	if (anteil) anteil.onchange = () => { c.anteil = +anteil.value; keep(c); };   /* gilt sofort */
-	const nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : c.eis ? klein(T(" gilt erst nach einem Neustart, nicht beim Auftauen")) : "";
+	const nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : "";
 	const [platz, dauerhaft] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), navigator.storage?.persisted?.().catch(() => false)]);
 	if (c.mb === undefined && !m && !fluechtig) await size(c);
 	const mac = q ? MAC : m?.emu?.network_adapter?.vm_mac?.some(Boolean) ? [...m.emu.network_adapter.vm_mac].map(b => b.toString(16).padStart(2, "0")).join(":") : "";
@@ -3028,20 +3032,20 @@ async function edit(c) {
 			["Name", name],
 			bildwahl && ["Logo", bildwahl, " ", bildchen],
 			["System", sys.name],
-			["Emulator", kern ? T("keiner: Der Linux-Kern ist selbst WebAssembly (unkernel), nur die ARM-Programme werden übersetzt") : q ? T("QEMU 8.2 für x86_64 als WebAssembly, im eigenen Rahmen") : T("v86 für x86 (32 Bit) als WebAssembly")],
+			["Emulator", q ? T("QEMU 8.2 für x86_64 als WebAssembly, im eigenen Rahmen") : T("v86 für x86 (32 Bit) als WebAssembly")],
 			[T("Zustand"), m ? T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : c.eis ? T("eingefroren") : T("aus")],
 			[T("Kennung"), c.id || T("(die allererste VM)")]),
 		...teil("Hardware",
 			[T("Arbeitsspeicher"), mem, m?.ui?.ram?.textContent && !q ? klein(T(" belegt: ") + m.ui.ram.textContent.replace(/^RAM /, "")) : "", nachher],
 			q ? [T("Prozessoren"), cpus, klein(T` von ${navigator.hardwareConcurrency || "?"} Threads dieses PCs`), nachher]
 				: [T("Prozessor"), T("1 Kern (v86 rechnet mit einem)"), make("br"), T("Rechenzeit "), anteil, klein(T(" gilt sofort. Weniger lässt anderen VMs und der Seite mehr übrig."))],
-			[T("Festplatte"), T`${mb(c.disk)}, belegt ${fluechtig ? "–" : mb(c.mb || 0)}`, klein(own ? T(" (dein Abbild)") : kern ? T(" (ext4, nur was sich vom System unterscheidet)") : q ? " (ext4, vda)" : T(" (deine Dateien, sdb; das System liegt gemeinsam auf sda)"))],
+			[T("Festplatte"), T`${mb(c.disk)}, belegt ${fluechtig ? "–" : mb(c.mb || 0)}`, klein(own ? T(" (dein Abbild)") : q ? " (ext4, vda)" : T(" (deine Dateien, sdb; das System liegt gemeinsam auf sda)"))],
 			[T("Verschlüsselung"), fluechtig ? T("keine, sie liegt nur im Arbeitsspeicher") : c.key ? (c.offen ? T("Passwort gesetzt, verschlüsselt wird beim nächsten Start") : T("mit Passwort (AES-GCM)")) : T("keine")],
-			[T("Bildschirm"), kern ? T("keiner: Fenster von Programmen gehen neben der Shell auf (Wayland)") : q ? T("keiner, nur die Konsole (ttyS0)") : m && m.home != null ? T`Desktop ${m.home + 1} (Alt+${m.home + 1}), 16 MB Grafikspeicher` : T("geht auf dem Desktop auf, auf dem du sie einschaltest")],
+			[T("Bildschirm"), q ? T("keiner, nur die Konsole (ttyS0)") : m && m.home != null ? T`Desktop ${m.home + 1} (Alt+${m.home + 1}), 16 MB Grafikspeicher` : T("geht auf dem Desktop auf, auf dem du sie einschaltest")],
 			own ? [T("CD / Diskette"), T("über das Menü ⋮ einlegen und auswerfen")] : !q && [T("Austausch-Ordner"), T("/mnt/austausch in der VM (Dateien ins Fenster ziehen)")],
 			[T("Tastatur"), kb, klein(belegung ? T(" (sagt der Browser)") : gelernt ? T(" (erkannt an deinen Tasten)") : T(" (geschätzt aus Sprache und Zeitzone, tipp einmal Y oder Z)"))]),
 		...teil(T("Netzwerk"),
-			[T("Karte"), kern ? "kwnet (unkernel)" : q ? "virtio-net (QEMU)" : own ? "NE2000" : "virtio-net"],
+			[T("Karte"), q ? "virtio-net (QEMU)" : own ? "NE2000" : "virtio-net"],
 			[T("Anschluss"), m ? (m.lan ? T("voll: TCP überallhin, über vmnetz.py auf diesem PC") : T("nur HTTP über den Browser")) : T("beim Einschalten: voll, wenn vmnetz.py läuft, sonst nur HTTP")],
 			[T("IP-Adresse"), own ? T("per DHCP, meist 192.168.86.100") : "192.168.86.100/24"],
 			[T("Router und DNS"), "192.168.86.1", klein(T(" (die Webseite spielt ihn)"))],
@@ -3064,6 +3068,123 @@ async function edit(c) {
 	};
 	name.onkeydown = e => { if (e.key === "Enter") speichern(); };
 	sheet(T("BEARBEITEN"), T`„${c.name}“: was in ihr steckt und wo sie liegt.`, box,
+		button(T("Speichern"), speichern), button(T("Zurück"), () => show(m ? c.id : null), "leise"));
+}
+
+/* Bearbeiten fuer Alpine Linux, aufgebaut wie bei den schnellen VMs (editfast): links die Bereiche, rechts was darin steckt. Hier steht
+ * nur, was in ihr wirklich etwas tut. c.hw (kern/rechner.js): { gl, ton, zram, scharf }, nur was von der Vorgabe abweicht. */
+const BEREICHE_KERN = ["Allgemein", "System", "Anzeige", "Massenspeicher", "Audio", "Netzwerk", "Einfrieren", "Speicherort"];
+const TASTATUREN = { de: "Deutsch", "de(nodeadkeys)": "Deutsch (ohne Tottasten)", ch: "Schweiz (Deutsch)", "ch(fr)": "Schweiz (Französisch)", us: "Englisch (USA)", "us(intl)": "Englisch (USA, international)", gb: "Englisch (UK)", "us(dvorak)": "Dvorak", "us(colemak)": "Colemak",
+	fr: "Französisch", be: "Belgisch", ca: "Französisch (Kanada)", nl: "Niederländisch", it: "Italienisch", es: "Spanisch", latam: "Spanisch (Lateinamerika)", pt: "Portugiesisch", br: "Portugiesisch (Brasilien)",
+	se: "Schwedisch", no: "Norwegisch", dk: "Dänisch", fi: "Finnisch", pl: "Polnisch", cz: "Tschechisch", sk: "Slowakisch", hu: "Ungarisch", ro: "Rumänisch", tr: "Türkisch", gr: "Griechisch", ru: "Russisch", ua: "Ukrainisch" };
+async function editkern(c, auf = "Allgemein") {
+	const m = on.get(c.id), sys = systems[c.os], bleibt = !c.fluechtig, STD = { gl: true, ton: true, zram: false, scharf: true }, hw = { ...STD, ...c.hw };
+	if (c.mb === undefined && !m && bleibt) await size(c);
+	const [platz, dauerhaft] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), navigator.storage?.persisted?.().catch(() => false)]);
+	const klein = t => make("small", "", t), nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : c.eis ? klein(T(" gilt erst nach einem Neustart, nicht beim Auftauen")) : "", sofort = klein(T(" gilt sofort"));
+	const teil = (titel, ...zeilen) => [make("h4", "", titel), make("dl", "", ...zeilen.filter(Boolean).flatMap(([k, ...v]) => [make("dt", "", k), make("dd", "", ...v)]))];
+	const wahl = (werte, jetzt, label) => {
+		const s = Object.assign(make("select", ""), { ariaLabel: label });
+		for (const [v, t] of werte) s.append(Object.assign(make("option", "", t), { value: v, selected: String(v) === String(jetzt) }));
+		return s;
+	};
+	const haken = (an, text, tu) => { const b = Object.assign(make("input", ""), { type: "checkbox", checked: an }); b.onchange = () => tu(b.checked); return make("label", "haken", b, " " + text); };
+	const regler = (wert, min, max, schritt, text, label) => {
+		const r = Object.assign(make("input", ""), { type: "range", min, max, step: schritt, value: Math.min(max, Math.max(min, wert)), ariaLabel: label }), o = make("output", "", text(+r.value));
+		r.oninput = () => o.textContent = text(+r.value);
+		return [r, o];
+	};
+	const schalter = (k, text) => haken(hw[k], text, an => hw[k] = an);
+
+	const name = Object.assign(make("input", ""), { value: c.name, maxLength: 30, ariaLabel: T("Name der VM") });
+	const notiz = Object.assign(make("textarea", "notiz"), { value: c.notiz || "", maxLength: 500, rows: 3, placeholder: T("wofür sie da ist, Passwörter nicht"), ariaLabel: T("Beschreibung") });
+	const [bildwahl, bildchen] = c.bild ? [null, null] : logowahl(c);
+	const [mem, memtext] = regler(ram(c), 256, RAMKERN.at(-1), 256, mb, T("Arbeitsspeicher")), viele = maxkerne(c.os);
+	const [cpus, cpustext] = regler(kerne(c), 1, viele, 1, n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne"));
+	const auto = tastatur(), kb = wahl([["", T`von selbst (${T(TASTATUREN[auto] || auto)})`], ...Object.entries(TASTATUREN).map(([k, t]) => [k, T(t)])], c.kb || "", T("Tastatur"));
+	const gross = haken(!!grossmerk(c), T("neue Fenster gleich ganz groß öffnen"), an => m ? grossmerken(m, an) : (c.ganzgross = an, keep(c)));
+	/* Die Platte waechst nur: Das Dateisystem darin zieht beim naechsten Einschalten von selbst nach (unkernel) */
+	const groessen = [8, 16, 32, 64, 128].map(g => g * 1024).filter(g => g > c.disk && (!platz || g < platz.quota / 1048576));
+	const neugross = wahl(groessen.map(g => [g, mb(g)]), groessen[0], T("Neue Größe der Platte"));
+	const vergroessern = button(T("Vergrößern"), () => {
+		if (!confirm(T`Die Platte von „${c.name}“ auf ${mb(+neugross.value)} vergrößern? Verkleinern geht danach nicht mehr.`)) return;
+		c.disk = +neugross.value;
+		keep(c);
+		note(T`Die Platte hat jetzt ${mb(c.disk)}.`);
+		editkern(c, "Massenspeicher");
+	}, "leise");
+	vergroessern.disabled = !!m || !!c.eis;
+	const kabel = haken(!m?.netzaus, m ? T(" gilt sofort") : T(" (geht, wenn sie läuft)"), an => { m.netzaus = !an; bar(); note(an ? T("Kabel steckt wieder.") : T("Kabel gezogen: die VM ist ohne Netz.")); });
+	kabel.firstChild.disabled = !m;
+	const stumm = m?.ton && haken(!m.ton.stumm, T("zu hören"), an => m.ton.stumm = !an), [lanip, ...ports] = (m?.lanline || "").split(" ").filter(Boolean);
+	const bereiche = {
+		Allgemein: teil(T("Allgemein"),
+			["Name", name],
+			bildwahl && ["Logo", bildwahl, " ", bildchen],
+			[T("Beschreibung"), notiz],
+			["System", T`${sys.name} (aarch64), Programme kommen mit apk`],
+			["Emulator", T("keiner: Der Linux-Kern ist selbst WebAssembly (unkernel), nur die ARM-Programme werden übersetzt")],
+			[T("Zustand"), m ? T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : c.eis ? T("eingefroren") : T("aus")],
+			[T("Kennung"), c.id]),
+		System: teil(T("Speicher und Prozessor"),
+			[T("Arbeitsspeicher"), mem, " ", memtext, nachher, make("br"), klein(T("Für Firefox am besten 2 GB. Mehr als 4 GB kann WebAssembly nicht."))],
+			[T("Prozessoren"), cpus, " ", cpustext, klein(T` von ${navigator.hardwareConcurrency || "?"} Threads dieses PCs`), nachher, make("br"), klein(T("Je Kern ein eigener Thread im Browser. Einer bleibt immer für diese Seite."))],
+			[T("Speicher packen"), schalter("zram", T("zusammendrücken, was gerade nicht gebraucht wird (zram)")), nachher, klein(T(" So passt mehr hinein, als sie Arbeitsspeicher hat. Kostet etwas Tempo, sobald er knapp wird."))],
+			[T("Tastatur"), kb, klein(m ? T(" gilt sofort") : ""), make("br"), klein(T("Für Programme mit Fenster. In der Shell gilt immer die des Browsers."))]),
+		Anzeige: teil(T("Anzeige"),
+			[T("Bildschirm"), T("keiner: Jedes Programm bekommt auf dieser Seite sein eigenes Fenster (Wayland, auch X11)")],
+			[T("Offene Fenster"), String(m?.welt?.zahl?.() || 0)],
+			[T("3D-Beschleunigung"), schalter("gl", T("Die Grafikkarte dieses PCs zeichnet mit (OpenGL und Vulkan)")), nachher, klein(T(" Für Spiele, Videos und Firefox. Macht ein Programm damit Ärger, abschalten: Dann zeichnet der Prozessor."))],
+			[T("Neue Fenster"), gross, sofort],
+			devicePixelRatio !== 1 && [T("Schärfe"), schalter("scharf", T`so fein wie dein Monitor (${Math.round(devicePixelRatio * 100)} %)`), nachher, klein(T(" Ohne ist die Schrift gröber, dafür zeichnen Programme schneller."))]),
+		Massenspeicher: teil(T("Massenspeicher"),
+			[T("Festplatte"), bleibt ? T`${mb(c.disk)}, belegt ${mb(m?.disk?.mb || c.mb || 0)}` : T`${mb(c.disk)}, nur für diese Sitzung`, klein(bleibt ? T(" (ext4, nur was sich vom System unterscheidet)") : T(" und ist beim Ausschalten weg")),
+				...(bleibt && groessen.length ? [make("br"), T("vergrößern auf "), neugross, " ", vergroessern, m || c.eis ? klein(T(" geht nur, wenn sie aus ist")) : ""] : [])],
+			bleibt && [T("Verschlüsselung"), c.key ? (c.offen ? T("Passwort gesetzt, verschlüsselt wird beim nächsten Start") : T("mit Passwort (AES-GCM)")) : T("keine"),
+				...(crypto.subtle ? [" ", button(c.key ? T("Passwort ändern …") : T("Mit Passwort verschlüsseln …"), () => passwd(c), "leise")] : [])],
+			bleibt && [T("Sicherung"), button(T("Sichern …"), () => backup(c), "leise"), klein(T(" eine Datei mit allem darin. Zurück geht es unter Neue VM, „Sicherung laden …“"))],
+			[T("Dateien vom PC"), T("ins Fenster ziehen"), klein(T(" (landen in /home/user, heraus mit: runterladen DATEI)")), ...(m && nimmt(m) ? [" ", button(T("Dateien hineingeben …"), () => waehle1(m), "leise")] : [])]),
+		Audio: teil("Audio",
+			[T("Ton"), schalter("ton", T("Soundkarte einbauen")), nachher],
+			stumm && [T("Ausgabe"), stumm, sofort],
+			!stumm && [T("Ausgabe"), T("über diese Seite")]),
+		Netzwerk: teil(T("Netzwerk"),
+			[T("Netzwerkkarte"), "kwnet (unkernel)"],
+			[T("MAC-Adresse"), MAC],
+			[T("Kabel eingesteckt"), kabel],
+			[T("Anschluss"), m ? (m.lan ? T("voll: TCP überallhin, über vmnetz.py auf diesem PC") : T("nur HTTP über den Browser")) : T("beim Einschalten: voll, wenn vmnetz.py läuft, sonst nur HTTP")],
+			[T("IP-Adresse"), "192.168.86.100/24"],
+			[T("Router und DNS"), "192.168.86.1", klein(T(" (die Webseite spielt ihn)"))],
+			lanip && [T("Im lokalen Netz"), lanip, ...(ports.length ? [klein(T(" Ports: ") + ports.map(p => p.replace(":", " → ")).join(", "))] : [])]),
+		Einfrieren: teil(T("Einfrieren"), ...(!bleibt ? [["", T("Diese VM behält nichts, also lässt sie sich auch nicht einfrieren.")]] : [
+			[T("Zustand"), m ? T("läuft") : c.eis ? T("eingefroren: Beim Einschalten geht es genau dort weiter") : T("nicht eingefroren, sie fährt normal hoch"), " ",
+				...(m ? [button(T("❄ Einfrieren"), () => vereise(m), "leise")] : c.eis ? [button(T("Auftauen"), () => open(c), "leise"), " ", button(T("Neu starten statt auftauen"), () => auftauweg(c), "leise")] : [])],
+			[T("Was bleibt"), T("alles in der Shell, auch laufende Programme, auch nach einem Neustart des PCs"), klein(T(" (Programme mit Fenster gehen dabei zu)"))],
+			[T("Platz"), T("so viel, wie sie gerade an Arbeitsspeicher benutzt")]])),
+		Speicherort: teil(T("Speicherort"),
+			[T("Wo"), bleibt ? T("nur im Browser auf diesem Gerät") : T("nirgends, nur im Arbeitsspeicher dieses Tabs")],
+			bleibt && [T("Datenbank"), T`IndexedDB „glappa-vm${c.id && "-" + c.id}“ von ${location.origin}`],
+			bleibt && [T("Ordner"), make("code", "", ordner()), klein(T(" (üblicher Ort, <Profil> ist dein Browser-Profil)"))],
+			platz && [T("Browser insgesamt"), T`${mb(Math.round(platz.usage / 1048576))} von ${mb(Math.round(platz.quota / 1048576))} belegt`, klein(dauerhaft ? T(" (dauerhaft)") : T(" (der Browser darf es bei Platzmangel löschen)"))]),
+	};
+	const seiten = Object.fromEntries(BEREICHE_KERN.map(b => [b, make("div", "bereich", ...bereiche[b])]));
+	const leiste = make("nav", "bereiche", ...BEREICHE_KERN.map(b => Object.assign(button(T(b), () => zeige(b)), { ariaLabel: T(b) })));
+	function zeige(b) {
+		for (const [k, el] of Object.entries(seiten)) el.hidden = k !== b;
+		for (const x of leiste.children) x.classList.toggle("an", x.textContent === T(b));
+	}
+	const speichern = () => {
+		if (!setname(c, name.value)) { zeige("Allgemein"); return name.focus(); }
+		const war = JSON.stringify([ram(c), kerne(c), c.hw || {}]), neu = Object.fromEntries(Object.entries(hw).filter(([k, v]) => v !== STD[k]));
+		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, hw: Object.keys(neu).length ? neu : undefined, notiz: notiz.value.trim() || undefined, kb: kb.value || undefined, ...(bildwahl && { logo: bildwahl.value }) });
+		keep(c);
+		draw();
+		if (m) { tasten(m); note(war === JSON.stringify([ram(c), kerne(c), c.hw || {}]) ? T("Gespeichert.") : T`Gespeichert. Hardware gilt ab dem nächsten Einschalten von „${c.name}“.`); }
+		show(m ? c.id : null);
+	};
+	name.onkeydown = e => { if (e.key === "Enter") speichern(); };
+	zeige(auf);
+	sheet(T("BEARBEITEN"), T`„${c.name}“: was in ihr steckt und wo sie liegt.`, make("div", "vmdaten vbox", leiste, make("div", "seiten", ...Object.values(seiten))),
 		button(T("Speichern"), speichern), button(T("Zurück"), () => show(m ? c.id : null), "leise"));
 }
 
@@ -3385,12 +3506,12 @@ async function startqemu(m, key) {
 	m.term = { focus: () => m.q.fokus(), close() {}, write() {}, resend() {} };
 	const nic = await net64(m);
 	if (on.get(c.id) !== m) return;
-	await m.q.start({ id: c.id, key, ram: c.fluechtig, mem: ram(c), cpus: kerne(c), font: getComputedStyle(m.el).fontFamily,
-		frame: nic && (b => nic.send("net0-send", b)), mac: MAC, name: hostname(c), tz, voll: !!m.lan, spiegel, disk: c.disk, kb: tastatur(), dateien: d => gib(m, d), gib: save,
+	await m.q.start({ id: c.id, key, ram: c.fluechtig, mem: ram(c), cpus: kerne(c), hw: kern ? { ...c.hw } : undefined, font: getComputedStyle(m.el).fontFamily,
+		frame: nic && (b => nic.send("net0-send", b)), mac: MAC, name: hostname(c), tz, voll: !!m.lan, spiegel, disk: c.disk, dateien: d => gib(m, d), gib: save, fenster: port => alpfenster(m, port),
 		ton: () => on.get(c.id) === m && ton(m, { an: rein => m.q.ton(rein), aus: () => m.q.ton(null) }, 0.08),
 		cmdline: ["glappa.name=" + hostname(c), "glappa.time=" + Math.floor(Date.now() / 1000), "glappa.tz=" + tz,
 			"glappa.netz=" + (m.lan ? "voll" : "browser"), "glappa.mirror=" + spiegel].join(" "),
-		zeile: t => t === "zu" ? on.get(c.id) === m && stop(m) : t.startsWith("stat ") && stats(m, t.slice(5)),
+		zeile: t => t === "zu" ? on.get(c.id) === m && shellzu(m) : t === "aus" ? on.get(c.id) === m && stop(m) : t.startsWith("stat ") && stats(m, t.slice(5)),
 		say: text => say(m, text), title: t => { m.title = t || c.name; if (page === c.id) settitle(win, m.title); },
 		/* Tasten mit Alt gehoeren der Fensterverwaltung, auch wenn der Rahmen den Fokus hat */
 		alt: e => !dispatchEvent(new KeyboardEvent("keydown", e)) });
@@ -3400,6 +3521,44 @@ async function startqemu(m, key) {
 	m.isup();
 	leer.fill();
 	if (sel === win && page === c.id) focus(win);
+}
+/* ── Programme mit Fenster in Alpine Linux: Jedes bekommt hier sein eigenes Fenster (kern/fenster.js), auf dem Desktop, auf dem
+ * man gerade ist. Hat man inzwischen woanders zu tun, geht es dort auf, wo die Shell ist, und draengelt sich nicht vor. ── */
+async function alpfenster(m, port) {
+	const { c } = m, da = () => on.get(c.id) === m;
+	m.welt ??= import("./kern/fenster.js").then(({ fensterwelt }) => fensterwelt({
+		m, vm: c, kb: c.kb || tastatur(), scharf: c.hw?.scharf, bilder: m.q.bilder, gross: () => grossmerk(c), merkgross: an => grossmerken(m, an), vorn: () => setcur(c),
+		wohin() {
+			const dabei = sel?.m === m || sel === win && page === c.id || !sel;
+			return dabei || !win?.offen ? { tags: seen(), vorn: dabei } : { tags: win.tags, vorn: false };
+		},
+		neu() { gestartet(m); if (page === null) draw(); },
+		weg(offen) { if (page === null) draw(); if (!offen && m.zu) setTimeout(() => da() && m.zu && !m.welt.zahl() && stop(m), 1500); },
+	})).then(w => { if (!da()) w.zu(); return m.welt = w; });
+	try { (await m.welt).anschluss(port); }
+	catch (e) { console.error(e); m.welt = null; port.postMessage(null); if (da()) note(T("Das Fenster ging nicht auf: ") + e.message); }
+}
+/* exit in der Shell: Sind noch Fenster offen, laeuft sie weiter, bis das letzte zu ist */
+function shellzu(m) {
+	if (!m.welt?.zahl?.()) return stop(m);
+	m.shell = false;
+	m.zu = true;
+	m.el.hidden = true;
+	if (page === m.c.id) show(null, true); else draw();
+	note(T`Die Shell von „${m.c.name}“ ist zu, ihre Fenster laufen weiter. In der VM-Übersicht (Rechtsklick auf den Hintergrund) öffnet ein Klick sie wieder.`);
+}
+/* foot, das Terminal mit Fenster, holt sich beim ersten Mal selbst */
+const FOOT = "[ -x /usr/bin/foot ] || sudo -n apk add -q foot >&2 || exit; ";
+/* Ein Programm darin starten, aus dem Menue (Alt+P) oder das Terminal (Alt+Umschalt+Enter) */
+const gestartet = m => { if (!m.startet) return; clearTimeout(m.startzeit); m.startet = ""; status("desk", ""); };
+async function alpstart(m, name, befehl = name) {
+	gestartet(m);
+	m.startet = name;
+	status("desk", name + T(" startet …"));
+	m.startzeit = setTimeout(gestartet, 60000, m);
+	setcur(m.c);
+	const { code, sagt } = await m.q.starte(befehl).catch(e => ({ code: 1, sagt: e.message }));
+	if (code && m.startet === name && on.get(m.c.id) === m) { gestartet(m); note(T`${name} ging nicht auf. ${sagt || ""}`); }
 }
 /* ── Schnelle VM: echtes QEMU auf dem PC des Besuchers (turbo.js, tools/vmturbo.py) ──
  * Beim ersten Start holt das Hilfsprogramm ihr System, danach startet sie von ihrer Platte (die CD
@@ -4536,7 +4695,7 @@ function einrichten(os, eigen) {
 		} else {
 			const q = !!s.engine;
 			[mem, teile[0]] = wahl(T("Arbeitsspeicher"), ramwahl(os), s.mem || 256, mb);
-			if (q && maxkerne() > 1) [cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: maxkerne() }, (_, k) => k + 1), Math.min(s.cpus || 1, Math.max(1, navigator.hardwareConcurrency >> 1)), n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
+			if (q && maxkerne(os) > 1) [cpus, teile[1]] = wahl(T("Kerne"), Array.from({ length: maxkerne(os) }, (_, k) => k + 1), Math.min(s.cpus || 1, Math.max(1, navigator.hardwareConcurrency >> 1)), n => n + (n > 1 ? T(" Kerne") : T(" Kern")));
 		}
 		geraet.replaceChildren(...teile, make("small", "", pc ? T`Dein PC hat ${i.kerne} Kerne und ${mb(i.ram)}. ${weg.checked ? "" : T("Die Platte belegt nur, was drin ist. ")}Ändern kannst du es später unter „Bearbeiten …“.` : T("Im Browser rechnet sie langsamer. Die Platte fasst 4 GB und belegt nur, was drin ist.")));
 	};
@@ -4945,6 +5104,7 @@ apps["add-shell"] = () => {
 	const c = cur(), m = live();
 	if (!c) return show(null);
 	if (m?.kann && m.ready) return apps["terminal"]();
+	if (m?.ready && kern(c)) return alpstart(m, "foot", FOOT + "exec foot");
 	if (c.os === "eigenes" || systems[c.os].engine || !m) return open(c);   /* die erste Shell ist der Reiter in der Uebersicht */
 	return addshell(m);
 };
@@ -4977,15 +5137,73 @@ function wire(m) {
 	});
 }
 
-/* v86 streicht Content-Length aus den Antworten, apt haelt sie dann fuer leer.
- * Also die Antwort ganz holen und die Laenge wieder dazuschreiben. */
+/* Eine Datei fuer die VM holen, auch ueber eine wacklige Leitung: Bricht sie ab oder kommt 15 s nichts, geht es an derselben Stelle
+ * weiter (Range), hoechstens fuenfmal ohne Fortschritt. apk und apt versuchen es selbst kein zweites Mal: Ein einziges Paket, das so
+ * fehlte, und Firefox startete nicht. Von Anfang an nichts: Beim Paketspiegel dieser Seite lohnt Warten, bei fremden Adressen
+ * heisst es meist, dass sie der Browser nicht laesst, dann wirft es gleich, und v86 meldet der VM den Fehler. */
+async function holfest(url, opts) {
+	const get = !opts.method || /^get$/i.test(opts.method), kopf = new Headers(opts.headers), hier = new URL(url, location).host === location.host;
+	let da = 0, versuch = 0, stopp, uhr;
+	const geduld = () => get && versuch < (da || hier ? 5 : 0);
+	const wach = () => { clearTimeout(uhr); if (get) uhr = setTimeout(() => stopp.abort(), 15000); }, ruhe = () => clearTimeout(uhr);
+	const pause = () => new Promise(r => setTimeout(r, 300 * 2 ** versuch));
+	const frag = async () => {
+		for (;; versuch++) try {
+			stopp = new AbortController();
+			wach();
+			const h = new Headers(kopf);
+			if (da) h.set("range", `bytes=${da}-`);
+			/* Ohne Cookies und Herkunft, und nichts davon im Cache des Browsers */
+			const r = await fetch(url, { ...opts, headers: h, signal: stopp.signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+			if (geduld() && (r.status === 429 || r.status >= 500) || da && r.status !== 206) throw new Error("HTTP " + r.status);
+			return r;
+		} catch (e) {
+			ruhe();
+			if (!geduld()) throw e;
+			await pause();
+		}
+	};
+	const r = await frag(), n = +r.headers.get("content-length");
+	let leser = r.body?.getReader();
+	/* Laenge unbekannt (gepackt oder am Stueck) oder nichts Ganzes: erst alles holen, dann weitergeben, abgerissen von vorn */
+	if (!get || r.status !== 200 || !n || !leser || r.headers.get("content-encoding") || kopf.has("range")) for (;;) try {
+		const teile = [];
+		for (let x; leser && !(x = await leser.read()).done;) { teile.push(x.value); wach(); }
+		ruhe();
+		return { r, b: await new Blob(teile).arrayBuffer() };
+	} catch (e) {
+		ruhe();
+		if (!get || ++versuch >= 5) throw e;
+		await pause();
+		leser = (await frag()).body?.getReader();
+	}
+	return { r, n, body: new ReadableStream({
+		async pull(raus) {
+			for (;;) try {
+				wach();
+				const { value, done } = await leser.read();
+				ruhe();
+				if (value) { da += value.length; versuch = 0; raus.enqueue(value); }
+				if (da >= n) return raus.close();
+				if (done) throw new Error("abgerissen");
+				return;
+			} catch {
+				ruhe();
+				if (++versuch > 5) return raus.close();   /* zu kurz, das merkt das Programm in der VM */
+				await pause();
+				try { leser = (await frag()).body.getReader(); } catch { return raus.close(); }
+			}
+		},
+		cancel() { ruhe(); stopp.abort(); },
+	}) };
+}
+/* v86 streicht Content-Length aus den Antworten, apt haelt sie dann fuer leer. Also die Laenge wieder dazuschreiben. */
 function fixnet(net) {
 	const head = net.form_response_head.bind(net);
 	net.fetch = async (url, opts) => {
-		/* Ohne Cookies und Herkunft, und nichts davon im Cache des Browsers */
-		const r = await fetch(url, { ...opts, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" }), b = await r.arrayBuffer(), h = new Headers(r.headers);
-		h.set("x-length", b.byteLength);
-		return { status: r.status, statusText: r.statusText, headers: h, redirected: r.redirected, url: r.url, arrayBuffer: async () => b };
+		const { r, n, b, body } = await holfest(url, opts), h = new Headers(r.headers);
+		h.set("x-length", n ?? b.byteLength);
+		return { status: r.status, statusText: r.statusText, headers: h, redirected: r.redirected, url: r.url, body, arrayBuffer: async () => b };
 	};
 	net.form_response_head = (code, text, h) =>
 		new TextEncoder().encode(new TextDecoder().decode(head(code, text, h)).replace("\r\nx-length:", "\r\ncontent-length:"));
@@ -5073,8 +5291,7 @@ function infobar(m) {
 		down: cell("ab", T("Netz: empfangen"), "↓ –"), up: cell("auf", T("Netz: gesendet"), "↑ –"), time: cell("zeit", T("Läuft seit"), "◷ –"),
 		disk: cell("platte", T("Platte: belegt"), "/: –"), graph: Object.assign(document.createElement("canvas"), { width: 64, height: 14 }) };
 	u.host.append(logo(m.c), make("b", "", "user@" + hostname(m.c)));
-	const eis = kern(m.c) && !m.c.fluechtig && Object.assign(button(T("❄ Einfrieren"), () => vereise(m), "frost"), { title: T("Anhalten und speichern. Beim nächsten Einschalten geht es genau dort weiter") });
-	m.info.replaceChildren(u.host, Object.assign(make("span", "cpu", "CPU", u.cpu, u.graph), { title: T("Prozessor, die letzte Minute") }), u.ram, u.down, u.up, u.time, u.disk, ...(eis ? [eis] : []));
+	m.info.replaceChildren(u.host, Object.assign(make("span", "cpu", "CPU", u.cpu, u.graph), { title: T("Prozessor, die letzte Minute") }), u.ram, u.down, u.up, u.time, u.disk);
 	/* Zu schmal fuer alles? Dann schieben: Mausrad, Ziehen mit der Maus, Wischen. Die Raender zeigen, wo noch etwas kommt. */
 	const el = m.info, more = () => el.scrollWidth > el.clientWidth + 1;
 	u.edge = () => { el.classList.toggle("links", el.scrollLeft > 1); el.classList.toggle("rechts", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
@@ -5195,6 +5412,8 @@ async function halt(m) {
 	m.draht?.zu();
 	if (m.desk) { unmanage(m.desk); m.desk.el.remove(); }
 	m.shells.forEach(s => s.end());
+	gestartet(m);
+	m.welt?.zu?.();
 	if (m.q || m.rfb !== undefined) m.el.hidden = true; else m.el.remove();   /* QEMU schreibt erst noch die Platte fertig */
 	beschrifte();
 	if (c.fluechtig) forget(c);
@@ -5536,6 +5755,7 @@ const LISTE = String.raw`printf "pfade %s\nfenster %s\n" "$( (dmenu_path 2>/dev/
 const GUI = new Set(["tor-browser", "web", "firefox", "firefox-esr", "anonym", "terminal", "st", "xterm", "foto", "dmenu_run"]);
 const lies = (m, text) => { for (const z of text.split("\n")) { const [art, ...l] = z.split(" "); if (art === "pfade" || art === "fenster") m[art] = l.filter(OK); } };
 async function pfade(m) {
+	if (m.q) return m.q.liste(LISTE).then(t => { lies(m, t); m.pfade = [...new Set(["foot", ...m.pfade || []])]; }, () => {});
 	if (!m.emu) return ctl(m, `prog sh -c '${LISTE} > /run/glappa/raus'`);
 	/* Der Austausch-Ordner ist fuer alle beschreibbar; sonst doas (sudo gibt es in der 32-Bit nicht) */
 	await ctl(m, `run sh -c '${LISTE} > /tmp/.pfade'; cp /tmp/.pfade /mnt/austausch/.pfade 2>/dev/null || doas cp /tmp/.pfade /mnt/austausch/.pfade`, "done");
@@ -5550,12 +5770,15 @@ const vm64 = () => waehle([...on.values()].filter(m => m.kann && m.ready && m.ei
 const vm32 = () => waehle([...on.values()].filter(m => m.emu && m.ready && ours(m)));
 /* Neu installiert? Ist eine Liste aelter als 30 s, fragt das Menue nebenbei nochmal */
 const frisch = m => { if (m && Date.now() - (m.pfadezeit || 0) > 30000) { m.pfadezeit = Date.now(); pfade(m); } return m?.pfade || []; };
-programme.liste = () => [...new Set([...frisch(vm64()), ...frisch(vm32())])];
+const vmkern = () => { const l = [...on.values()].filter(m => m.q && m.ready && kern(m.c)); return l.find(m => m.c.id === curid) || l[0]; };
+programme.liste = () => [...new Set([...frisch(vm64()), ...frisch(vm32()), ...frisch(vmkern())])];
 programme.start = befehl => {
-	const a = vm64(), b = vm32(), name = befehl.split(" ")[0], m = a?.pfade?.includes(name) ? a : b || a;   /* hat die 64-Bit es nicht: die 32-Bit */
+	const a = vm64(), b = vm32(), k = vmkern(), name = befehl.split(" ")[0], hat = m => m?.pfade?.includes(name);
+	const m = hat(k) && (k.c.id === curid || !hat(a) && !hat(b)) ? k : hat(a) ? a : b || a || k;   /* hat die 64-Bit es nicht: die 32-Bit */
 	if (!m) return hinweis(T`„${befehl}“ gibt es hier nicht, und es ist keine VM an, in der es laufen könnte.`, [T("VM-Übersicht"), () => spawn("vm-übersicht")]);
 	if (!/^[\w.+\- \/=:,]{1,200}$/.test(befehl)) return hinweis(T("Das lässt sich so nicht starten: nur Buchstaben, Ziffern und . + - / = : , im Befehl."));
 	const fenster = GUI.has(name) || m.fenster?.includes(name);
+	if (m === k) return alpstart(k, name, name === "foot" ? FOOT + "exec " + befehl : fenster ? "exec " + befehl : `f=$(command -v ${name}) && grep -qE "${XBIB}" "$f" && exec ${befehl}; ${FOOT}exec foot -T ${name} sh -c "${befehl}; exec sh -l"`);
 	prog(m, name, fenster ? befehl : starte(m, befehl, name), Math.log2(seen() & -seen()));
 };
 /* Alt+Umschalt+Enter auf einem Desktop: ein Terminal aus der VM, die dort zu sehen ist. Ist keine an, sagt es
@@ -5563,6 +5786,8 @@ programme.start = befehl => {
 apps["terminal"] = () => {
 	const i = Math.log2(seen() & -seen()), vms = [...on.values()].filter(ours);
 	const m = vms.find(m => m.desk.tags & 1 << i) || lead();
+	const k = vmkern();
+	if (k && (!m || k.c.id === curid && !(m.desk.tags & 1 << i))) return alpstart(k, "foot", FOOT + "exec foot");
 	if (m) return prog(m, "Terminal", m.kann ? "terminal" : "st", i);
 	if (![...on.values()].some(m => !kiosk(m.c))) return hinweis(T("Kein Terminal: Es ist keine VM an, und ein Terminal läuft immer in einer VM."), [T("VM-Übersicht"), () => spawn("vm-übersicht")]);
 	return apps["add-shell"]();
@@ -5606,7 +5831,7 @@ async function push(m, name, bytes) {
 	}
 	enter(m, "ls -l " + quote(name));
 }
-/* Nimmt diese VM Dateien an? Im Browser Glappa-Linux (32-Bit) und Alpine (sofort da), auf dem PC alle ausser "Privat surfen". */
+/* Nimmt diese VM Dateien an? Im Browser Glappa-Linux (32-Bit) und Alpine Linux, auf dem PC alle ausser "Privat surfen". */
 const nimmt = m => m.ready && !lv(m.c) && (m.rfb ? !privat(m.c) : m.q ? !!m.q.nimm : m.emu && m.os !== "eigenes");
 async function gib(m, files) {
 	files = [...files];

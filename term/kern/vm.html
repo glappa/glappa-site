@@ -7,30 +7,14 @@
   <link rel="stylesheet" href="../../xterm/xterm.css">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a0a; }
-    body { position: relative; display: flex; }
-    #t { box-sizing: border-box; flex: 1 1 0; min-width: 0; min-height: 0; padding: 4px 0 4px 6px; }
+    #t { box-sizing: border-box; height: 100%; padding: 4px 0 4px 6px; }
     #t .xterm-viewport { scrollbar-width: thin; scrollbar-color: rgba(0, 255, 0, 0.35) transparent; }
-    /* Fenster von Programmen: rechts neben der Shell, auf schmalen Schirmen darueber. Ohne Fenster gehoert der Platz
-     * der Shell. Unsichtbar behaelt #f seine Groesse: Programme fragen danach, bevor sie ihr Fenster aufmachen. */
-    #griff { display: none; }
-    #f { position: absolute; visibility: hidden; top: 0; right: 0; width: var(--teil, 62%); height: 100%; overflow: hidden; background: #101418; }
-    .fenster #f { position: relative; visibility: visible; flex: none; }
-    .fenster #griff { display: block; flex: 0 0 6px; cursor: col-resize; background: #1c1c1c; touch-action: none; }
-    .fenster #griff:hover, .fenster #griff.zieht { background: #00ff00; }
-    .zieht-gerade #f, .zieht-gerade #t { pointer-events: none; }
-    @media (max-width: 760px) {
-      body.fenster { flex-direction: column-reverse; }
-      .fenster #griff { cursor: row-resize; }
-      #f { width: 100%; height: var(--teil, 62%); }
-    }
     #her { position: fixed; inset: 0; display: none; place-content: center; background: rgba(0, 0, 0, 0.7); color: #00ff00; font: 16px monospace; border: 2px dashed #00ff00; pointer-events: none; }
     .drueber #her { display: grid; }
   </style>
 </head>
 <body>
   <div id="t"></div>
-  <div id="griff"></div>
-  <div id="f"></div>
   <div id="her"></div>
   <script src="../../xterm/xterm.js"></script>
   <script src="../../xterm/addon-fit.js"></script>

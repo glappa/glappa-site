@@ -72,7 +72,9 @@ const ton = {
 		sende({ a: "ton", b }, [b.buffer]);
 	},
 };
+/* o.hw: { gl (3D, sonst zeichnet alles der Prozessor), ton, zram (packt Speicher zusammen, wenn er knapp wird) } */
 async function an(o) {
+	const hw = o.hw || {};
 	groesse = { cols: o.cols, rows: o.rows };
 	const t0 = performance.now(), dateien = Promise.all([hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.txt")), hole(hier("pakete/glappa.rsa.pub"))]);
 	dateien.catch(() => {});
@@ -92,7 +94,7 @@ async function an(o) {
 	disk.show();
 	const netz = o.netz && { mac: Uint8Array.from(o.mac.split(":"), x => parseInt(x, 16)), attach(k) { kern = k; }, send(b) { const c = b.slice(); sende({ a: "netz", b: c }, [c.buffer]); } };
 	const alpine = abbild(system, await kennung(system)), kernel = mehr => createKernel({
-		kernel: modul, distro: alpine, disks: [laufwerk(disk)], memoryMiB: o.mem, cpus, shm: true, sound: ton, gl: true, gpu: true, vk: true, ...(netz && { net: netz }),
+		kernel: modul, distro: alpine, disks: [laufwerk(disk)], memoryMiB: o.mem, cpus, shm: true, sound: hw.ton !== false && ton, ...(hw.gl !== false && { gl: true, gpu: true, vk: true }), ...(hw.zram && { zram: Math.min(1000, o.mem >> 1) }), ...(netz && { net: netz }),
 		cmdline: "console=hvc0 rdinit=/init quiet kw.wayland=1",
 		commands: { runterladen: herunter },
 		log: s => console.debug("kern:", s), onDiskError: (i, e) => text(`\r\n\x1b[91m${t("Platte:")} ${e?.message || e}\x1b[0m\r\n`), ...mehr,
@@ -103,7 +105,7 @@ async function an(o) {
 		text(`\x1b[93m${t("Der eingefrorene Stand passt nicht mehr, darum startet sie neu. Deine Dateien sind da.")}\x1b[0m\r\n`);
 	}
 	if (!eis) { await disk.eisweg(); vm = await kernel({}); }
-	vm.exited.then(ende => { if (!stoppt && !friert) { text(`\r\n${ende.kind}\r\n`); sende({ a: "zeile", t: "zu" }); } });
+	vm.exited.then(ende => { if (!stoppt && !friert) { text(`\r\n${ende.kind}\r\n`); sende({ a: "zeile", t: "aus" }); } });
 	fensterhorchen();
 	/* Name, Zeitzone, Pakete, Aussehen: jedes Mal frisch, damit Neues auch in alten VMs ankommt */
 	const umgebung = { G_NAME: o.name, G_TZ: o.tz, G_VOLL: o.voll ? "1" : "", G_SPIEGEL: o.spiegel || "", G_NETZ: netz ? "1" : "", G_SPRACHE: self.name, G_SCHLUESSEL: new TextDecoder().decode(schluessel) };
@@ -120,14 +122,18 @@ async function an(o) {
 		await vm.exec("killall", ["-q", "-9", "Xwayland", "xwayland-satellite"], { user: "root" }).catch(() => {});
 	} else await einrichtung();
 	const alt = !!shell;
-	shell ||= await vm.spawn(undefined, undefined, { ...groesse, env: { GLAPPA_ERST: alt ? "" : "1" }, detachable: true });
-	ausgeben(shell.output);
 	if (alt) { shell.resize(groesse.cols, groesse.rows); einrichtung().catch(e => console.warn("gast.txt:", e.message)); }
-	for (const s of vorher.splice(0)) shell.write(s);
-	shell.ended.catch(() => {}).then(() => { if (!friert) sende({ a: "zeile", t: "zu" }); });
+	await neueshell(shell, "1");
 	console.info(alt ? "Aufgetaut nach" : "Bereit nach", Math.round(performance.now() - t0), "ms,", vm.stats().cpus, "Kern(e)");
 	sende({ a: "da" });
 	werte();
+}
+/* Die Shell im Terminal. Ist sie zu, laeuft die VM weiter, solange noch Fenster offen sind (term/vm.js), und "wieder" macht eine neue */
+async function neueshell(alte, erst = "") {
+	const s = shell = alte || await vm.spawn(undefined, undefined, { ...groesse, env: { GLAPPA_ERST: erst }, detachable: true });
+	ausgeben(s.output);
+	for (const t of vorher.splice(0)) s.write(t);
+	s.ended.catch(() => {}).then(() => { if (shell === s) shell = null; if (!friert && !stoppt) sende({ a: "zeile", t: "zu" }); });
 }
 /* ── Einfrieren: Der Kern haelt an, sein ganzer Speicher kommt neben die Platte (platte.js), dazu, was im Terminal steht.
  * Geht etwas schief, laeuft die VM einfach weiter. ── */
@@ -197,7 +203,7 @@ async function herunter(c) {
 	}
 }
 
-/* ── Programme mit Fenster: jede Verbindung des Relais wird ein Anschluss zum Rahmen ── */
+/* ── Programme mit Fenster: jede Verbindung des Relais wird ein Anschluss, die Seite macht Fenster daraus (fenster.js) ── */
 async function fensterhorchen() {
 	for await (const c of vm.vsock.listen(1023)) {
 		const { port1, port2 } = new MessageChannel(), w = c.writable.getWriter();
@@ -225,8 +231,21 @@ async function aus() {
 	return mb;
 }
 
+/* Ein Programm starten, wie aus der Shell heraus (sh -l: mit allem, was dort gilt). Gibt, was schiefging, wenn es gleich endet */
+async function starte({ befehl }) {
+	const p = await vm.spawn("sh", ["-lc", befehl], { pty: false, cwd: "/home/user" }), de = new TextDecoder();
+	let sagt = "", geht;
+	p.stdout.cancel();
+	const ende = (async () => { for await (const b of p.stderr) if (sagt.length < 4000) sagt += de.decode(b, { stream: true }); })().catch(() => {}).then(() => p.ended).then(e => geht = e, () => {});
+	await Promise.race([ende, new Promise(r => setTimeout(r, 90000))]);
+	return geht ? { code: geht.exitCode ?? geht.code ?? 0, sagt: sagt.trim().split("\n").pop().slice(0, 200) } : {};
+}
+
 const tu = {
 	stop: aus,
+	starte,
+	wieder: () => shell || neueshell(),
+	liste: async ({ befehl }) => (await vm.exec("sh", ["-c", befehl])).stdout,
 	einfrieren,
 	sichere: async () => { await vm.exec("sync", [], { user: "root" }); await disk.flush(); },
 	datei: async ({ name, b }) => { const r = await vm.exec("sh", ["-c", "cat > \"$1\"", "sh", "/home/user/" + name.replace(/[/\0]/g, "_")], { input: new Uint8Array(b) }); if (r.exitCode) throw new Error(r.stderr.trim()); },
@@ -243,6 +262,6 @@ onmessage = async ({ data: d }) => {
 	if (d.a === "netz") return kern?.receiveFrame(d.b);
 	if (d.a === "antwort") return frage?.(d.wert);
 	if (d.a === "bildzu") { bilder.get(d.id)?.close(); return bilder.delete(d.id); }
-	try { const wert = await tu[d.a](d); sende({ a: "antwort", nr: d.nr, wert }, Array.isArray(wert) ? wert.map(b => b.buffer) : wert instanceof ImageBitmap ? [wert] : []); }
+	try { let wert = await tu[d.a](d); if (d.a === "wieder") wert = null; sende({ a: "antwort", nr: d.nr, wert }, Array.isArray(wert) ? wert.map(b => b.buffer) : wert instanceof ImageBitmap ? [wert] : []); }
 	catch (e) { sende({ a: "antwort", nr: d.nr, fehler: e?.message || String(e) }); }
 };

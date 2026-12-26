@@ -198,6 +198,12 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .win { font-size: var(--font); position: absolute; box-sizing: border-box; overflow: hidden; background: var(--flaeche); border: max(1px, var(--dicke, 1px) + 1px) solid var(--g5); border-radius: var(--ecken, 0); opacity: var(--deck, 1); }
 .win.sel { border-color: var(--neon-pink); }
 #wm:not(.ohneleuchten) :is(.win.sel:not(.frei), .win.sel .fr.an, #screen > .fr.an) { box-shadow: 0 0 16px color-mix(in srgb, var(--neon-pink) 65%, transparent); }
+/* Programme mit Fenster aus Alpine (kern/fenster.js): Den Inhalt zeichnet wland. Klappt ein Menue auf, darf es ueber den Rand hinaus.
+ * .wlwelt liegt unsichtbar ueber allem: Mauszeiger und Symbole beim Ziehen, und das Feld, das die Tasten annimmt */
+.win.wlf { background: #000; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.win.wlf.auf { overflow: visible; }
+.win.voll { border: 0; border-radius: 0; box-shadow: none !important; }
+.wlwelt { position: absolute; inset: 0; z-index: 390; pointer-events: none; }
 .win .xterm { height: 100%; padding: 4px 0 4px 6px; }
 .win .xterm-viewport { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--neon-green) 35%, transparent) transparent; }
 /* VGA-Schirm der VM. Den Mauszeiger zeigt der Browser, sonst hinkt er der Hand hinterher.
@@ -354,10 +360,11 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .regal .oeffnen b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; letter-spacing: -0.02em; }
 .regal .oeffnen small { font-size: 12px; line-height: 1.3; color: var(--matt); }
 .rechner.neu .oeffnen { border-style: dashed; }
-.rechner .power, .rechner .mehr { position: absolute; top: 5px; width: 28px; height: 28px; padding: 0; font: 16px/26px monospace; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); border-radius: 3px; cursor: pointer; }
+.rechner .power, .rechner .mehr, .rechner .frost { position: absolute; top: 5px; width: 28px; height: 28px; padding: 0; font: 16px/26px monospace; color: var(--neon-green); background: var(--grund); border: 1px solid var(--g5); border-radius: 3px; cursor: pointer; }
 .rechner .power { left: 5px; }
+.rechner .frost { left: 38px; color: var(--neon-cyan); }
 .rechner .mehr { right: 5px; }
-.rechner .power:hover, .rechner .mehr:hover, .rechner .power:focus-visible, .rechner .mehr:focus-visible { border-color: var(--neon-green); outline: 0; }
+.rechner .power:hover, .rechner .mehr:hover, .rechner .power:focus-visible, .rechner .mehr:focus-visible, .rechner .frost:hover, .rechner .frost:focus-visible { border-color: var(--neon-green); outline: 0; }
 .rechner.an .power { color: #000; background: var(--neon-green); }
 /* klein: die ausgeschalteten VMs auf einem leeren Desktop */
 .regal.klein { flex: 0 0 100%; gap: 10px; }
@@ -520,8 +527,6 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .info .host b { overflow: hidden; text-overflow: ellipsis; font-weight: normal; }
 .info .logo { --s: 14px; }
 .info b { font-weight: normal; }
-.info .frost { flex: none; margin: 0 4px 0 auto; padding: 0 10px; font: inherit; color: var(--neon-cyan); background: none; border: 0; cursor: pointer; }
-.info .frost:hover, .info .frost:focus-visible { color: #000; background: var(--neon-cyan); }
 .maschine.friert .qemu { opacity: 0.45; pointer-events: none; transition: opacity 0.2s; }
 .info canvas { width: 64px; height: 14px; border: 1px solid var(--g5); background: var(--g1); image-rendering: pixelated; }
 .info .ram { min-width: 22ch; }
