@@ -137,6 +137,7 @@ export class UserDisk extends Disk {
 			/* Nur nachsehen, ob schon etwas da ist. Alle Bloecke zu zaehlen dauert bei 600 MB eine Sekunde (zaehle) */
 			d.count = (await done(d.store().getAllKeys(null, 1))).length;
 			d.ungezaehlt = d.count > 0;
+			d.eis = !!await done(d.store("readonly", "cd").count("eis"));
 		} catch (e) { d.db = null; d.count = 0; d.ram = new Map(); }
 		return d;
 	}
@@ -157,12 +158,16 @@ export class UserDisk extends Disk {
 	/* [[Nummer, Block], …] in EINER Transaktion. Leere Bloecke fehlen einfach. */
 	async write(blocks) {
 		const put = await Promise.all(Array.from(blocks, async ([i, v]) => [i, v.some(x => x) && await this.seal(i, v)]));
-		const s = this.store("readwrite");
+		/* Ein eingefrorener Stand passt nur zu genau dieser Platte: Er geht mit dem ersten Schreiben, in derselben Transaktion */
+		const x = this.db.transaction(this.eis ? ["disk", "cd"] : "disk", "readwrite"), s = x.objectStore("disk");
+		if (this.eis) x.objectStore("cd").delete("eis");
 		for (const [i, v] of put) if (v) s.put(v, i); else s.delete(i);
-		await done(s.transaction);
+		await done(x);
+		this.eis = false;
 	}
 	/* Was noch offen liegt, nachtraeglich verschluesseln. Darf abbrechen, der Rest kommt beim naechsten Start. */
 	async sealall(show) {
+		await this.eisweg();                  /* war noch ohne Passwort */
 		const ks = await done(this.store().getAllKeys());
 		for (let n = 0; n < ks.length; n += 512) {
 			show(n / ks.length);
@@ -170,6 +175,45 @@ export class UserDisk extends Disk {
 			await this.write(part.map((k, j) => [k, vs[j]]).filter(([, v]) => v.length === BS));
 		}
 	}
+	/* ── Eingefroren (kern/rechner.js): der Speicher der VM, gepackt, in Stuecken, mit Passwort verschluesselt wie die Bloecke.
+	 * Liegt neben der Platte und gilt, bis sich auf ihr etwas aendert. ── */
+	async eisrein(strom) {
+		const teile = [], r = strom.pipeThrough(new CompressionStream("gzip")).getReader();
+		let n = 0, menge = [], voll = 0;
+		const weg = async () => {
+			if (!voll) return;
+			let b = new Uint8Array(await new Blob(menge).arrayBuffer());
+			menge = []; voll = 0;
+			if (this.key) {
+				const iv = crypto.getRandomValues(new Uint8Array(12)), z = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new Uint32Array([0xE15, teile.length]) }, this.key, b));
+				b = new Uint8Array(12 + z.length);
+				b.set(iv);
+				b.set(z, 12);
+			}
+			n += b.length;
+			teile.push(b);
+		};
+		for (let e; !(e = await r.read()).done;) { menge.push(e.value); if ((voll += e.value.length) >= 4 << 20) await weg(); }
+		await weg();
+		const x = this.db.transaction("cd", "readwrite", { durability: "strict" });   /* erst fertig, wenn es wirklich liegt: danach ist der PC vielleicht aus */
+		x.objectStore("cd").put({ zu: !!this.key, teile }, "eis");
+		await done(x);
+		this.eis = true;
+		return n;
+	}
+	async eisraus() {
+		const e = this.eis && await done(this.store("readonly", "cd").get("eis"));
+		if (!e) return null;
+		let i = 0;
+		const roh = new ReadableStream({ pull: async to => {
+			if (i === e.teile.length) return to.close();
+			const b = e.teile[i];
+			to.enqueue(e.zu ? new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12), additionalData: new Uint32Array([0xE15, i]) }, this.key, b.subarray(12))) : b);
+			e.teile[i++] = null;
+		} });
+		return new Uint8Array(await new Response(roh.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+	}
+	async eisweg() { if (this.eis) await done(this.store("readwrite", "cd").delete("eis")); this.eis = false; }
 	async get(at, len, fn) {
 		const a = Math.floor(at / BS), b = Math.ceil((at + len) / BS);
 		const out = new Uint8Array((b - a) * BS);

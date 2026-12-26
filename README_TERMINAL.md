@@ -112,8 +112,9 @@ beim Ausschalten**, Passwort fuer die Platte, Arbeitsspeicher, Kerne, Plattengro
 - **Wegwerf-VM**: dasselbe, aber die Platte liegt nur im Arbeitsspeicher. Ausschalten, alles weg.
 - **Alpine Linux (sofort da)**: aarch64, nach einer Sekunde an der Shell. Hier rechnet niemand einen PC nach: Der Linux-Kern
   selbst ist WebAssembly ([unkernel](https://github.com/pithings/unkernel), GPL-2.0, `term/kern/`). Programme mit Fenster
-  gehen neben der Shell auf (Wayland), sogar Firefox. Platte, Passwort, Sicherung und Netz sind dieselben wie bei den
-  anderen VMs. Braucht Chrome oder Edge ab 137, Firefox ab 153 oder Safari ab 27. Alles Weitere samt Messwerten:
+  gehen neben der Shell auf (Wayland, seit Dezember 2026 auch X11), sogar Firefox, mit Ton und mit der Grafikkarte des Besuchers.
+  „❄ Einfrieren“ (`vm-einfrieren`) haelt sie an, beim naechsten Einschalten geht es genau dort weiter. Platte, Passwort,
+  Sicherung und Netz sind dieselben wie bei den anderen VMs. Braucht Chrome oder Edge ab 137, Firefox ab 153 oder Safari ab 27. Alles Weitere samt Messwerten:
   `term/kern/README.md`.
 - **Alpine Linux (64-Bit)**: x86_64 (hiess bis Dezember 2026 „Linux 64 Bit“). v86 kann nur 32 Bit, darum rechnet hier QEMU als WebAssembly
   ([qemu-wasm](https://github.com/ktock/qemu-wasm), GPL-2.0, `term/qemu/`), in einem eigenen

@@ -3,7 +3,7 @@
  * Platte: dieselbe Art wie bei allen VMs (platte.js: Bloecke zu 4 KB in IndexedDB, mit Passwort verschluesselt). Das System
  * selbst (alpine.erofs) ist nur lesbar, auf der Platte liegt, was sich davon unterscheidet, und /home.
  * Netz: rohe Rahmen an die Seite, die sie an dasselbe Netz haengt wie bei den anderen VMs (term/vm.js, net64). */
-import { bundledBoot, createKernel, gunzipIfNeeded, loadKernelModule, readKwsparse } from "./unkernel/web.js";
+import { bundledBoot, createKernel, decodeSnapshot, encodeSnapshot, gunzipIfNeeded, loadKernelModule, readKwsparse } from "./unkernel/web.js";
 import { UserDisk, BS } from "../platte.js";
 import { t } from "../sprache.js";
 
@@ -35,21 +35,55 @@ function laufwerk(d) {
 			return new Promise(r => d.set(off, b, r));
 		},
 		flush: () => d.flush(), discard: weg, writeZeroes: weg,
+		/* Fuers Einfrieren: welche Platte es ist. Ob sie sich seither geaendert hat, muss er nicht wissen, dann gibt es den Stand nicht mehr (platte.js write) */
+		snapshotState: () => ({ name: d.name, identity: "glappa " + d.name, gen: 0 }),
+		snapshotSeal() { return { state: this.snapshotState(), done: allesweg() }; },
 	};
 }
-/* Das System: ein nur lesbares Abbild, ganz im Speicher (4 MB) */
-const abbild = b => ({ size: b.length, readOnly: true, flags: RO, read(off, views) { for (const v of views) { v.set(b.subarray(off, off + v.length)); off += v.length; } }, write() { throw new Error("nur lesbar"); } });
+const allesweg = async () => { while (disk.saving || disk.dirty.size) await disk.flush(); };
+/* Das System: ein nur lesbares Abbild, ganz im Speicher (4 MB). Kommt ein neues, passt ein eingefrorener Stand nicht mehr dazu */
+const kennung = async b => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", b)))).slice(0, 22);
+const abbild = (b, id) => ({ snapshotState: () => ({ name: "alpine.erofs", identity: "alpine " + id, gen: 0 }), snapshotSeal() { return { state: this.snapshotState(), done: Promise.resolve() }; }, size: b.length, readOnly: true, flags: RO, read(off, views) { for (const v of views) { v.set(b.subarray(off, off + v.length)); off += v.length; } }, write() { throw new Error("nur lesbar"); } });
 
 /* gast.txt ist ein Shellskript, heisst aber nicht .sh: Die liefert der Apache nicht aus. no-cache: nachfragen, ob es neu ist */
 const hole = async url => { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(url.pathname.split("/").pop() + ": HTTP " + r.status); return new Uint8Array(await r.arrayBuffer()); };
 
+/* Ton: Linux hat eine Soundkarte (ALSA). Was sie spielt, geht roh (s16le, 48 kHz, stereo) an den Rahmen und von dort in term/ton.js.
+ * Das meiste kommt schon so an (gast.txt, asound.conf), umgerechnet wird nur fuer Programme, die direkt an die Karte gehen. */
+const RATE = 48000;
+let ab = [0, 0, 0];                                        /* wo das letzte Stueck aufhoerte: Stelle zwischen zwei Toenen, links, rechts */
+function cd(d, { rate, channels: k, format }) {
+	const breit = format === 2 && new Int16Array(d.buffer, d.byteOffset, d.length >> 1), ton = breit ? i => breit[i] : i => d[i] - 128 << 8;
+	const n = (breit ? breit.length : d.length) / k, je = rate / RATE, aus = new Int16Array(Math.ceil(n / je + 1) * 2);
+	let [x, l, r] = ab, o = 0;
+	for (let i = 0; i < n; i++, x--) {                    /* gerade Linie von einem Ton zum naechsten, auch ueber die Grenze der Stuecke */
+		const nl = ton(i * k), nr = k > 1 ? ton(i * k + 1) : nl;
+		for (; x < 1; x += je) { aus[o++] = l + (nl - l) * x; aus[o++] = r + (nr - r) * x; }
+		l = nl; r = nr;
+	}
+	ab = [x, l, r];
+	return new Uint8Array(aus.buffer, 0, o * 2).slice();
+}
+const ton = {
+	rate: RATE,
+	onState(z, was) { if (was === "prepare") ab = [0, 0, 0]; },
+	onChunk({ data, format: f }) {
+		const b = f.rate === RATE && f.channels === 2 && f.format === 2 ? data : cd(data, f);
+		sende({ a: "ton", b }, [b.buffer]);
+	},
+};
 async function an(o) {
 	groesse = { cols: o.cols, rows: o.rows };
-	const cpus = o.cpus || 1, t0 = performance.now();
-	text(`\x1b[96mGLAPPA BIOS v1.337\x1b[0m  Alpine Linux (ARM64), ${o.mem} MB, ${cpus} ${cpus > 1 ? t("Kerne") : t("Kern")}\r\n`);
-	const [modul, system, relais, einrichten] = await Promise.all([
-		loadKernelModule(hier("unkernel/unkernel.wasm.gz"), { smp: cpus > 1 }), hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.txt")),
-		UserDisk.open(o.id, o.disk, o.key, o.ram).then(d => { disk = d; d.say = s => sende({ a: "say", t: s }); })]);
+	const t0 = performance.now(), dateien = Promise.all([hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.txt")), hole(hier("pakete/glappa.rsa.pub"))]);
+	dateien.catch(() => {});
+	disk = await UserDisk.open(o.id, o.disk, o.key, o.ram);
+	disk.say = s => sende({ a: "say", t: s });
+	/* Eingefroren? Dann so weiter, wie sie war, auch mit ihren Kernen */
+	let eis = null, schirm = "", warum = "";
+	if (disk.eis) try { ({ eis, schirm } = auspacken(await disk.eisraus())); } catch (e) { warum = e.message; }
+	const cpus = eis ? eis.cpus || 1 : o.cpus || 1;
+	if (!eis) text(`\x1b[96mGLAPPA BIOS v1.337\x1b[0m  Alpine Linux (ARM64), ${o.mem} MB, ${cpus} ${cpus > 1 ? t("Kerne") : t("Kern")}\r\n`);
+	const [modul, [system, relais, einrichten, schluessel]] = await Promise.all([loadKernelModule(hier("unkernel/unkernel.wasm.gz"), { smp: cpus > 1 }), dateien]);
 	if (!disk.count) {                                     /* neue Platte: das leere Dateisystem aus dem Kern darauf */
 		const leer = await readKwsparse(await gunzipIfNeeded(bundledBoot(modul).datadisk)), je = leer.blockSize / BS;
 		leer.indices.forEach((b, i) => { const v = leer.block(i); for (let k = 0; k < je; k++) disk.dirty.set(b * je + k, v.slice(k * BS, (k + 1) * BS)); });
@@ -57,27 +91,85 @@ async function an(o) {
 	}
 	disk.show();
 	const netz = o.netz && { mac: Uint8Array.from(o.mac.split(":"), x => parseInt(x, 16)), attach(k) { kern = k; }, send(b) { const c = b.slice(); sende({ a: "netz", b: c }, [c.buffer]); } };
-	vm = await createKernel({
-		kernel: modul, distro: abbild(system), disks: [laufwerk(disk)], memoryMiB: o.mem, cpus, shm: true, ...(netz && { net: netz }),
+	const alpine = abbild(system, await kennung(system)), kernel = mehr => createKernel({
+		kernel: modul, distro: alpine, disks: [laufwerk(disk)], memoryMiB: o.mem, cpus, shm: true, sound: ton, gl: true, gpu: true, vk: true, ...(netz && { net: netz }),
 		cmdline: "console=hvc0 rdinit=/init quiet kw.wayland=1",
 		commands: { runterladen: herunter },
-		log: s => console.debug("kern:", s), onDiskError: (i, e) => text(`\r\n\x1b[91m${t("Platte:")} ${e?.message || e}\x1b[0m\r\n`),
+		log: s => console.debug("kern:", s), onDiskError: (i, e) => text(`\r\n\x1b[91m${t("Platte:")} ${e?.message || e}\x1b[0m\r\n`), ...mehr,
 	});
-	vm.exited.then(ende => { if (!stoppt) { text(`\r\n${ende.kind}\r\n`); sende({ a: "zeile", t: "zu" }); } });
+	if (eis) try { vm = await kernel({ restore: eis }); } catch (e) { warum = e.message; eis = null; }
+	if (warum) {                                           /* neuer Kern, andere Hardware: dann eben von vorn, die Platte stimmt ja */
+		console.warn("Auftauen:", warum);
+		text(`\x1b[93m${t("Der eingefrorene Stand passt nicht mehr, darum startet sie neu. Deine Dateien sind da.")}\x1b[0m\r\n`);
+	}
+	if (!eis) { await disk.eisweg(); vm = await kernel({}); }
+	vm.exited.then(ende => { if (!stoppt && !friert) { text(`\r\n${ende.kind}\r\n`); sende({ a: "zeile", t: "zu" }); } });
 	fensterhorchen();
 	/* Name, Zeitzone, Pakete, Aussehen: jedes Mal frisch, damit Neues auch in alten VMs ankommt */
-	const umgebung = { G_NAME: o.name, G_TZ: o.tz, G_VOLL: o.voll ? "1" : "", G_SPIEGEL: o.spiegel || "", G_NETZ: netz ? "1" : "", G_SPRACHE: self.name };
-	await vm.exec("sh", ["-c", "mkdir -p /usr/lib/kw && cat > /usr/lib/kw/wlandr.neu && if cmp -s /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; then rm /usr/lib/kw/wlandr.neu; else chmod 755 /usr/lib/kw/wlandr.neu; mv /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; fi"], { user: "root", input: relais });
-	const r = await vm.exec("sh", ["-s"], { user: "root", input: einrichten, env: umgebung });
-	if (r.exitCode) console.warn("gast.txt:", r.exitCode, r.stderr);
-	shell = await vm.spawn(undefined, undefined, { ...groesse, env: { GLAPPA_ERST: "1" } });
+	const umgebung = { G_NAME: o.name, G_TZ: o.tz, G_VOLL: o.voll ? "1" : "", G_SPIEGEL: o.spiegel || "", G_NETZ: netz ? "1" : "", G_SPRACHE: self.name, G_SCHLUESSEL: new TextDecoder().decode(schluessel) };
+	const einrichtung = async () => {
+		await vm.exec("sh", ["-c", "mkdir -p /usr/lib/kw && cat > /usr/lib/kw/wlandr.neu && if cmp -s /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; then rm /usr/lib/kw/wlandr.neu; else chmod 755 /usr/lib/kw/wlandr.neu; mv /usr/lib/kw/wlandr.neu /usr/lib/kw/wlandr; fi"], { user: "root", input: relais });
+		const r = await vm.exec("sh", ["-s"], { user: "root", input: einrichten, env: umgebung });
+		if (r.exitCode) console.warn("gast.txt:", r.exitCode, r.stderr);
+	};
+	if (eis) {
+		sende({ a: "schirm", s: schirm });
+		if (eis.ttys?.[0]) shell = await vm.attach(eis.ttys[0], { replay: false }).catch(e => console.warn("Shell:", e.message));
+		eis = null;                                        /* der Kern hat seine eigene Kopie */
+		/* Fenster gibt es keine mehr. Das alte Xwayland merkt das erst gleich und naehme ein eben gestartetes Programm mit in den Tod */
+		await vm.exec("killall", ["-q", "-9", "Xwayland", "xwayland-satellite"], { user: "root" }).catch(() => {});
+	} else await einrichtung();
+	const alt = !!shell;
+	shell ||= await vm.spawn(undefined, undefined, { ...groesse, env: { GLAPPA_ERST: alt ? "" : "1" }, detachable: true });
 	ausgeben(shell.output);
+	if (alt) { shell.resize(groesse.cols, groesse.rows); einrichtung().catch(e => console.warn("gast.txt:", e.message)); }
 	for (const s of vorher.splice(0)) shell.write(s);
-	shell.ended.catch(() => {}).then(() => sende({ a: "zeile", t: "zu" }));
-	console.info("Bereit nach", Math.round(performance.now() - t0), "ms,", vm.stats().cpus, "Kern(e)");
+	shell.ended.catch(() => {}).then(() => { if (!friert) sende({ a: "zeile", t: "zu" }); });
+	console.info(alt ? "Aufgetaut nach" : "Bereit nach", Math.round(performance.now() - t0), "ms,", vm.stats().cpus, "Kern(e)");
 	sende({ a: "da" });
 	werte();
 }
+/* ── Einfrieren: Der Kern haelt an, sein ganzer Speicher kommt neben die Platte (platte.js), dazu, was im Terminal steht.
+ * Geht etwas schief, laeuft die VM einfach weiter. ── */
+const LE = true;
+function einpacken(schirm, bild) {
+	const s = new TextEncoder().encode(schirm), kopf = new Uint8Array(4);
+	new DataView(kopf.buffer).setUint32(0, s.length, LE);
+	return new Blob([kopf, s, bild]).stream();
+}
+function auspacken(b) {
+	const n = new DataView(b.buffer).getUint32(0, LE);
+	return { schirm: new TextDecoder().decode(b.subarray(4, 4 + n)), eis: decodeSnapshot(b.subarray(4 + n)) };
+}
+/* Was die Grafikkarte offen hat, haelt darin Bilder, die nicht mit ins Eis koennen. Xwayland tut das auch ohne Fenster, sobald
+ * einmal ein X11-Programm lief: Es geht immer zu und kommt mit dem naechsten von selbst wieder. Alles andere nur, wenn der
+ * Besucher das Schliessen der Programme mit Fenster schon bestaetigt hat (alle). Zurueck kommt, wer sie behalten will. */
+const loslassen = async (alle, hart) => (await vm.exec("sh", ["-c", `for p in /proc/[0-9]*; do
+	ls -l $p/fd 2>/dev/null | grep -q /dev/dri/ && read -r n < $p/comm || continue
+	case "$1:$n" in alle:*|:Xwayland|:xwayland-sat*) kill -$2 \${p#/proc/};; *) echo "$n";; esac
+done; true`, "sh", alle ? "alle" : "", hart ? "KILL" : "TERM"], { user: "root" })).stdout.trim();
+async function einfrieren({ alle } = {}) {
+	friert = true;
+	let mb = 0;
+	/* Laedt gerade etwas von der Platte oder aus dem Netz, passt der Augenblick nicht: gleich nochmal */
+	for (let n = 0; ; n++) try {
+		await vm.snapshot({ commitTimeoutMs: 180000, commit: async bild => {
+			for (let i = 0; i < 40 && (i < 3 || unterwegs); i++) await new Promise(r => setTimeout(r, 25));   /* was noch auf den Schirm soll */
+			await allesweg();                               /* erst die Platte: Was danach noch geschrieben wuerde, verwirft das Bild */
+			mb = await disk.eisrein(einpacken(await frag("schirm"), encodeSnapshot(bild)));
+		} });
+		break;
+	} catch (e) {
+		const karte = /holds them/.test(e.message);
+		if (n < (karte ? 15 : 5) && (karte ? !await loslassen(alle, n > 9) : /in flight$|did not park/.test(e.message))) { await new Promise(r => setTimeout(r, 200)); continue; }
+		friert = false;
+		throw e;
+	}
+	gefroren = true;
+	return Math.max(1, Math.round(mb / 1048576));
+}
+let friert = false, gefroren = false, frage = null;
+const frag = was => new Promise(r => { frage = r; sende({ a: "frage", was }); });
 /* Nur so viel hinausgeben, wie das Terminal schafft: sonst wirkt Strg+C bei einer Textflut erst nach Sekunden */
 let unterwegs = 0, weiter;
 async function ausgeben(strom) {
@@ -119,14 +211,14 @@ let stoppt = false;
 async function aus() {
 	stoppt = true;
 	const frist = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
-	if (vm) {
+	if (vm && !gefroren) {
 		await frist(vm.exec("sync", [], { user: "root" }).catch(() => {}), 8000);
 		vm.exec("poweroff", [], { user: "root" }).catch(() => {});
 		await frist(vm.exited, 3000);
 		try { vm.stop(); } catch { /* schon aus */ }
 	}
 	if (!disk) return 0;
-	while (disk.saving || disk.dirty.size) await disk.flush();
+	await allesweg();
 	await disk.zaehle();
 	const mb = disk.db ? disk.mb : 0;
 	disk.close();
@@ -135,10 +227,13 @@ async function aus() {
 
 const tu = {
 	stop: aus,
+	einfrieren,
 	sichere: async () => { await vm.exec("sync", [], { user: "root" }); await disk.flush(); },
 	datei: async ({ name, b }) => { const r = await vm.exec("sh", ["-c", "cat > \"$1\"", "sh", "/home/user/" + name.replace(/[/\0]/g, "_")], { input: new Uint8Array(b) }); if (r.exitCode) throw new Error(r.stderr.trim()); },
 	bildauf: async ({ id }) => { bilder.set(id, await vm.shm.openId(id)); },
 	bild: async ({ id, lese }) => Promise.all(lese.map(([at, n]) => bilder.get(id).read(at, n))),
+	/* Fenster, deren Programm auf der Grafikkarte zeichnet (OpenGL): Das Bild liegt dort schon, es kommt als ImageBitmap */
+	glbild: async ({ id, wie }) => vm.gl?.gpu?.image(id, wie),
 };
 onmessage = async ({ data: d }) => {
 	if (d.a === "an") return an(d.o).catch(e => sende({ a: "fehler", t: e?.message || String(e) }));
@@ -146,7 +241,8 @@ onmessage = async ({ data: d }) => {
 	if (d.a === "groesse") { groesse = { cols: d.cols, rows: d.rows }; return shell?.resize(d.cols, d.rows); }
 	if (d.a === "gelesen") { unterwegs = Math.max(0, unterwegs - d.n); if (unterwegs < 65536) weiter?.(); return; }
 	if (d.a === "netz") return kern?.receiveFrame(d.b);
+	if (d.a === "antwort") return frage?.(d.wert);
 	if (d.a === "bildzu") { bilder.get(d.id)?.close(); return bilder.delete(d.id); }
-	try { const wert = await tu[d.a](d); sende({ a: "antwort", nr: d.nr, wert }, Array.isArray(wert) ? wert.map(b => b.buffer) : []); }
+	try { const wert = await tu[d.a](d); sende({ a: "antwort", nr: d.nr, wert }, Array.isArray(wert) ? wert.map(b => b.buffer) : wert instanceof ImageBitmap ? [wert] : []); }
 	catch (e) { sende({ a: "antwort", nr: d.nr, fehler: e?.message || String(e) }); }
 };

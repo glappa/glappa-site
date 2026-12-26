@@ -520,6 +520,9 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .info .host b { overflow: hidden; text-overflow: ellipsis; font-weight: normal; }
 .info .logo { --s: 14px; }
 .info b { font-weight: normal; }
+.info .frost { flex: none; margin: 0 4px 0 auto; padding: 0 10px; font: inherit; color: var(--neon-cyan); background: none; border: 0; cursor: pointer; }
+.info .frost:hover, .info .frost:focus-visible { color: #000; background: var(--neon-cyan); }
+.maschine.friert .qemu { opacity: 0.45; pointer-events: none; transition: opacity 0.2s; }
 .info canvas { width: 64px; height: 14px; border: 1px solid var(--g5); background: var(--g1); image-rendering: pixelated; }
 .info .ram { min-width: 22ch; }
 .info .ab, .info .auf { min-width: 12ch; }

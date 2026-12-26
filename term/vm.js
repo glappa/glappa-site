@@ -38,7 +38,7 @@ const systems = {
 	 * weg: steht nicht mehr bei "Neue VM", vorhandene VMs laufen aber weiter. */
 	glappa: { name: "Glappa-Linux (32-Bit)", mem: 256, dwm: true, text: "Klein und flott, in ein paar Sekunden da.", merkmal: ["Desktop"] },
 	wegwerf: { name: "Wegwerf-VM", logo: "bombe", text: "Linux zum Ausprobieren: Tab zu, alles weg. Zum Surfen nimm „Privat surfen“.", merkmal: ["speichert nichts"] },
-	alpine: { name: "Alpine Linux (sofort da)", logo: "alpine", mem: 1024, cpus: 4, engine: "kern", text: "Ein aktuelles 64-Bit-Linux, dessen Kern selbst im Browser läuft. Programme kommen mit apk, auch solche mit Fenster, sogar Firefox.", merkmal: ["in 1 Sekunde da", "Programmfenster", "ARM64"] },
+	alpine: { name: "Alpine Linux (sofort da)", logo: "alpine", mem: 1024, cpus: 4, engine: "kern", text: "Ein aktuelles 64-Bit-Linux, dessen Kern selbst im Browser läuft. Programme kommen mit apk, auch solche mit Fenster, sogar Firefox und 3D-Spiele. Einfrieren und später genau dort weitermachen geht auch.", merkmal: ["in 1 Sekunde da", "Programmfenster", "Ton und 3D", "ARM64"] },
 	linux64: { name: "Alpine Linux (64-Bit)", logo: "alpine", mem: 512, engine: "qemu", text: "Für Programme, die einen x86-Prozessor brauchen. Das langsamste hier, der erste Start dauert fast eine Minute.", merkmal: ["nur Shell"] },
 	ubuntu: { name: "Ubuntu 18.04", mem: 512, weg: true, text: "Ein ganzes Ubuntu mit apt. Es ist das letzte für 32 Bit, neuere laufen im Browser nicht. Einrichten dauert ein paar Minuten.",
 		root: "ubuntu-base/releases/18.04/release/ubuntu-base-18.04.5-base-i386.tar.gz",
@@ -198,6 +198,7 @@ function say(m, text) {
 const turbine = c => systems[c.os].engine === "turbo";
 const imrahmen = c => ["qemu", "kern"].includes(systems[c.os].engine);   /* rechnet im Browser in einem eigenen Rahmen */
 const fern = c => c.os === "server";
+const kern = c => systems[c.os]?.engine === "kern";   /* Alpine (sofort da): laesst sich einfrieren, c.eis: so liegt sie da */
 const wirt = c => fern(c) ? server : turbo;   /* wo Bild, Draht und Dateien herkommen */
 const privat = c => c.os === "privat64";      /* nur ueber Tor, nimmt und gibt nichts */
 const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist er zu, geht sie aus */
@@ -210,7 +211,7 @@ const state = c => {
 	const m = on.get(c.id), x = m?.mess;
 	if (m) return (m.eis ? T("eingefroren") : T("an")) + (m.home == null ? T(" · nur Shell") : " · Desktop " + (m.home + 1)) + (m.zu ? T(" · Shell zu") : "") + (x && !m.eis ? " · " + dauer(x.seit) : "");
 	if (fern(c)) return T("aus") + (server.jetzt?.an ? T(" (läuft noch)") : "") + T(" · auf dem Server · 🔒");
-	return T("aus") + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? T(" (läuft noch)") : lv(c) ? " · libvirt" : turbine(c) ? T(" · auf deinem PC") : T(" · im Browser")) + (c.key || c.verschluesselt ? " · 🔒" : "");
+	return (c.eis ? T("eingefroren") : T("aus")) + (turbine(c) && turbo.jetzt?.laufen?.[c.id] ? T(" (läuft noch)") : lv(c) ? " · libvirt" : turbine(c) ? T(" · auf deinem PC") : T(" · im Browser")) + (c.key || c.verschluesselt ? " · 🔒" : "");
 };
 let torfrage = 0;
 /* Fuer die Symbole in der Leiste (symbole.js): die VMs, die laufen, zuerst die, die man gerade ansieht */
@@ -401,7 +402,7 @@ function card1(c) {
 	}
 	b.append(pc(c, m), make("b", "", c.name), make("small", "zustand"), make("dl", "daten"));
 	const r = make("div", "rechner" + (m ? " an" : ""), b,
-		Object.assign(button("⏻", () => m ? stop(m) : open(c), "power"), { title: m ? T("Ausschalten") : T("Einschalten"), ariaLabel: (m ? T("Ausschalten: ") : T("Einschalten: ")) + c.name }),
+		Object.assign(button("⏻", () => m ? stop(m) : open(c), "power"), { title: m ? T("Ausschalten") : c.eis ? T("Auftauen") : T("Einschalten"), ariaLabel: (m ? T("Ausschalten: ") : c.eis ? T("Auftauen: ") : T("Einschalten: ")) + c.name }),
 		Object.assign(button("⋮", e => popmenu(c.name, menu(c), e), "mehr"), { title: T("Bearbeiten, umbenennen, sichern, löschen …"), ariaLabel: T("Mehr zu ") + c.name }));
 	r.dataset.id = c.id;
 	r.oncontextmenu = e => { e.preventDefault(); popmenu(c.name, menu(c), e); };
@@ -415,7 +416,8 @@ function plus() {
 function menu(c) {
 	const m = on.get(c.id), cd = c.os === "eigenes", t = turbine(c) && !fern(c), bleibt = t && !privat(c) && !c.fluechtig && !lv(c);
 	return [
-		[m ? T("Öffnen") : T("Einschalten"), () => open(c)],
+		[m ? T("Öffnen") : c.eis ? T("Auftauen") : T("Einschalten"), () => open(c)],
+		...(!m && c.eis ? [[T("Neu starten statt auftauen"), () => auftauweg(c)]] : []),
 		...(systems[c.os].analyse ? [[T("Datei oder Link analysieren …"), () => analysieren(c)], [T("Berichte …"), () => berichte(c)]] : []),
 		...(c.edition === "pro" && m ? [[T("Windows-Lizenz …"), () => lizenzblatt(m)]] : []),
 		...(systems[c.os].analyse ? [[T("Windows neu einrichten …"), () => neueinrichten(c)]] : []),
@@ -424,6 +426,7 @@ function menu(c) {
 		[T("Bearbeiten …"), () => edit(c)],
 		...(m && m.home != null ? [[T`Bildschirm zeigen (${m.home + 1})`, () => view(1 << m.home)]] : []),
 		...(m ? [[T("Ausschalten"), () => stop(m)]] : []),
+		...(m && kern(c) && !c.fluechtig ? [[T("Einfrieren"), () => vereise(m)]] : []),
 		...(m && nimmt(m) ? [[T("Dateien hineingeben …"), () => waehle1(m)]] : []),
 		...(m?.ton ? [[m.ton.stumm ? T("Ton an") : T("Ton aus"), () => m.ton.stumm = !m.ton.stumm]] : []),
 		...(bleibt ? [[T("Schnappschüsse …"), () => editfast(c, "Schnappschüsse")]] : []),
@@ -492,7 +495,8 @@ cmd("vm-cd", c => insert("", c.os === "eigenes" ? c : null));
 cmd("vm-cd-raus", c => c.os === "eigenes" && eject(c));
 /* Werkzeuge der schnellen VMs */
 const schnelle = (fn, aus) => c => { const m = on.get(c.id); return turbine(c) && !fern(c) && (aus || m?.rfb) ? fn(c, m) : note(turbine(c) ? T("Dafür muss sie laufen.") : T("Das geht nur bei VMs auf deinem PC.")); };
-cmd("vm-einfrieren", schnelle((c, m) => frieren(m)));
+const frieren1 = schnelle((c, m) => frieren(m));
+cmd("vm-einfrieren", c => !kern(c) ? frieren1(c) : c.fluechtig ? note(T("Eine Wegwerf-VM lässt sich nicht einfrieren")) : on.has(c.id) ? vereise(on.get(c.id)) : note(T("Dafür muss sie laufen.")));
 cmd("vm-tippen", schnelle((c, m) => tippen(m)));
 cmd("vm-foto", schnelle((c, m) => fotografieren(m)));
 /* Die Analyse-VM: die gerade gemeinte, sonst die erste, die laeuft */
@@ -1105,6 +1109,40 @@ async function frieren(m) {
 	m.desk?.el.classList.toggle("eis", m.eis);
 	zahlen(m.c);
 	note(m.eis ? T`„${m.c.name}“ ist eingefroren: sie rechnet nichts mehr, alles bleibt so, wie es ist. Auftauen im Menü ⋮.` : T`„${m.c.name}“ läuft weiter.`);
+}
+/* Alpine (sofort da) einfrieren: Ihr ganzer Speicher kommt neben ihre Platte im Browser (kern/rechner.js), dann ist sie aus. Beim
+ * naechsten Einschalten geht es genau dort weiter, auch nach einem Neustart des PCs. */
+async function vereise(m) {
+	const { c } = m, n = m.q?.fensterzahl?.() || 0;
+	if (!m.ready) return note(T("Dafür muss sie laufen."));
+	if (m.friert || n && !confirm(T`„${c.name}“ einfrieren? Programme mit Fenster (${n}) und alles, was die Grafikkarte benutzt, gehen dabei zu, speichere dort vorher. Alles in der Shell läuft später weiter.`)) return;
+	m.friert = true;
+	m.el.classList.add("friert");
+	say(m, T("friert ein …"));
+	try {
+		const mb = await m.q.einfrieren(n > 0);
+		c.eis = true;
+		keep(c);
+		await halt(m);
+		note(T`„${c.name}“ ist eingefroren (${mb} MB). Beim nächsten Einschalten geht es genau dort weiter.`);
+	} catch (e) {
+		console.warn("Einfrieren:", e);
+		m.friert = false;
+		m.el.classList.remove("friert");
+		say(m, "");
+		const hing = /, (\S+)\[\d+\]\S* did not park/.exec(e.message)?.[1];
+		note(hing ? T`Einfrieren geht gerade nicht wegen „${hing}“. Ist es mit Strg+Z angehalten? Hol es mit „fg“ zurück oder beende es.` : /holds them|virtio|gpu/i.test(e.message) ? T("Einfrieren geht gerade nicht: Ein Programm zeichnet auf der Grafikkarte. Schließ es und versuch es nochmal.") : T("Einfrieren ging nicht, sie läuft weiter: ") + e.message);
+	}
+}
+/* Den eingefrorenen Stand wegwerfen und normal hochfahren. Die Dateien bleiben */
+async function auftauweg(c) {
+	if (!confirm(T`„${c.name}“ neu starten? Was eingefroren war, ist dann weg, wie nach dem Ausschalten. Deine Dateien bleiben.`)) return;
+	const d = await UserDisk.open(c.id);
+	if (d.db) await d.eisweg();
+	d.close();
+	delete c.eis;
+	keep(c);
+	open(c);
 }
 async function fotografieren(m) {
 	try {
@@ -2978,7 +3016,7 @@ async function edit(c) {
 	const cpus = q && wahl([1, 2, 3, 4].filter(n => n <= maxkerne()), kerne(c), n => n + (n > 1 ? T(" Kerne") : T(" Kern")), T("Prozessorkerne"));
 	const anteil = !q && wahl([100, 75, 50, 25], c.anteil || 100, p => p + " %", T("Rechenzeit"));
 	if (anteil) anteil.onchange = () => { c.anteil = +anteil.value; keep(c); };   /* gilt sofort */
-	const nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : "";
+	const nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : c.eis ? klein(T(" gilt erst nach einem Neustart, nicht beim Auftauen")) : "";
 	const [platz, dauerhaft] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), navigator.storage?.persisted?.().catch(() => false)]);
 	if (c.mb === undefined && !m && !fluechtig) await size(c);
 	const mac = q ? MAC : m?.emu?.network_adapter?.vm_mac?.some(Boolean) ? [...m.emu.network_adapter.vm_mac].map(b => b.toString(16).padStart(2, "0")).join(":") : "";
@@ -2991,7 +3029,7 @@ async function edit(c) {
 			bildwahl && ["Logo", bildwahl, " ", bildchen],
 			["System", sys.name],
 			["Emulator", kern ? T("keiner: Der Linux-Kern ist selbst WebAssembly (unkernel), nur die ARM-Programme werden übersetzt") : q ? T("QEMU 8.2 für x86_64 als WebAssembly, im eigenen Rahmen") : T("v86 für x86 (32 Bit) als WebAssembly")],
-			[T("Zustand"), m ? T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : T("aus")],
+			[T("Zustand"), m ? T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}` : c.eis ? T("eingefroren") : T("aus")],
 			[T("Kennung"), c.id || T("(die allererste VM)")]),
 		...teil("Hardware",
 			[T("Arbeitsspeicher"), mem, m?.ui?.ram?.textContent && !q ? klein(T(" belegt: ") + m.ui.ram.textContent.replace(/^RAM /, "")) : "", nachher],
@@ -3349,6 +3387,7 @@ async function startqemu(m, key) {
 	if (on.get(c.id) !== m) return;
 	await m.q.start({ id: c.id, key, ram: c.fluechtig, mem: ram(c), cpus: kerne(c), font: getComputedStyle(m.el).fontFamily,
 		frame: nic && (b => nic.send("net0-send", b)), mac: MAC, name: hostname(c), tz, voll: !!m.lan, spiegel, disk: c.disk, kb: tastatur(), dateien: d => gib(m, d), gib: save,
+		ton: () => on.get(c.id) === m && ton(m, { an: rein => m.q.ton(rein), aus: () => m.q.ton(null) }, 0.08),
 		cmdline: ["glappa.name=" + hostname(c), "glappa.time=" + Math.floor(Date.now() / 1000), "glappa.tz=" + tz,
 			"glappa.netz=" + (m.lan ? "voll" : "browser"), "glappa.mirror=" + spiegel].join(" "),
 		zeile: t => t === "zu" ? on.get(c.id) === m && stop(m) : t.startsWith("stat ") && stats(m, t.slice(5)),
@@ -3356,6 +3395,7 @@ async function startqemu(m, key) {
 		/* Tasten mit Alt gehoeren der Fensterverwaltung, auch wenn der Rahmen den Fokus hat */
 		alt: e => !dispatchEvent(new KeyboardEvent("keydown", e)) });
 	if (on.get(c.id) !== m) return;
+	if (c.eis) { delete c.eis; keep(c); }
 	m.ready = m.shell = true;
 	m.isup();
 	leer.fill();
@@ -5033,7 +5073,8 @@ function infobar(m) {
 		down: cell("ab", T("Netz: empfangen"), "↓ –"), up: cell("auf", T("Netz: gesendet"), "↑ –"), time: cell("zeit", T("Läuft seit"), "◷ –"),
 		disk: cell("platte", T("Platte: belegt"), "/: –"), graph: Object.assign(document.createElement("canvas"), { width: 64, height: 14 }) };
 	u.host.append(logo(m.c), make("b", "", "user@" + hostname(m.c)));
-	m.info.replaceChildren(u.host, Object.assign(make("span", "cpu", "CPU", u.cpu, u.graph), { title: T("Prozessor, die letzte Minute") }), u.ram, u.down, u.up, u.time, u.disk);
+	const eis = kern(m.c) && !m.c.fluechtig && Object.assign(button(T("❄ Einfrieren"), () => vereise(m), "frost"), { title: T("Anhalten und speichern. Beim nächsten Einschalten geht es genau dort weiter") });
+	m.info.replaceChildren(u.host, Object.assign(make("span", "cpu", "CPU", u.cpu, u.graph), { title: T("Prozessor, die letzte Minute") }), u.ram, u.down, u.up, u.time, u.disk, ...(eis ? [eis] : []));
 	/* Zu schmal fuer alles? Dann schieben: Mausrad, Ziehen mit der Maus, Wischen. Die Raender zeigen, wo noch etwas kommt. */
 	const el = m.info, more = () => el.scrollWidth > el.clientWidth + 1;
 	u.edge = () => { el.classList.toggle("links", el.scrollLeft > 1); el.classList.toggle("rechts", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
@@ -5617,7 +5658,7 @@ async function backup(c) {
 	const m = on.get(c.id);
 	if (m?.q) await m.q.sichere?.();
 	else if (m && m.ready) { await ctl(m, "sync", "synced"); await m.disk.flush(); }
-	const d = await UserDisk.open(c.id), { id, mb, ...conf } = c;
+	const d = await UserDisk.open(c.id), { id, mb, eis, ...conf } = c;   /* Eingefrorenes kommt nicht mit, die Platte ist auch so vollstaendig */
 	if (!d.db) return alert(T("Der Browser gibt den Speicher nicht her (privates Fenster?)."));
 	note(T`Sichere „${c.name}“ …`);
 	const ks = await done(d.store().getAllKeys());

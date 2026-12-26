@@ -3,6 +3,8 @@ _docker/** text=auto eol=lf
 *.sh text eol=lf
 # ein Shellskript, das der Browser laedt (.sh liefert der Apache nicht aus)
 term/kern/gast.txt text eol=lf
+# signierte Pakete und ihr Schluessel: Byte fuer Byte so lassen
+term/kern/pakete/** binary
 *.ttf binary
 *.png binary
 *.woff2 binary

@@ -12,8 +12,9 @@ Zeilen-Renderer nicht sauber darstellen.
 | `xterm.js`     | Terminal-Emulator (UMD)     | https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.js      |
 | `xterm.css`    | Terminal-Styling            | https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css     |
 | `addon-fit.js` | Auto-Resize an Container    | https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.js |
+| `addon-serialize.js` | Bildschirm als Text, fuer eingefrorene VMs (`term/kern/`) | https://cdn.jsdelivr.net/npm/@xterm/addon-serialize@0.14.0/lib/addon-serialize.js |
 
-Beide Pakete sind offizielle, signierte npm-Releases des xterm.js-
+Alle Pakete sind offizielle, signierte npm-Releases des xterm.js-
 Projekts (u.a. genutzt von VS Code). `//# sourceMappingURL`-Kommentare
 wurden entfernt (die .map-Dateien werden nicht mitgeliefert, sonst
 gaebe es unnoetige 404en im Server-Log). Lizenz: MIT.

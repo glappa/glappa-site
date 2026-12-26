@@ -3332,7 +3332,7 @@ async function openWebUsbByKey(key) {
 	return same.length === 1 ? new WebUsbBackend(same[0]) : void 0;
 }
 const bundledKernelUrl = new URL("./unkernel.wasm", import.meta.url);
-const bundledGlUrl = new URL("./virgl.mjs", import.meta.url);
+const bundledGlUrl = new URL("./virgl.js", import.meta.url);
 const bundledGlWasmUrl = new URL("./virgl.wasm", import.meta.url);
 const bundledVkShaderUrl = new URL("./kwvk-naga.wasm", import.meta.url);
 const platform = webPlatform(bundledKernelUrl, {
@@ -3341,7 +3341,7 @@ const platform = webPlatform(bundledKernelUrl, {
 }, {
 	shaderWasm: bundledVkShaderUrl,
 	load: async () => {
-		const [host, shader] = await Promise.all([import("./_chunks/vk-host.js"), import("./_chunks/vk-shader.mjs")]);
+		const [host, shader] = await Promise.all([import("./_chunks/vk-host.js"), import("./_chunks/vk-shader.js")]);
 		return {
 			VkRenderer: host.VkRenderer,
 			loadVkShader: shader.loadVkShader

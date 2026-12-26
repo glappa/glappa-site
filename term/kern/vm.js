@@ -10,16 +10,18 @@ import { colors } from "../farben.js";
 import { sprache, t } from "../sprache.js";
 
 const el = id => document.getElementById(id), body = document.body;
-let term, arbeiter, aus = null, nr = 0;
+let term, merker, arbeiter, aus = null, nr = 0;
 const offen = new Map();                                   /* Nummer -> Antwort aus dem Worker */
 const frag = (was, mehr = {}, weg = []) => new Promise((ok, bad) => { offen.set(++nr, [ok, bad]); arbeiter.postMessage({ a: was, nr, ...mehr }, weg); });
 
 /* o: wie in qemu/vm64.js: { id, key, ram, mem, cpus, font, name, tz, voll, spiegel, say(text), title(text), zeile(text),
- *     alt(event), frame(rahmen), mac, kb (Tastatur), dateien(liste) (hereingezogen), gib(daten, name) (kommt heraus) } */
+ *     alt(event), frame(rahmen), mac, kb (Tastatur), dateien(liste) (hereingezogen), gib(daten, name) (kommt heraus),
+ *     ton() (sie macht den ersten Ton) } */
 window.start = async o => {
 	term = window.term = new Terminal({ cursorBlink: true, fontFamily: o.font, fontSize: 16, scrollback: 5000, theme: colors });
 	const fit = new FitAddon.FitAddon(), passe = () => { if (el("t").clientWidth > 40) fit.fit(); };
 	term.loadAddon(fit);
+	term.loadAddon(merker = new SerializeAddon.SerializeAddon());
 	term.open(el("t"));
 	passe();
 	new ResizeObserver(passe).observe(el("t"));
@@ -38,16 +40,19 @@ window.start = async o => {
 		arbeiter.onmessage = ({ data: d }) => {
 			if (d.a === "text") term.write(d.b, () => arbeiter.postMessage({ a: "gelesen", n: d.b.length }));
 			else if (d.a === "netz") o.frame?.(d.b);
+			else if (d.a === "ton") tonher(d.b, o);
 			else if (d.a === "zeile") o.zeile(d.t);
 			else if (d.a === "say") o.say(d.t);
 			else if (d.a === "antwort") { const [gut, schlecht] = offen.get(d.nr) || []; offen.delete(d.nr); d.fehler ? schlecht?.(new Error(d.fehler)) : gut?.(d.wert); }
 			else if (d.a === "fenster") fenster(d.port, o);
 			else if (d.a === "gib") o.gib(d.b, d.name);
 			else if (d.a === "da") ok();
+			else if (d.a === "schirm") term.write(d.s);          /* aufgetaut: was vorher dastand */
+			else if (d.a === "frage") term.write("", () => arbeiter.postMessage({ a: "antwort", wert: merker.serialize() }));
 			else if (d.a === "fehler") bad(new Error(d.t));
 		};
 	});
-	const { font, say, title, zeile, alt, frame, dateien, gib, kb, ...rest } = o;
+	const { font, say, title, zeile, alt, frame, dateien, gib, kb, ton, ...rest } = o;
 	arbeiter.postMessage({ a: "an", o: { ...rest, netz: !!frame, cols: term.cols, rows: term.rows } });
 	await los;
 	ablegen(o);
@@ -56,6 +61,22 @@ window.fokus = () => term?.focus();
 window.tippe = s => term?.input(s, true);
 /* Ausschalten: Linux faehrt herunter, dann kommt der Rest auf die Platte. Gibt die Groesse in MB. */
 window.stop = () => aus ??= (async () => { if (!arbeiter) return 0; const mb = await frag("stop").catch(() => 0); arbeiter.terminate(); return mb; })();
+
+/* ── Ton: Beim ersten bestellt die Seite sich den Spieler (o.ton), bis der so weit ist, liegt der Anfang hier (0,3 s).
+ * window.ton(rein) nimmt ihn ab, window.ton(null) macht stumm ── */
+let hoerer = null, anfang = [], gemeldet = false;
+function tonher(b, o) {
+	if (!gemeldet) { gemeldet = true; o.ton?.(); }
+	if (hoerer) hoerer(b);
+	else if (anfang) { anfang.push(b); while (anfang.reduce((n, x) => n + x.length, 0) > 57600) anfang.shift(); }
+}
+window.ton = rein => { hoerer = rein; if (rein) anfang?.forEach(rein); anfang = null; };
+
+/* Einfrieren: Der Speicher kommt neben die Platte, danach steht sie. Gibt die MB davon. Geht es nicht, laeuft sie weiter (Fehler).
+ * alle: Was die Grafikkarte benutzt, darf zugehen */
+window.einfrieren = alle => frag("einfrieren", { alle });
+/* Wie viele Programme mit Fenster offen sind: Die ueberstehen das Einfrieren nicht */
+window.fensterzahl = () => wl?.windows?.().length || 0;
 
 /* Alles auf die Platte bringen, die VM laeuft weiter (fuer "Sichern") */
 window.sichere = () => frag("sichere");
@@ -108,6 +129,11 @@ async function fenster(port, o) {
 			readv: async (id, lese) => { const teile = await frag("bild", { id, lese: lese.map(l => [l.offset, l.dst.length]) }); teile.forEach((b, i) => lese[i].dst.set(b)); },
 			read: async (id, offset, dst) => { const [b] = await frag("bild", { id, lese: [[offset, dst.length]] }); dst.set(b); },
 			close: id => arbeiter.postMessage({ a: "bildzu", id }),
+		},
+		/* OpenGL-Programme zeichnen auf der Grafikkarte (WebGL im Worker), ihr Bild kommt fertig von dort. Ohne Deckkraft: XR24, XB24 */
+		gpu: {
+			resolve: r => r.offset ? null : frag("glbild", { id: r.resource, wie: { width: r.width, height: r.height, opaque: r.format === 0x34325258 || r.format === 0x34324258, flipY: !!(r.flags & 1) } }).catch(() => null),
+			release: b => b?.close?.(),
 		},
 	});
 	window.wland = wl;
