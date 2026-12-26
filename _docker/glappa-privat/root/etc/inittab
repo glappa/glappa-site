@@ -6,5 +6,6 @@
 ::once:/sbin/openrc default
 ::respawn:/etc/glappa/draht
 ::respawn:/etc/glappa/torstand
+::respawn:/usr/local/bin/durchlass
 tty1::respawn:/etc/glappa/desktop
 ::shutdown:/sbin/openrc shutdown

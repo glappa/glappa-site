@@ -432,6 +432,9 @@ Gibt es eine neuere Grundplatte, wird eine bestehende VM beim Einschalten auf de
 Programme und Einstellungen des Users bleiben, vorher gibt es einen Schnappschuss, der bei einem Fehler zurueckkommt.
 Pakete (Firefox) kann `umzug` nicht bringen, es hat kein Netz: Die holt sich die VM beim ersten Start danach einmal selbst
 (`apk upgrade` im Hintergrund, `/etc/glappa/rc`, gemerkt in `/var/lib/glappa/stand`; gemessen rund 30 s, ab Fassung a0f91a6d1e97).
+Jede VM hat ihre eigene `/etc/machine-id`: Der Bau loescht sie aus dem Abbild, dbus legt beim ersten Start eine an. Loeschen, nicht
+leeren, an einer leeren Datei scheitert `dbus-uuidgen --ensure`. Bis a0f91a6d1e97 hatten alle VMs einer Fassung dieselbe, `umzug`
+nimmt genau diese fuenf weg. "Privat surfen" bekommt bei jedem Start eine neue.
 Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - **Ein Fenstermanager fuer alles:** Das dwm in der VM hat keine eigene Leiste, seine neun Tags sind die
   Desktops 1 bis 9 der Seite (`_docker/glappa-linux/desktops.h`, wie im Glappa-Linux im Browser). Jedes
@@ -620,8 +623,8 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   (3,4 MB mit 10 Bildern) und pcap. Nicht getestet: Laeufe ueber 10 min (Process-Monitor-Grenze, 1-GB-Grenze des Mitschnitts).
 - YouTube „Video nicht verfuegbar“ oder Googles Seite ueber ungewoehnlichen Datenverkehr: Google sperrt die Adresse,
   ueber die die VM ins Netz geht. Die schnellen VMs gehen ueber den PC und damit ueber sein VPN; viele VPN-Server und
-  fast alle Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf
-  google.com/sorry.
+  manche Tor-Ausgaenge sperrt YouTube zeitweise. Kein Fehler der VM: derselbe Abruf direkt vom PC landet dann auch auf
+  google.com/sorry. "Privat surfen" sucht sich selbst einen Ausgang, der geht (`durchlass`, siehe dort).
 - Besucher laden die Grundplatten fertig von GitHub (Release `grundplatten-...`, nicht vom VPS). Das
   Hilfsprogramm prueft sie gegen die SHA-256 in `FERTIG` (`tools/vmturbo.py`). Neue Fassung: `build.sh --pull --no-cache`
   (sonst nimmt Docker die alten Pakete), die
@@ -693,13 +696,22 @@ daneben, zum Herunterladen gibt es sie nicht.
 - Grenzen: Der Internet-Anbieter sieht, DASS jemand Tor benutzt, nicht wofuer. Wer sich irgendwo mit Namen
   anmeldet, ist dort bekannt. Jede Sitzung waehlt neue Einstiegsrechner (wie Tails). Der Arbeitsspeicher
   der VM koennte unter Windows in die Auslagerungsdatei von WSL geraten.
-- Manche Seiten sperren Tor: login.live.com (Outlook.com, jedes Microsoft-Konto) antwortet fast jedem Ausgang mit
-  einem leeren "400 Bad Request", auch auf `https://login.live.com/` selbst (gemessen 2026-12-16: 2 von 41 Wegen
-  kamen durch, direkt immer 200/302; login.microsoftonline.com geht ueber Tor). Das liegt nicht an der VM, und
-  Strg+Umschalt+L ("Neuer Tor-Kanal fuer diese Seite") hilft dort kaum. Fuer Outlook also einen normalen Browser
-  nehmen: wer sich mit seinem Konto anmeldet, ist der Seite ohnehin bekannt. Bei Seiten, die nur manche Ausgaenge
-  sperren, hilft Strg+Umschalt+L; der Helfer kennt beides. Feste Ausgaenge (`ExitNodes`) setzen wir nicht, die
-  machten die VM erkennbar; automatisch neue Wege durchprobieren auch nicht (bei 1 von 20 dauerte das Minuten).
+- **YouTube und Outlook.com gehen trotz Tor-Sperre** (`_docker/glappa-privat/durchlass`, ab Hilfsprogramm 31): Beide sperren
+  nicht Tor, sondern einzelne Ausgaenge, login.live.com fast alle (leeres "400 Bad Request", gemessen am 26.12.2026: 3 von 84
+  Wegen offen). `durchlass` steht zwischen dem Kaefig des Tor Browsers und Tor. Geht der Browser zu einer der beiden Seiten,
+  probiert es bis zu 16 Wege zugleich, hoechstens 200 in 60 s, und nimmt den ersten, den die Seite durchlaesst. Solange steht in
+  der Leiste „Tor: suche einen Weg zu Outlook (25 probiert)“. Gemessen: YouTube 1 s, Outlook meist 3 bis 16 s, 18 von 19
+  Suchen fanden einen Weg. Nach einer vergeblichen Suche wartet es 20 s, dann sucht es beim Neuladen wieder.
+  - Es bleibt alles bei Tor: Die Wege wuerfelt Tor selbst (kein `ExitNodes`, kein fremder Proxy), jede Webseite behaelt ihren
+    eigenen, nach Strg+Umschalt+L sucht es einen neuen. `durchlass` laeuft als eigener Benutzer, den die Firewall nicht ins Netz
+    laesst, und sieht nur, zu welchem Rechner es geht. Faellt es aus, kommt der Browser nirgends hin.
+  - Preis: Die Seite sieht kurz vor dem Besuch ein paar Dutzend leere Abrufe von anderen Tor-Ausgaengen und koennte sie dem
+    Besuch zuordnen. Wer dahinter sitzt, sieht sie nicht. Wer sich mit seinem Konto anmeldet, ist der Seite ohnehin bekannt.
+  - Eine weitere Seite: in `dienste` in `main.go` eintragen (womit man prueft, woran man „gesperrt“ erkennt). Mit drei
+    Argumenten startet es zum Testen neben einem beliebigen Tor.
+  - Dass die Startseite von Outlook immer „500“ zeigte, lag an uns: Dem SocksPort fehlten `IPv6Traffic PreferIPv6`, die der Tor
+    Browser sonst setzt (`torrc`). Die Anmeldung mit einem echten Konto ist nicht getestet, nur ihre Seite.
+  - Andere Seiten sperren oft nur manche Ausgaenge: dort hilft Strg+Umschalt+L („Neuer Tor-Kanal fuer diese Seite“).
 
 Ohne Hilfsprogramm zeigt „Neue VM“, wie man es einrichtet (was schon da ist, hat einen Haken), die VMs im Browser gehen weiter.
 Unter WSL muss der Benutzer einmal in die Gruppe `kvm` (`wsl -u root usermod -aG kvm <name>`),

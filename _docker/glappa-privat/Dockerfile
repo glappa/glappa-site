@@ -11,6 +11,8 @@
 #     Selbst ein uebernommener Browser kennt die eigene IP nicht und kann nichts an Tor vorbei schicken.
 #   - Die Firewall laesst nur das Programm Tor ins Internet, und nicht ins Heimnetz.
 #   - Kein sudo, kein zweiter Browser, keine Dienste, die nach Hause rufen.
+# Outlook.com und YouTube sperren viele Tor-Ausgaenge. Zwischen Kaefig und Tor sitzt darum durchlass (durchlass/main.go): es sucht
+# fuer diese Seiten einen Weg durchs Tor-Netz, den sie durchlassen. Der Browser bleibt dabei, wie er ist.
 # Mit Speicher (so waehlt man es beim Einrichten): Das System bleibt nur lesbar und ist bei jedem Start frisch, wie
 # bei Tails. Dazu kommt eine zweite, verschluesselte Platte, auf der nur liegt, was der Benutzer behalten will: seine
 # Dateien, die Lesezeichen des Tor Browsers und die Einstiegsrechner von Tor (root/etc/glappa/daten).
@@ -38,6 +40,12 @@ RUN set -e; apt-get update -qq; apt-get upgrade -y -qq >/dev/null 2>&1; apt-get 
     echo 'user:x:1000:1000::/home/user:/bin/bash' >> /etc/passwd; echo 'user:x:1000:' >> /etc/group; mkdir -p /home/user /opt/tor-browser; \
     rm -rf /var/lib/apt /var/cache /var/log/* /usr/share/doc /usr/share/man /usr/share/locale /usr/share/info /etc/machine-id; du -xsh /
 
+# ── durchlass: ein einziges Programm ohne Bibliotheken. In Go, denn es liest, was aus dem Kaefig kommt: kein Speicherfehler moeglich ──
+FROM amd64/alpine:3.25 AS durchlass
+RUN apk add -q go
+COPY glappa-privat/durchlass/ /src/
+RUN cd /src && go vet . && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /durchlass .
+
 # Zuerst apk upgrade (oben apt-get upgrade): was schon im Abbild von Docker steckt, hebt die Installation nicht an.
 FROM amd64/alpine:3.25 AS root
 RUN apk upgrade -q -U && apk add -q alpine-base openrc linux-virt mkinitfs eudev udev-init-scripts udev-init-scripts-openrc \
@@ -51,11 +59,13 @@ COPY glappa-turbo/root/usr/local/bin/terminal glappa-linux/root/usr/local/bin/ge
 COPY glappa-turbo/root/etc/X11/ /etc/X11/
 COPY glappa-turbo/root/etc/acpi/ /etc/acpi/
 COPY glappa-privat/root/ /
+COPY --from=durchlass /durchlass /usr/local/bin/
 COPY --from=unterbau / /kaefig
 COPY --from=browser /tb /kaefig/opt/tor-browser
 RUN set -e; \
     chmod 755 / /etc /etc/glappa /etc/glappa/* /etc/acpi/PWRF/* /usr/local/bin/*; chmod 644 /etc/inittab /etc/nftables.nft /etc/tor/torrc /etc/glappa/umgebung /etc/glappa/stars.xbm /etc/glappa/Xresources; \
     adduser -D -s /bin/bash user; for g in video input; do adduser user $g; done; rm -f /home/user/.xsession; echo '. /etc/glappa/bashrc' > /home/user/.bashrc; echo '. ~/.bashrc' > /home/user/.bash_profile; chown user:user /home/user/.bashrc /home/user/.bash_profile; mkdir -p /daten; passwd -l root >/dev/null; \
+    addgroup -S durchlass; adduser -S -D -H -h /dev/null -s /sbin/nologin -G durchlass durchlass; \
     for s in devfs dmesg udev udev-trigger udev-settle; do rc-update add $s sysinit; done; \
     for s in modules sysctl hostname bootmisc nftables networking; do rc-update add $s boot; done; \
     for s in tor acpid dbus spice-vdagentd; do rc-update add $s default; done; \
@@ -68,8 +78,10 @@ RUN set -e; \
 FROM amd64/alpine:3.25 AS bild
 RUN apk add -q e2fsprogs qemu-img
 COPY --from=root / /rootfs
+# machine-id: legt die Installation von dbus an. Ohne sie wuerfelt jeder Start eine neue (/etc/init.d/dbus, die Platte ist nur lesbar)
 RUN set -e; mkdir /out; mv /rootfs/boot/vmlinuz /rootfs/boot/initramfs /out/; cp /rootfs/kaefig/opt/tor-browser/fassung /out/; \
     echo localhost > /rootfs/etc/hostname; printf '127.0.0.1 localhost\n' > /rootfs/etc/hosts; rm -f /rootfs/etc/resolv.conf; : > /rootfs/etc/resolv.conf; \
+    rm -f /rootfs/etc/machine-id /rootfs/var/lib/dbus/machine-id /rootfs/kaefig/var/lib/dbus/machine-id; \
     rm -rf /rootfs/proc/* /rootfs/sys/* /rootfs/dev/* /rootfs/.dockerenv; mkdir -p /rootfs/media; \
     MB=$(( $(du -xsm /rootfs | cut -f1) * 12 / 10 + 64 )); \
     mke2fs -q -t ext4 -O ^has_journal -m 0 -d /rootfs -L privat64 /tmp/platte.raw ${MB}M; \

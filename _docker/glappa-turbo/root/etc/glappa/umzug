@@ -21,5 +21,10 @@ cp -a /etc/tor/torrc $z/etc/tor/ && cp -a /etc/nftables.nft $z/etc/ && mkdir -p 
 cp -a /usr/local/bin/. $z/usr/local/bin/ || { umount $z; ende 'FEHLER Programme'; }   # alle unsere, auch neue (anzeige fehlte so)
 # Tor starten ging bisher ueber "doas rc-service": aeltere VMs haben dafuer "permit nopass :wheel", das reicht auch fuer tordienst
 k=$(uname -r); [ -d $z/lib/modules/$k ] || { rm -rf $z/lib/modules/*; cp -a /lib/modules/$k $z/lib/modules/ || { umount $z; ende 'FEHLER Module'; }; }
+# Bis Fassung a0f91a6d1e97 steckte die machine-id im Abbild, alle VMs einer Fassung hatten also dieselbe. Nur diese fuenf kommen weg,
+# beim naechsten Start macht sich die VM ihre eigene (/etc/init.d/dbus). Eine schon eigene bleibt. Neuere Abbilder haben keine mehr.
+case $(cat $z/etc/machine-id 2>/dev/null) in
+	0eb7f24e9df699daad427bc26b1f3554|fecbdd34aee44a7cc439b7156b201f84|24058cf29ba2372287f55ef46b227a64|470e0ceb6c7c117ffe9faa4b6b22d5f0|907f925e55cf42f9ecb41b4f6b2fc7b4) rm -f $z/etc/machine-id ;;
+esac
 umount $z || ende 'FEHLER aushaengen'
 ende OK

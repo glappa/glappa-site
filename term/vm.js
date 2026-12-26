@@ -609,7 +609,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 30;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 31;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -3936,7 +3936,7 @@ function verdrahte(m) {
 		else if (cmd === "desk" && m.eins) desks(m, rest);
 		else if (cmd === "lage" && m.eins) { m.desk.lage = rest.split(" "); ausschnitt(m); }
 		/* Die Server-VM weiss nicht, ob ihr Ausgang gerade Tor oder direkt geht, und sagt immer "Tor an": hier richtigstellen */
-		else if (cmd === "stat") { m.werte = fern(m.c) && server.jetzt?.tor === false ? rest.replace(/\bTor an\b/, T("WAN direkt")) : rest; werte(); }
+		else if (cmd === "stat") { m.werte = fern(m.c) && server.jetzt?.tor === false ? rest.replace(/\bTor an\b/, T("WAN direkt")) : privat(m.c) ? torzeile(rest) : rest; werte(); }
 		else if (cmd === "last") {                /* die Server-VM misst sich selbst */
 			const [cpu, ram, seit, daten] = rest.split(" ").map(Number);
 			m.mess = { cpu, ram, seit };
@@ -4297,6 +4297,8 @@ function stilzeile(m) {
 let stilwarte;
 addEventListener("wmstil", () => { clearTimeout(stilwarte); stilwarte = setTimeout(() => { for (const m of on.values()) if (m.legt) stilzeile(m); }, 120); });
 /* CPU, Speicher, Netz fuer die Anzeige: von der VM, die man gerade sieht, sonst von irgendeiner, die laeuft */
+/* "Privat surfen" schickt seine Zeile fertig auf Deutsch (etc/glappa/status), hier Teil fuer Teil uebersetzt */
+const torzeile = z => z.split(" | ").map(x => { const w = []; return T(x.replace(/\d+|Outlook|YouTube/g, v => `{${w.push(v) - 1}}`), ...w); }).join(" | ");
 function werte() { const l = [...on.values()].filter(m => m.werte); status("werte", (l.find(m => m.desk.tags & seen()) || l[0])?.werte || ""); }
 async function verbinde(m, frisch) {
 	const box = make("div", "vnc");

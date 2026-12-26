@@ -63,9 +63,12 @@ RUN apk add -q e2fsprogs qemu-img
 COPY --from=root / /rootfs
 # Name, hosts und resolv.conf erst hier: beim Bauen blendet Docker seine eigenen darueber, was man
 # dort hineinschreibt, kommt nicht ins Abbild.
+# machine-id: legt die Installation von dbus an, dann haetten alle VMs dieselbe. Weg damit, beim ersten Start macht sich jede VM
+# ihre eigene (/etc/init.d/dbus). Loeschen, nicht leeren: an einer leeren Datei scheitert dbus-uuidgen, und dbus startet nicht.
 RUN set -e; mkdir /out; mv /rootfs/boot/vmlinuz /rootfs/boot/initramfs /out/; \
     echo glappa > /rootfs/etc/hostname; printf '127.0.0.1 localhost glappa\n' > /rootfs/etc/hosts; \
     rm -f /rootfs/etc/resolv.conf; printf 'nameserver 127.0.0.1\n' > /rootfs/etc/resolv.conf; \
+    rm -f /rootfs/etc/machine-id /rootfs/var/lib/dbus/machine-id; \
     rm -rf /rootfs/proc/* /rootfs/sys/* /rootfs/dev/* /rootfs/.dockerenv; \
     MB=$(( $(du -xsm /rootfs | cut -f1) * 13 / 10 + 512 )); \
     mke2fs -q -t ext4 -m 1 -d /rootfs -L glappa64 /tmp/platte.raw ${MB}M; \

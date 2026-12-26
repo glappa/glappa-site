@@ -1,6 +1,10 @@
-# Nur ein Anschluss: ein Socket, den der Kaefig des Browsers sieht. Der Tor Browser meldet sich je Webseite
-# mit einem anderen Namen an, Tor gibt jeder davon einen eigenen Weg durchs Netz (IsolateSOCKSAuth).
-SocksPort unix:/run/glappa-tor/socks WorldWritable RelaxDirModeCheck
+# Nur ein Anschluss: ein Socket fuer durchlass, den Vermittler vor dem Kaefig des Browsers. Der Tor Browser meldet sich je Webseite
+# mit einem anderen Namen an, Tor gibt jeder davon einen eigenen Weg durchs Netz (IsolateSOCKSAuth). Die Zusaetze hinten setzt der
+# Tor Browser bei seinem eigenen Tor genauso. Ohne IPv6 antwortet outlook.live.com jedem Ausgang mit 500 (gemessen 2026-12-26),
+# ohne KeepAlive wechselt der Weg nach zehn Minuten, auch mitten in einer Anmeldung.
+SocksPort unix:/run/glappa-tor/socks WorldWritable RelaxDirModeCheck IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth
+# durchlass baut beim Suchen viele Wege. Langsame haengen bis zu einer Minute, ab 32 davon (Vorgabe) liesse Tor alle anderen warten
+MaxClientCircuitsPending 128
 ControlPort 0
 DataDirectory /var/lib/tor
 Log notice file /run/glappa-tor/log

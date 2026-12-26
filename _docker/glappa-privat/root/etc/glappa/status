@@ -1,8 +1,11 @@
 #!/bin/bash
-# Fuer die Leiste der Webseite
-while sleep 2; do
+# Fuer die Leiste der Webseite. Sucht durchlass gerade einen Weg zu Outlook oder YouTube, steht das da
+while sleep 1; do
 	p=$(cat /run/torstand 2>/dev/null)
 	[ "$p" = 100 ] && t='Tor verbunden' || t="Tor verbindet ${p:-0} %"
+	w=; read -r w 2>/dev/null < /run/durchlass-stand/stand; [ "$w" ] && t="Tor: $w"
 	[ -e /run/daten ] && s='deine Dateien sind verschlüsselt' || s='nichts wird gespeichert'
+	[ "$t$s" = "$alt" ] && [ $((n = (n + 1) % 3)) != 0 ] && continue     # dasselbe nur ab und zu
+	alt=$t$s
 	echo "stat $t | $s" > /run/glappa/raus
 done

@@ -1,5 +1,5 @@
 #!/bin/bash
-# tor-browser   Der Tor Browser im Kaefig: eigenes, leeres Netz (nur der Socket zu Tor), eigene Prozesse, eigenes Geraete-
+# tor-browser   Der Tor Browser im Kaefig: eigenes, leeres Netz (nur der Socket zu durchlass, dahinter Tor), eigene Prozesse, eigenes Geraete-
 # verzeichnis, das System darin nur lesbar. Sein Ordner liegt als fluechtige Schicht im Arbeitsspeicher:
 # jeder Start beginnt frisch, beim Schliessen ist alles weg. (Updates holt er sich selbst, ueber Tor.)
 # Mit Speicher (daten) bleiben wie bei Tails nur die Lesezeichen und die Downloads: Sein Profil kommt auch dann bei jedem
@@ -17,7 +17,7 @@ exec bwrap --unshare-user --unshare-net --unshare-pid --unshare-uts --unshare-cg
 	--ro-bind $k/usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind $k/etc /etc \
 	--proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /home/user \
 	--overlay-src $k$tb --tmp-overlay $tb "${mehr[@]}" \
-	--ro-bind /tmp/.X11-unix /tmp/.X11-unix --ro-bind /run/glappa-tor/socks /run/tor.socks \
+	--ro-bind /tmp/.X11-unix /tmp/.X11-unix --ro-bind /run/durchlass /run/durchlass \
 	--clearenv --setenv HOME /home/user --setenv PATH /usr/bin --setenv DISPLAY :0 --setenv LANG C.UTF-8 --setenv MOZ_ENABLE_WAYLAND 0 --setenv NO_AT_BRIDGE 1 \
-	--setenv TOR_SKIP_LAUNCH 1 --setenv TOR_PROVIDER none --setenv TOR_SOCKS_IPC_PATH /run/tor.socks \
+	--setenv TOR_SKIP_LAUNCH 1 --setenv TOR_PROVIDER none --setenv TOR_SOCKS_IPC_PATH /run/durchlass/socks \
 	--chdir $tb/Browser ./start-tor-browser --verbose
