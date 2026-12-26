@@ -3512,7 +3512,7 @@ async function startqemu(m, key) {
 		cmdline: ["glappa.name=" + hostname(c), "glappa.time=" + Math.floor(Date.now() / 1000), "glappa.tz=" + tz,
 			"glappa.netz=" + (m.lan ? "voll" : "browser"), "glappa.mirror=" + spiegel].join(" "),
 		zeile: t => t === "zu" ? on.get(c.id) === m && shellzu(m) : t === "aus" ? on.get(c.id) === m && stop(m) : t.startsWith("stat ") && stats(m, t.slice(5)),
-		say: text => say(m, text), title: t => { m.title = t || c.name; if (page === c.id) settitle(win, m.title); },
+		say: (text, mb) => { if (mb && mb !== c.mb && !c.fluechtig && on.get(c.id) === m) { c.mb = mb; keep(c); zahlen(c); } say(m, text); }, title: t => { m.title = t || c.name; if (page === c.id) settitle(win, m.title); },
 		/* Tasten mit Alt gehoeren der Fensterverwaltung, auch wenn der Rahmen den Fokus hat */
 		alt: e => !dispatchEvent(new KeyboardEvent("keydown", e)) });
 	if (on.get(c.id) !== m) return;

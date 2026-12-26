@@ -79,7 +79,7 @@ async function an(o) {
 	const t0 = performance.now(), dateien = Promise.all([hole(hier("alpine.erofs")), hole(hier("wlandr")), hole(hier("gast.txt")), hole(hier("pakete/glappa.rsa.pub"))]);
 	dateien.catch(() => {});
 	disk = await UserDisk.open(o.id, o.disk, o.key, o.ram);
-	disk.say = s => sende({ a: "say", t: s });
+	disk.say = s => sende({ a: "say", t: s, mb: disk.db && !disk.ungezaehlt ? disk.mb : 0 });
 	/* Eingefroren? Dann so weiter, wie sie war, auch mit ihren Kernen */
 	let eis = null, schirm = "", warum = "";
 	if (disk.eis) try { ({ eis, schirm } = auspacken(await disk.eisraus())); } catch (e) { warum = e.message; }

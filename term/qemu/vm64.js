@@ -109,7 +109,7 @@ window.start = async o => {
 	term.write(`\x1b[96mGLAPPA BIOS v1.337\x1b[0m  Alpine Linux (x86_64) in QEMU, Speicher ${o.mem} MB, ${cpus} ${cpus > 1 ? "Kerne" : "Kern"}\r\n`);
 
 	disk = await UserDisk.open(o.id, undefined, o.key, o.ram);
-	disk.say = o.say;
+	disk.say = s => o.say(s, disk.db && !disk.ungezaehlt ? disk.mb : 0);
 	size = disk.byteLength;
 	if (disk.db) {
 		const ks = await done(disk.store().getAllKeys());

@@ -14,7 +14,7 @@ let term, merker, arbeiter, aus = null, nr = 0;
 const offen = new Map();                                   /* Nummer -> Antwort aus dem Worker */
 const frag = (was, mehr = {}, weg = []) => new Promise((ok, bad) => { offen.set(++nr, [ok, bad]); arbeiter.postMessage({ a: was, nr, ...mehr }, weg); });
 
-/* o: wie in qemu/vm64.js: { id, key, ram, mem, cpus, font, name, tz, voll, spiegel, say(text), title(text), zeile(text),
+/* o: wie in qemu/vm64.js: { id, key, ram, mem, cpus, font, name, tz, voll, spiegel, say(text, belegte MB), title(text), zeile(text),
  *     alt(event), frame(rahmen), mac, kb (Tastatur), dateien(liste) (hereingezogen), gib(daten, name) (kommt heraus),
  *     ton() (sie macht den ersten Ton), fenster(port) (ein Programm mit Fenster), hw (was sie haben soll, siehe rechner.js) } */
 window.start = async o => {
@@ -42,7 +42,7 @@ window.start = async o => {
 			else if (d.a === "netz") o.frame?.(d.b);
 			else if (d.a === "ton") tonher(d.b, o);
 			else if (d.a === "zeile") o.zeile(d.t);
-			else if (d.a === "say") o.say(d.t);
+			else if (d.a === "say") o.say(d.t, d.mb);
 			else if (d.a === "antwort") { const [gut, schlecht] = offen.get(d.nr) || []; offen.delete(d.nr); d.fehler ? schlecht?.(new Error(d.fehler)) : gut?.(d.wert); }
 			else if (d.a === "fenster") o.fenster(d.port);
 			else if (d.a === "gib") o.gib(d.b, d.name);
