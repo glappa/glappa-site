@@ -228,13 +228,14 @@ sudo chown -R www-data:www-data /var/www/html/.well-known
 #   glappa-search.js  Dateiformat-Filter fuer die Bilder-Suche
 #   glappa-bild.js    "Mit Bild suchen" (+ glappa-bild.css)
 #   glappa-text.js    Text im Bild lesen (+ glappa-text-worker.js und ocr/)
+#   glappa-ueb.js     ... und uebersetzen (+ glappa-ueb-worker.js)
 sudo mkdir -p /var/www/search-static
-for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js glappa-bild.js glappa-bild.css glappa-text.js glappa-text-worker.js; do
+for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js glappa-bild.js glappa-bild.css glappa-text.js glappa-text-worker.js glappa-ueb.js glappa-ueb-worker.js; do
     if [ -f "$PROJECT/searxng-static/$asset" ]; then
         sudo cp "$PROJECT/searxng-static/$asset" /var/www/search-static/
         ok "$asset nach /var/www/search-static/ deployed"
     else
-        warn "FEHLT: $PROJECT/searxng-static/$asset — die Suche braucht alle 8 Assets"
+        warn "FEHLT: $PROJECT/searxng-static/$asset — die Suche braucht alle 10 Assets"
     fi
 done
 sudo rm -rf /var/www/search-static/ocr          # alte Versionen nicht ansammeln

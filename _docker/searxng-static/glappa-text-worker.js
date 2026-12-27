@@ -21,10 +21,11 @@ async function holen(name) {
 async function netz(name) {
   return ort.InferenceSession.create(new Uint8Array(await (await holen(name)).arrayBuffer()), { logSeverityLevel: 3 });
 }
+/* Je Schrift ein eigenes Lesenetz: "" ist das lateinische, sonst "-thai" usw. */
 const einmal = {};
-const finder = () => einmal.f ||= netz("finden.onnx");
-const leser = () => einmal.l ||= netz("lesen.onnx");
-const zeichensatz = () => einmal.z ||= holen("zeichen.json").then((r) => r.json());
+const finder = () => einmal.finder ||= netz("finden.onnx");
+const leser = (schrift) => einmal["l" + schrift] ||= netz("lesen" + schrift + ".onnx");
+const zeichensatz = (schrift) => einmal["z" + schrift] ||= holen("zeichen" + schrift + ".json").then((r) => r.json());
 
 /* Zielflaeche zb x zh fuellen: Zielpunkt (x, y) liegt im Bild bei
  * p + x * u + y * v. Bei Verkleinerung mitteln n x n Punkte. */
@@ -134,7 +135,8 @@ async function finden(bild, faktor, nochmal) {
       const innen = await gerade(bild, kasten);
       if (innen.length) { kaesten.push(...innen); continue; }
     }
-    if (summe / zahl >= KASTEN) kaesten.push(kasten);
+    kasten.p = summe / zahl;
+    if (kasten.p >= KASTEN) kaesten.push(kasten);
   }
   return nochmal ? einmalig(kaesten) : kaesten;
 }
@@ -161,14 +163,14 @@ async function gerade(bild, k) {
     teil.data[i * 4 + 2] = bl;
   });
   return (await finden(teil, 1, false)).map((q) => ({
-    mx: ecke[0] + (q.mx * c - q.my * s) / f, my: ecke[1] + (q.mx * s + q.my * c) / f, w: k.w + q.w, b: q.b / f, h: q.h / f
+    mx: ecke[0] + (q.mx * c - q.my * s) / f, my: ecke[1] + (q.mx * s + q.my * c) / f, w: k.w + q.w, b: q.b / f, h: q.h / f, p: q.p
   }));
 }
 
 /* Eine Zeile lesen -> { kasten, zeichen: [[Zeichen, Mitte 0..1, Sicherheit]] } */
-async function lesen(bild, k) {
-  const s = await leser(), satz = await zeichensatz();
-  if (k.h > 1.6 * k.b && k.h > 30) k = { mx: k.mx, my: k.my, b: k.h, h: k.b, w: k.w - Math.PI / 2 };    /* hochkant */
+async function lesen(bild, k, schrift) {
+  const s = await leser(schrift), satz = await zeichensatz(schrift);
+  if (k.h > 1.6 * k.b && k.h > 30) k = { mx: k.mx, my: k.my, b: k.h, h: k.b, w: k.w - Math.PI / 2, p: k.p };    /* hochkant */
   const zh = 48, zb = Math.max(48, Math.min(3200, Math.ceil(k.b / k.h * zh / 8) * 8)), n = zb * zh, d = new Float32Array(3 * n);
   const c = Math.cos(k.w), si = Math.sin(k.w), fx = k.b / zb, fy = k.h / zh;
   abtasten(bild, zb, zh, [k.mx - k.b / 2 * c + k.h / 2 * si, k.my - k.b / 2 * si - k.h / 2 * c], [c * fx, si * fx], [-si * fy, c * fy], (i, r, g, b) => {
@@ -199,16 +201,25 @@ async function lesen(bild, k) {
     }
     if (hell - dunkel > 0.5) zeichen.push(["\u2013", (x.t1 + y.t0 + 1) / 2 / T, 0.5]);
   });
-  return { kasten: k, zeichen };
+  return { kasten: k, zeichen: schrift === "-arabisch" ? leserichtung(zeichen) : zeichen };
+}
+/* Arabisch kommt von links nach rechts aus dem Netz: umdrehen, nur Zahlen
+ * und lateinische Woerter darin bleiben, wie sie sind. */
+function leserichtung(z) {
+  z.reverse();
+  for (const m of z.map((x) => x[0]).join("").matchAll(/[A-Za-z0-9](?:[\w .,:/%+-]*[A-Za-z0-9])?/g)) {
+    z.splice(m.index, m[0].length, ...z.slice(m.index, m.index + m[0].length).reverse());
+  }
+  return z;
 }
 
 let bild = null, reihe = Promise.resolve();
 self.onmessage = (ev) => {
-  const a = ev.data;
+  const a = ev.data, schrift = a.schrift ? "-" + a.schrift : "";
   if (a.bild) bild = a.bild;
   reihe = reihe.then(async () => {
     if (a.art === "finden") return finden(bild, a.faktor, true);
-    if (a.art === "lesen") return lesen(bild, a.kasten);
-    return leser().then(() => null);                          /* "bereit": Netz schon mal laden */
+    if (a.art === "lesen") return lesen(bild, a.kasten, schrift);
+    return leser(schrift).then(() => null);                         /* "bereit": Netz schon mal laden */
   }).then((wert) => self.postMessage({ nr: a.nr, wert }), (e) => self.postMessage({ nr: a.nr, fehler: String(e && e.message || e) }));
 };

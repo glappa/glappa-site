@@ -295,6 +295,11 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 }
 .gb-wort::selection { background: rgba(66, 133, 244, 0.5) !important; color: transparent !important; }
 .gb-wort.gb-aussen { -webkit-user-select: none; user-select: none; }
+/* Uebersetzung: Original abgedeckt, der neue Text sichtbar an derselben Stelle */
+.gb-decke { position: absolute; border-radius: 3px; }
+.gb-uebersetzt .gb-wort { color: var(--gb-schriftfarbe) !important; }
+.gb-uebersetzt .gb-wort::selection { color: var(--gb-schriftfarbe) !important; }
+.gb-uebersetzt .gb-stueck::before { content: none; }
 .gb-wackelig { border-bottom: 2px dotted #ffd400; box-sizing: border-box; }
 .gb-stellen-an { touch-action: none; }
 
@@ -314,7 +319,7 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 
 .gb-blase {
   position: absolute;
-  z-index: 5;
+  z-index: 50;
   display: flex;
   overflow: hidden;
   background: #2b2d31;
@@ -341,6 +346,33 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 }
 #glappa-bild .gb-blase > * + * { border-left: 1px solid rgba(255, 255, 255, 0.2) !important; }
 #glappa-bild .gb-blase > :is(a, button):hover { background: rgba(255, 255, 255, 0.14) !important; }
+
+/* Uebersetzung einer markierten Stelle */
+#glappa-bild .gb-blase-text { display: block; width: max-content; max-width: min(100%, 420px); white-space: normal; }
+#glappa-bild .gb-blase-text > p { max-height: 220px; overflow: auto; font-size: 1rem !important; line-height: 1.45 !important; -webkit-user-select: text; user-select: text; }
+#glappa-bild .gb-blase-text > button { width: 100%; border-top: 1px solid rgba(255, 255, 255, 0.2) !important; border-left: none !important; }
+
+.gb-lesen > .gb-auswahl { margin-top: 10px; }
+.gb-sprachen, .gb-lesen > .gb-auswahl { isolation: isolate; }     /* sonst liegen die Felder ueber dem kleinen Menue */
+.gb-sprachen { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+.gb-sprachen[hidden] { display: none; }
+.gb-auswahl { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--gb-leise); font-size: 0.92rem; }
+#glappa-bild .gb-auswahl select {
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 6px 28px 6px 9px !important;
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(45deg, transparent 50%, var(--gb-leise) 50%) right 15px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--gb-leise) 50%) right 10px center / 5px 5px no-repeat, var(--gb-feld) !important;
+  border: 1px solid var(--gb-linie);
+  border-radius: 8px;
+  color: var(--gb-text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+#glappa-bild .gb-auswahl option { background: var(--gb-feld); color: var(--gb-text); }
 
 /* Waehrend des Lesens wandert ein heller Streifen uebers Bild */
 .gb-sucht { margin-top: 12px; }

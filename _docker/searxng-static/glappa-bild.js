@@ -12,7 +12,7 @@
  * damit Neu laden und der Zurueck-Knopf ohne neue Suche funktionieren.
  *
  * "Text lesen" legt den Text markierbar uebers Bild (glappa-text.js, laeuft
- * ganz im Browser). Mit dem Haken "Nur Text lesen" entfaellt die Suche, das Bild
+ * ganz im Browser), "Uebersetzen" ersetzt ihn dort (glappa-ueb.js, ebenso). Mit dem Haken "Nur Text lesen" entfaellt die Suche, das Bild
  * verlaesst das Geraet dann gar nicht.
  *
  * Wird wie glappa-search.js per Apache/nginx vor </body> injiziert, das
@@ -231,7 +231,7 @@
   function melden(t) { meldung.textContent = t || ""; }
 
   [kopf, ablage, hakenZeile, linkReihe, meldung,
-   el("p", "gb-leise", "Zum Suchen geht das Bild verkleinert an Yandex. Glappa speichert es nicht."),
+   el("p", "gb-leise", "Zum Suchen geht das Bild verkleinert an Yandex. Glappa speichert es nicht. Text lesen und übersetzen läuft auf deinem Gerät."),
    datei].forEach(function (x) { feld.appendChild(x); });
   box.appendChild(feld);
 
@@ -328,17 +328,24 @@
   var original = null, originalId = "", originalAdresse = "";   /* volle Aufloesung, nur im Speicher */
   var lesung = null;                      /* { id, kasten } des letzten Lesens */
 
-  function textLaden() {
-    if (window.glappaText) return Promise.resolve();
+  function skriptLaden(name, meldung) {
     return new Promise(function (ok, fehler) {
       var s = el("script");
-      s.src = "/glappa-text.js";
+      s.src = "/" + name;
       s.onload = ok;
-      s.onerror = function () { s.remove(); fehler(new Error("Die Texterkennung konnte nicht geladen werden.")); };
+      s.onerror = function () { s.remove(); fehler(new Error(meldung)); };
       document.head.appendChild(s);
     });
   }
-  function lesen(s) {
+  function textLaden() {
+    return window.glappaText ? Promise.resolve() : skriptLaden("glappa-text.js", "Die Texterkennung konnte nicht geladen werden.");
+  }
+  function uebLaden() {
+    return window.glappaUeb ? Promise.resolve() : skriptLaden("glappa-ueb.js", "Der Übersetzer konnte nicht geladen werden.");
+  }
+  /* o: { schrift } von Hand gewaehlt, { uebersetzen } gleich danach uebersetzen */
+  function lesen(s, o) {
+    o = o || {};
     var kasten = el("section", "gb-abschnitt gb-lesen");
     lesung = { id: s.id, kasten: kasten };
     var stand = el("p", "gb-status", "Texterkennung wird geladen …");
@@ -349,39 +356,106 @@
       var vorab = window.glappaText.buehne(bildAdresse(s), null);
       vorab.classList.add("gb-sucht");
       kasten.appendChild(vorab);
-      return window.glappaText.lesen(originalId === s.id && original || bildAdresse(s), function (t) { stand.textContent = t; });
+      return window.glappaText.lesen(originalId === s.id && original || bildAdresse(s), function (t) { stand.textContent = t; }, o.schrift);
     }).then(function (text) {
       s.text = text;
       var gemerkt = erinnern(s.id) || s;    /* evtl. sind die Treffer inzwischen da */
       gemerkt.text = text;
       merken(gemerkt);
-      textFuellen(kasten, s);
+      textFuellen(kasten, s, o.uebersetzen);
     }).catch(function (e) {
       var vorab = kasten.querySelector(".gb-buehne");
       if (vorab) vorab.remove();
       stand.textContent = e.message;
-      kasten.appendChild(knopf("gb-knopf", "Nochmal versuchen", function () { lesen(s); }));
+      kasten.appendChild(knopf("gb-knopf", "Nochmal versuchen", function () { lesen(s, o); }));
     });
   }
   /* Das schaerfste Bild, das da ist: nach dem Neuladen nur noch das kleine. */
   function bildAdresse(s) {
     return originalId === s.id && originalAdresse || s.bild || API + "vorschau?gross=1&cbir=" + encodeURIComponent(s.treffer.cbir);
   }
-  function textFuellen(kasten, s) {
-    var text = s.text, G = window.glappaText;
+  function auswahl(beschriftung, paare, wert, fn) {
+    var l = el("label", "gb-auswahl", beschriftung + " "), w = el("select");
+    paare.forEach(function (p) { var o = el("option", "", p[1]); o.value = p[0]; w.appendChild(o); });
+    w.value = wert;
+    w.addEventListener("change", function () { fn(w.value); });
+    l.appendChild(w);
+    return l;
+  }
+  function textFuellen(kasten, s, gleichUebersetzen) {
+    var text = s.text, G = window.glappaText, finger = window.matchMedia("(pointer: coarse)").matches;
     kasten.textContent = "";
     var kopf = el("div", "gb-textkopf"), knoepfe = el("div", "gb-reihe");
     kopf.appendChild(el("h2", "", "Text im Bild"));
     kopf.appendChild(knoepfe);
     kasten.appendChild(kopf);
+    /* Falls die Schrift falsch erkannt wurde: von Hand waehlen, neu lesen. */
+    var schrift = auswahl("Schrift im Bild:", [["latein", "Lateinisch"]].concat(Object.keys(G.SCHRIFTEN).map(function (k) { return [k, G.SCHRIFTEN[k][0]]; })),
+      text.schrift || "latein", function (wert) { lesen(s, { schrift: wert }); });
     if (!text.stuecke.length) {
       kasten.appendChild(el("p", "", "In diesem Bild ist kein lesbarer Text."));
+      kasten.appendChild(schrift);
       return;
     }
-    var finger = window.matchMedia("(pointer: coarse)").matches;
-    var buehne = G.buehne(bildAdresse(s), text);
+
+    /* ── Uebersetzen ── */
+    var ueb = null, zeigtUeb = false, lauf = 0, nach = "de", von = "";
+    try { nach = localStorage.getItem("glappa_ziel") || "de"; } catch (e) { /* gesperrt */ }
+    var sprachen = el("div", "gb-sprachen"), stand = el("p", "gb-status");
+    sprachen.hidden = stand.hidden = true;
+    stand.setAttribute("role", "status");
+    var ueKnopf = knopf("gb-knopf gb-ueb-knopf", "Übersetzen", function () {
+      if (zeigtUeb) { zeigtUeb = false; zeigen(); } else if (ueb) { zeigtUeb = true; zeigen(); } else uebersetzen();
+    });
+    function uebersetzen() {
+      var ich = ++lauf;
+      ueKnopf.disabled = true;
+      stand.hidden = false;
+      stand.textContent = "Übersetzer wird geladen …";
+      uebLaden().then(function () {
+        return Promise.all([
+          window.glappaUeb.bild(bildAdresse(s), text, von, nach, function (m) { if (ich === lauf) stand.textContent = m; }),
+          window.glappaUeb.sprachen()
+        ]);
+      }).then(function (r) {
+        if (ich !== lauf) return;
+        ueb = r[0];
+        zeigtUeb = !ueb.gleich;
+        ueKnopf.disabled = false;
+        stand.hidden = !ueb.gleich;
+        stand.textContent = ueb.von === ueb.nach ? "Der Text ist schon auf " + window.glappaUeb.name(ueb.nach) + "." : "Hier gibt es nichts zu übersetzen.";
+        sprachen.textContent = "";
+        sprachen.hidden = false;
+        sprachen.appendChild(auswahl("Von", [["", "Automatisch (" + window.glappaUeb.name(ueb.von) + ")"]].concat(r[1].von), von, function (w) { von = w; uebersetzen(); }));
+        sprachen.appendChild(auswahl("nach", r[1].nach, nach, function (w) {
+          nach = w;
+          try { localStorage.setItem("glappa_ziel", w); } catch (e) { /* gesperrt */ }
+          uebersetzen();
+        }));
+        zeigen();
+      }).catch(function (e) {
+        if (ich !== lauf) return;
+        ueKnopf.disabled = false;
+        stand.textContent = e.message;
+      });
+    }
+    function stelleUebersetzen(t, melden) {
+      return uebLaden().then(function () { return window.glappaUeb.stelle(t, von || (ueb ? ueb.von : ""), nach, melden); });
+    }
+
+    /* ── Bild mit Text, Original oder Uebersetzung ── */
+    var buehne = null, stelle = null;
+    function sichtbar() { return zeigtUeb ? ueb.text : text; }
+    function zeigen() {
+      var neu = G.buehne(bildAdresse(s), sichtbar(), zeigtUeb ? null : stelleUebersetzen);
+      if (buehne) buehne.replaceWith(neu);
+      buehne = neu;
+      if (stelle) buehne.stellen(stelle.getAttribute("aria-pressed") === "true");
+      feld.textContent = G.alles(sichtbar());
+      ueKnopf.textContent = zeigtUeb ? "Original zeigen" : "Übersetzen";
+    }
     if (finger) {
-      var stelle = knopf("gb-knopf gb-stellen", "Stelle auswählen", function () {
+      stelle = knopf("gb-knopf gb-stellen", "Stelle auswählen", function () {
         var an = stelle.getAttribute("aria-pressed") !== "true";
         stelle.setAttribute("aria-pressed", an);
         buehne.stellen(an);
@@ -396,20 +470,18 @@
       }
       function vonHand() { liste.open = true; feld.focus(); getSelection().selectAllChildren(feld); fertig(false); }
       if (!navigator.clipboard) { vonHand(); return; }
-      navigator.clipboard.writeText(G.alles(text)).then(function () { fertig(true); }, vonHand);
+      navigator.clipboard.writeText(G.alles(sichtbar())).then(function () { fertig(true); }, vonHand);
     });
     kopieren.setAttribute("aria-live", "polite");
+    knoepfe.appendChild(ueKnopf);
     knoepfe.appendChild(kopieren);
-    kasten.appendChild(buehne);
-    kasten.appendChild(el("p", "gb-leise", finger
-      ? "Text gedrückt halten zum Markieren, oder „Stelle auswählen“ und mit dem Finger einen Rahmen ziehen."
-      : "Text mit der Maus markieren oder einen Rahmen um eine Stelle ziehen, dann " + (MAC ? "⌘C" : "Strg+C") + " oder Rechtsklick und Kopieren."));
+    kasten.appendChild(sprachen);
+    kasten.appendChild(stand);
 
     /* Derselbe Text noch einmal als Liste, fuer kleine Bildschirme. */
     var liste = el("details", "gb-liste"), feld = el("div", "gb-gelesen");
     liste.open = finger;
     liste.appendChild(el("summary", "", "Als Text anzeigen"));
-    feld.textContent = G.alles(text);
     feld.tabIndex = 0;
     feld.setAttribute("role", "textbox");
     feld.setAttribute("aria-readonly", "true");
@@ -426,8 +498,15 @@
       getSelection().selectAllChildren(feld);
     });
     liste.appendChild(feld);
+    zeigen();
+    kasten.appendChild(buehne);
+    kasten.appendChild(el("p", "gb-leise", finger
+      ? "Text gedrückt halten zum Markieren, oder „Stelle auswählen“ und mit dem Finger einen Rahmen ziehen."
+      : "Text mit der Maus markieren oder einen Rahmen um eine Stelle ziehen, dann " + (MAC ? "⌘C" : "Strg+C") + " oder Rechtsklick und Kopieren."));
     if (buehne.querySelector(".gb-wackelig")) kasten.appendChild(el("p", "gb-leise", "Gepunktet unterstrichene Wörter sind unsicher gelesen."));
+    kasten.appendChild(schrift);
     kasten.appendChild(liste);
+    if (gleichUebersetzen) uebersetzen();
   }
   function textKasten(s) {
     if (lesung && lesung.id === s.id) return lesung.kasten;
@@ -439,9 +518,7 @@
   }
   /* Den Textkasten in die offene Ansicht setzen, ohne sie neu zu bauen. */
   function zeigenOhneNeu(s) {
-    var alt = ansicht.querySelector(".gb-lesen"), k = ansicht.querySelector(".gb-lesen-knopf");
-    if (alt) alt.remove();
-    if (k) k.remove();
+    ansicht.querySelectorAll(".gb-lesen, .gb-lesen-knopf").forEach(function (e) { e.remove(); });
     var haupt = ansicht.querySelector(".gb-haupt");
     haupt.insertBefore(textKasten(s), haupt.firstChild);
   }
@@ -550,7 +627,10 @@
       gross.src = quelle;
       gross.addEventListener("click", function () { if (!textKasten(s)) lesen(s); });
       links.appendChild(gross);
-      if (!textKasten(s) && !s.nurText) links.appendChild(knopf("gb-knopf gb-haupt-knopf gb-lesen-knopf", "Text lesen", function () { lesen(s); }));
+      if (!textKasten(s) && !s.nurText) {
+        links.appendChild(knopf("gb-knopf gb-haupt-knopf gb-lesen-knopf", "Text lesen", function () { lesen(s); }));
+        links.appendChild(knopf("gb-knopf gb-haupt-knopf gb-lesen-knopf", "Übersetzen", function () { lesen(s, { uebersetzen: true }); }));
+      }
     } else {
       links.appendChild(el("p", "gb-leise gb-linktext", s.link));
     }

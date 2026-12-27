@@ -150,7 +150,9 @@ _docker/
 │   ├── glappa-bild.css        # Aussehen dazu (Server-Teil: home/bildsuche.py)
 │   ├── glappa-text.js         # Text im Bild lesen und markieren (im Browser)
 │   ├── glappa-text-worker.js  # ... die Rechenarbeit dazu
-│   └── ocr/                   # PP-OCRv5 dafuer, siehe ocr/README.md
+│   ├── glappa-ueb.js          # Text im Bild uebersetzen (im Browser)
+│   ├── glappa-ueb-worker.js   # ... die Rechenarbeit dazu
+│   └── ocr/                   # PP-OCRv5 und Bergamot dafuer, siehe ocr/README.md
 ├── run-search-local.sh              # LOKALES Testen (kein VPS/Domain/TLS)
 ├── docker-compose.search-local.yml  # searxng + nginx-Proxy nur lokal
 ├── nginx-search-local.conf          # nginx-Pendant zu apache/search.glappa.de.conf
