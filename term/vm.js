@@ -458,7 +458,8 @@ function menu(c) {
 		...(m && t && (m.rfb || lv(c) && m.ready) ? [[T("Werkzeuge")],
 			[m.eis ? T("Auftauen") : T("Einfrieren"), () => frieren(m)],
 			...(m.rfb ? [[T("Text eintippen …"), () => tippen(m)]] : []),
-			...(!systems[c.os].basis && !systems[c.os].analyse && !privat(c) && !["kompatibel", "alt64", "libvirt"].includes(profil(c)) ? [[T("Bildschirm mitwachsen lassen …"), () => mitwachsen(m)]] : []),
+			...(!systems[c.os].basis && !systems[c.os].analyse && !privat(c) && !["kompatibel", "alt64", "libvirt"].includes(profil(c)) && !xpschirm(c) ? [[T("Bildschirm mitwachsen lassen …"), () => mitwachsen(m)]] : []),
+			...(xpschirm(c) ? [[T("Auflösung …"), () => aufloesung(m)]] : []),
 			...(privat(c) ? [] : [[T("Bildschirmfoto"), () => fotografieren(m)], [T("Strg+Alt+Entf senden"), () => werkzeug(m, "cad", T("Strg+Alt+Entf ist angekommen."))],
 				[T("Neu starten (Reset)"), () => confirm(T`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", T("Neu gestartet."))]]),
 			[T("Sofort ausschalten"), () => confirm(T`„${c.name}“ sofort ausschalten, wie Stecker ziehen? Was nicht gespeichert ist, ist weg.`) && (m.hart = true, halt(m))]] : []),
@@ -1302,6 +1303,46 @@ async function fotografieren(m) {
 		save(b, `${m.c.name.replace(/[\\/:*?"<>|]/g, "_")} ${new Date().toLocaleString("sv").replace(/:/g, "-")}.png`);
 		note(T("Bildschirmfoto gespeichert."));
 	} catch (e) { note(T("Bildschirmfoto ging nicht: ") + e.message); }
+}
+/* Windows XP und Server 2003 haben keinen Treiber, der dem Fenster folgt. Ihr eigener kann aber jede Groesse, die im BIOS der Grafikkarte steht,
+ * bis 2560 x 1600. XP versteckt nur alles ueber 1920 x 1080, weil der Monitor von QEMU sich kleiner beschreibt. aufl.exe (tools/aufl/aufl.c) hebt
+ * das auf und stellt die Groesse ein: Es kommt als CD hinein, die Seite oeffnet "Ausfuehren" und tippt den Aufruf */
+const xpschirm = c => ["alt", "alt64"].includes(profil(c)) && (!!c.xp || winvm(c) && XPWIN.test(c.iso + " " + c.name)) && (c.hw?.vga || "std") === "std";
+const AUFLEXE = (b, h) => `cmd /c for %d in (D E F G H I J K) do if exist %d:\\aufl.exe start %d:\\aufl.exe ${b} ${h}`;
+const AUFLOESUNGEN = [[2560, 1600], [2560, 1440], [1920, 1200], [1920, 1080], [1680, 1050], [1600, 1200], [1600, 900], [1440, 900], [1280, 1024], [1280, 800], [1024, 768], [800, 600]];
+function aufloesung(m) {
+	const c = m.c, dpr = window.devicePixelRatio || 1, sb = Math.round(screen.width * dpr), sh = Math.round(screen.height * dpr);
+	const passt = AUFLOESUNGEN.filter(([b, h]) => b <= sb && h <= sh), beste = passt.find(([b, h]) => b === sb && h === sh) || passt[0] || AUFLOESUNGEN.at(-1);
+	const wahl = Object.assign(document.createElement("select"), { ariaLabel: T("Auflösung") }), kb = Object.assign(document.createElement("select"), { ariaLabel: T("Tastatur in der VM") });
+	for (const a of AUFLOESUNGEN) wahl.append(Object.assign(document.createElement("option"), { value: a.join("x"), selected: a === beste, textContent: a.join(" × ") + (a[0] === sb && a[1] === sh ? T(" (dein Bildschirm)") : a === beste ? T(" (die größte für deinen Bildschirm)") : a[0] > sb || a[1] > sh ? T(" (größer als dein Bildschirm)") : "") }));
+	for (const [v, t] of [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === vmtasten(c) }));
+	const los = async () => {
+		const r = m.rfb, [b, h] = wahl.value.split("x").map(Number);
+		if (!r) return;
+		if (kb.value !== vmtasten(c)) { c.tasten = kb.value; keep(c); }
+		show(c.id);
+		if (m.home != null) view(1 << m.home);
+		focus(m.desk || win);
+		status("note", T`„${c.name}“ bekommt ${b} × ${h} …`);
+		let da = {};
+		try {
+			const f = await fetch("term/aufl.exe");
+			if (f.ok) da = await wirt(c).gib(c.id, new File([await f.blob()], "aufl.exe"), 0, 1, () => {});
+		} catch { /* unten */ }
+		if (!da.ok) return hinweis(da.fehler || T("Das kleine Programm zum Umstellen ließ sich nicht in die VM geben."));
+		await new Promise(ok => setTimeout(ok, 4000));                          /* bis Windows die CD bemerkt */
+		turbo.loslassen(r);
+		r.sendKey(0xFFEB, "MetaLeft", true); r.sendKey(0x72, "KeyR"); r.sendKey(0xFFEB, "MetaLeft", false);   /* Ausfuehren */
+		await new Promise(ok => setTimeout(ok, 1200));
+		await turbo.tippe(r, AUFLEXE(b, h) + "\n", kb.value, () => {}, { win: true });
+		for (let i = 0; i < 20 && !(r._fbWidth === b && r._fbHeight === h); i++) await new Promise(ok => setTimeout(ok, 500));
+		if (r._fbWidth === b && r._fbHeight === h) hinweis(T`„${c.name}“ läuft jetzt mit ${b} × ${h}. In voller Größe siehst du das mit „Als PC benutzen (Vollbild)“.`);
+		else hinweis(T`„${c.name}“ steht noch auf ${r._fbWidth} × ${r._fbHeight}. Ist Windows angemeldet und der Desktop zu sehen? Dann bitte noch einmal.`);
+	};
+	sheet(T("AUFLÖSUNG"), T`Stellt den Bildschirm von „${c.name}“ um, zum Beispiel so groß wie deinen eigenen. Windows merkt sich das. Ist das Fenster hier kleiner, wird das Bild verkleinert gezeigt.`,
+		make("div", "vmdaten", make("dl", "", make("dt", "", T("Auflösung")), make("dd", "", wahl), make("dt", "", T("Tastatur der VM")), make("dd", "", kb)),
+			make("p", "", make("small", "", T("Windows muss angemeldet sein. Die Seite legt eine CD mit einem kleinen Programm ein, öffnet „Ausführen“ und startet es.")))),
+		button(T("Umstellen"), los), button(T("Zurück"), () => show(c.id), "leise"));
 }
 /* Bildschirm mitwachsen lassen: Mint, Ubuntu, Debian bekommen jede neue Fenstergroesse von QEMU als bevorzugte Aufloesung
  * gemeldet (turbo.js melden, virtio-gpu), Xfce und andere nehmen sie aber nicht von selbst. Ein kleiner Waechter in der VM ruft
@@ -4251,6 +4292,7 @@ function pcmodus(c) {
 		const r = m.rfb, [w, h] = schirmgroesse(m, m.el.clientWidth, m.el.clientHeight);
 		if (!m.pc || !r || Math.abs(r._fbWidth - w) <= 16) return;
 		const bleibt = T`„${c.name}“ bleibt bei ${r._fbWidth} × ${r._fbHeight}.`, { soll, ist } = winvga(c);
+		if (xpschirm(c)) return hinweis(T`${bleibt} Größer geht es über ⋮, Werkzeuge, „Auflösung …“.`);
 		if (profil(c) !== "windows") return hinweis(T`${bleibt} Schalte sie aus und mit „Als PC starten“ wieder ein, dann nimmt sie ${w} × ${h}.`);
 		if (soll === "aus") return;
 		hinweis(soll !== "virtio" ? T`${bleibt} Mit dieser Grafikkarte bleibt Windows so. Unter Bearbeiten, Anzeige, virtio-vga wählen, dann folgt es dem Fenster.`
