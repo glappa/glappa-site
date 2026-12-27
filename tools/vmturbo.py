@@ -110,7 +110,8 @@ WIN = sys.platform == 'win32'
 #    bekommt beim naechsten Einschalten das neue (QEMU_ALT). Mini-XP: Spiele ohne Mausbeschleunigung (neue Grundplatte in FERTIG)
 # 33 CD-Laufwerk wie in jedem VM-Programm: ISO vor dem Einschalten oder im Betrieb einlegen und auswerfen, bei alten PCs auch Disketten
 #    (/netz/turbo/laufwerk), Startreihenfolge als Liste, einmal von der CD starten (von), ISOs aufzaehlen und loeschen (medium)
-WERKZEUGE = 33
+# 34 Schnappschuss einer laufenden VM mit verschluesselter Platte: nur die Platte. Vorher stuerzte QEMU dabei ab und die VM war weg
+WERKZEUGE = 34
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -7170,7 +7171,8 @@ class Turbo:
     def platte_von(self, vm, i):
         """Wie QEMU ihre Platte nennt (fuer Befehle, die nur eine Platte betreffen)"""
         for b in self.qmp(vm, 'query-block') or []:
-            if (b.get('inserted') or {}).get('file', '').endswith(f'/{i}.qcow2') and not b['inserted'].get('ro'):
+            # verschluesselt steht dort json:{"encrypt.key-secret": ..., "file": {..., "filename": "/pfad/ID.qcow2"}}
+            if re.search(rf'/{i}\.qcow2("|$)', (b.get('inserted') or {}).get('file', '')) and not b['inserted'].get('ro'):
                 return b.get('device') or b['inserted'].get('node-name')
         return None
 
@@ -7223,7 +7225,9 @@ class Turbo:
 
     def schnappschuss(self, i, vm, was, d):
         """Aufnehmen, zurueckspringen, loeschen. Laeuft sie, kommt ihr Arbeitsspeicher mit (savevm): danach laeuft alles einfach
-        weiter. Mit 3D-Grafik (virgl) geht das in QEMU nicht, dann nur die Platte, so als waere der Strom ausgefallen."""
+        weiter. Mit 3D-Grafik (virgl) geht das in QEMU nicht, dann nur die Platte, so als waere der Strom ausgefallen.
+        Auch mit verschluesselter Platte nur sie: an savevm stirbt QEMU 11.1 dort (qcow2_co_encdec, Assertion auf volle Sektoren),
+        und die VM waere mitten im Betrieb weg."""
         w, name = self.wirt, str(d.get('name', '')).strip()
         if not re.fullmatch(r'[\w .,:+()-]{1,40}', name) or name == 'vor-umzug':
             return {'fehler': 'Der Name geht so nicht: bis 40 Zeichen, Buchstaben, Ziffern, Leerzeichen und . , : + ( ) -'}
@@ -7249,8 +7253,9 @@ class Turbo:
             self.spielmaus({'id': i, 'an': False})
         try:
             if was == 'aufnehmen':
-                r = hmp('savevm')
-                if r == '':
+                zu = self.verschluesselt(i)
+                r = '' if zu else hmp('savevm')
+                if r == '' and not zu:
                     return {'ok': was, 'ram': True}
                 gerät = self.platte_von(vm, i)
                 if gerät and self.qmp(vm, ('blockdev-snapshot-internal-sync', {'device': gerät, 'name': name})) is not None:

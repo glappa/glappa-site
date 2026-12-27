@@ -1198,7 +1198,7 @@ async function bilderliste(c, box) {
 	const zeit = s => new Date(s * 1000).toLocaleString(ort(), { dateStyle: "medium", timeStyle: "short" });
 	box.replaceChildren(
 		make("p", "erklaer", T("Ein Schnappschuss hält den Stand der VM fest, später springst du mit einem Klick dorthin zurück. ") +
-			(m ? (gpuan ? T("Mit 3D-Beschleunigung nimmt QEMU nur die Platte auf, so als wäre der Strom weg gewesen. Ohne 3D kommt auch der Arbeitsspeicher mit.") : T("Weil sie läuft, kommt auch ihr Arbeitsspeicher mit: offene Programme laufen danach einfach weiter.")) : T("Sie ist aus, also nur die Platte."))),
+			(m ? (gpuan ? T("Mit 3D-Beschleunigung nimmt QEMU nur die Platte auf, so als wäre der Strom weg gewesen. Ohne 3D kommt auch der Arbeitsspeicher mit.") : r.verschluesselt ? T("Ihre Platte ist verschlüsselt, darum nur die Platte, so als wäre der Strom weg gewesen. Speichere vorher, was offen ist.") : T("Weil sie läuft, kommt auch ihr Arbeitsspeicher mit: offene Programme laufen danach einfach weiter.")) : T("Sie ist aus, also nur die Platte."))),
 		make("div", "neubild", name, " ", button(T("Jetzt aufnehmen"), () => schnapp(c, "aufnehmen", name.value.trim(), box))),
 		...(r.bilder.length ? r.bilder.slice().reverse().map(b => make("div", "bild",
 			make("b", "", b.name), make("small", "", ` ${zeit(b.zeit)} · ${b.ram ? T("mit Arbeitsspeicher (") + mb(Math.round(b.ram / 1048576)) + ")" : T("nur Platte")}`),

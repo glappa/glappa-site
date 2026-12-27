@@ -629,6 +629,7 @@ export default {
 	"Springe zurück …": "Jumping back …",
 	"Lösche …": "Deleting …",
 	" (mit 3D-Beschleunigung geht es nicht anders)": " (with 3D acceleration it can't be done otherwise)",
+	"Ihre Platte ist verschlüsselt, darum nur die Platte, so als wäre der Strom weg gewesen. Speichere vorher, was offen ist.": "Its disk is encrypted, so only the disk is taken, as if the power had gone. Save open work first.",
 	"Schalte sie zum Klonen erst aus.": "Turn it off first to clone it.",
 	"Klonen ging nicht: ": "Cloning didn't work: ",
 	"Die Kopie": "The copy",

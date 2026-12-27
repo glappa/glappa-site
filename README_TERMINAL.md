@@ -266,7 +266,8 @@ nach jedem Zeichen 15 ms: die PS/2-Tastatur von QEMU puffert nur 16 Bytes), Bild
 QEMU das nicht, dann fotografiert die Seite ihr eigenes Bild), Strg+Alt+Entf, Reset, Sofort aus. **Schnappschuesse**
 (⋮ oder Bereich im Bearbeiten-Blatt) liegen im qcow2 selbst, die Liste liest `bilder()` direkt aus der Datei (geht im
 Laufen und ohne Passwort). Laeuft die VM, kommt der Arbeitsspeicher mit (`savevm`/`loadvm`), mit 3D (virgl) geht das in
-QEMU nicht, dann nur die Platte (`blockdev-snapshot-internal-sync`); zurueck auf so einen Stand heisst aus, `qemu-img
+QEMU nicht, dann nur die Platte (`blockdev-snapshot-internal-sync`), ebenso bei verschluesselter Platte: an `savevm` stirbt
+QEMU 11.1 dort (`qcow2_co_encdec: Assertion`) und mit ihm die VM; zurueck auf so einen Stand heisst aus, `qemu-img
 snapshot -a`, neu starten. Ein Stand mit Arbeitsspeicher bei ausgeschalteter VM startet sie mit `-loadvm`. **Klonen**
 kopiert die ausgeschaltete VM samt Grundplatte, Schnappschuessen und Einstellungen, mit neuer MAC-Adresse.
 Verschluesselte Platten fragen dafuer nach ihrem Passwort.
