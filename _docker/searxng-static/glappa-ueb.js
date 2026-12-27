@@ -1,7 +1,10 @@
 /* glappa-ueb.js — Uebersetzen fuer die Bildersuche.
  *
- * Wird erst geladen, wenn jemand "Uebersetzen" drueckt.
+ * Wird geladen, sobald Text gelesen ist: fuer die Sprache darin. Die grossen
+ * Modelle kommen erst, wenn jemand "Uebersetzen" drueckt.
  *   glappaUeb.sprachen()                       -> Promise auf { von, nach }: [Kuerzel, Name]
+ *   glappaUeb.erkennen(text)                   -> Promise auf das Kuerzel, "" = kein Wort dabei
+ *   glappaUeb.schrift(kuerzel)                 -> Name des Lesenetzes in glappa-text.js
  *   glappaUeb.stelle(text, von, nach, melden)  -> Promise auf die Uebersetzung
  *   glappaUeb.bild(src, text, von, nach, melden)
  *        -> Promise auf { von, nach, text }; text passt in glappaText.buehne
@@ -48,16 +51,24 @@
 
   var namen = null;
   function name(code) {
+    if (code === "hbs") return "Kroatisch, Serbisch, Bosnisch";
     try { namen = namen || new Intl.DisplayNames(["de"], { type: "language" }); return namen.of(code.replace("_", "-")); } catch (e) { return code; }
   }
+  /* Welches Lesenetz gehoert zur Sprache? "" = die Schrift kann keins lesen. */
+  var LESER = { Latn: "latein", Grek: "griechisch", Cyrl: "kyrillisch", Hans: "ostasiatisch", Hant: "ostasiatisch", Jpan: "ostasiatisch", Kore: "koreanisch", Arab: "arabisch", Thai: "thai", Deva: "indisch" };
+  function schrift(code) {
+    if (code === "hbs") return "latein";
+    try { return LESER[new Intl.Locale(code.replace("_", "-")).maximize().script] || ""; } catch (e) { return "latein"; }
+  }
+  function erkennen(text) { return tu({ art: "sprache", texte: absatzTexte(absaetze(text)) }); }
   function sprachen() {
     return tu({ art: "liste" }).then(function (paare) {
       function sammeln(re) {
         var l = [["en", name("en")]];
-        paare.forEach(function (p) { var m = re.exec(p); if (m && !/^(hbs|nn|no)$/.test(m[1])) l.push([m[1], name(m[1])]); });
+        paare.forEach(function (p) { var m = re.exec(p); if (m && !/^(nn|no)$/.test(m[1])) l.push([m[1], name(m[1])]); });
         return l.sort(function (a, b) { return a[1].localeCompare(b[1], "de"); });
       }
-      return { von: sammeln(/^(\w+)-en$/), nach: sammeln(/^en-(\w+)$/) };
+      return { von: sammeln(/^(\w+)-en$/).filter(function (p) { return schrift(p[0]); }), nach: sammeln(/^en-(\w+)$/) };
     });
   }
 
@@ -259,10 +270,11 @@
     return { v: 2, ratio: text.ratio, stuecke: stuecke, decken: decken };
   }
 
+  function absatzTexte(liste) {
+    return liste.map(function (ab) { return ab.t = ab.zeilen.map(function (z) { return z.t; }).reduce(kleben); });
+  }
   function bild(src, text, von, nach, melden) {
-    var liste = absaetze(text);
-    liste.forEach(function (ab) { ab.t = ab.zeilen.map(function (z) { return z.t; }).reduce(kleben); });
-    var texte = liste.map(function (ab) { return ab.t; });
+    var liste = absaetze(text), texte = absatzTexte(liste);
     return Promise.all([pixel(src), tu({ art: "uebersetzen", texte: texte, von: von, nach: nach }, melden)]).then(function (r) {
       var fertig = { von: r[1].von, nach: nach, gleich: r[1].texte.every(function (t, i) { return t === texte[i]; }) };
       fertig.text = setzen(text, r[1].texte, liste, r[0], nach);
@@ -276,5 +288,5 @@
     });
   }
 
-  window.glappaUeb = { sprachen: sprachen, stelle: stelle, bild: bild, name: name };
+  window.glappaUeb = { sprachen: sprachen, erkennen: erkennen, schrift: schrift, stelle: stelle, bild: bild, name: name };
 })();

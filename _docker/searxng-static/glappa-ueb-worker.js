@@ -41,6 +41,7 @@ function sprache(text, moeglich) {
   var r = self.glappaSprache.detect(text.toLowerCase()), punkte = r.getScores(), s = r.language;
   if (s === "mr" && punkte.hi > 0.8 * punkte.mr) s = "hi";
   if (s === "no") s = "nb";
+  if (s === "hr" || s === "sr" || s === "bs") s = "hbs";      /* ein Modell fuer alle drei */
   if (s === "en" || moeglich[s + "-en"]) return s;
   return anteil(t, /[\u0400-\u04ff]/g) > 0.5 ? "ru" : anteil(t, /[\u0600-\u06ff]/g) > 0.5 ? "ar" : anteil(t, /[\u0900-\u097f]/g) > 0.5 ? "hi" : "en";
 }
@@ -238,6 +239,10 @@ self.onmessage = function (ev) {
   var a = ev.data;
   function melden(t) { self.postMessage({ nr: a.nr, stand: t }); }
   reihe = reihe.then(function () {
-    return a.art === "liste" ? liste().then(function (l) { return Object.keys(l); }) : uebersetzen(a, melden);
+    if (a.art === "uebersetzen") return uebersetzen(a, melden);
+    return liste().then(function (l) {
+      if (a.art === "liste") return Object.keys(l);
+      return a.texte.some(istText) ? spracheVon(a.texte, l) : "";          /* "sprache": ohne Modell, geht sofort */
+    });
   }).then(function (wert) { self.postMessage({ nr: a.nr, wert: wert }); }, function (e) { self.postMessage({ nr: a.nr, fehler: String(e && e.message || e) }); });
 };

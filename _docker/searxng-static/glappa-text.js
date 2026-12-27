@@ -78,13 +78,13 @@
 
   /* Fremde Schriften, in der Reihenfolge, in der sie probiert werden. */
   var SCHRIFTEN = {
-    griechisch: ["Griechisch", /[\u0370-\u03ff\u1f00-\u1fff]/],
-    kyrillisch: ["Kyrillisch (Russisch, Ukrainisch …)", /[\u0400-\u052f]/],
-    ostasiatisch: ["Chinesisch, Japanisch", /[\u3040-\u30ff\u3400-\u9fff]/],
-    koreanisch: ["Koreanisch", /[\uac00-\ud7af]/],
-    arabisch: ["Arabisch, Persisch", /[\u0600-\u06ff]/],
-    thai: ["Thailändisch", /[\u0e00-\u0e7f]/],
-    indisch: ["Hindi, Marathi", /[\u0900-\u097f]/]
+    griechisch: /[\u0370-\u03ff\u1f00-\u1fff]/,
+    kyrillisch: /[\u0400-\u052f]/,
+    ostasiatisch: /[\u3040-\u30ff\u3400-\u9fff]/,
+    koreanisch: /[\uac00-\ud7af]/,
+    arabisch: /[\u0600-\u06ff]/,
+    thai: /[\u0e00-\u0e7f]/,
+    indisch: /[\u0900-\u097f]/
   };
   /* Wie gut passt das Gelesene zur Zeile? Das falsche Netz laesst die Zeile
    * fast leer oder ist unsicher, das richtige liest ueber 0,9. */
@@ -95,7 +95,7 @@
   }
   function anteil(z, schrift) {
     var c = z.zeichen.filter(function (x) { return x[0] !== " "; });
-    return c.filter(function (x) { return SCHRIFTEN[schrift][1].test(x[0]); }).length / (c.length || 1);
+    return c.filter(function (x) { return SCHRIFTEN[schrift].test(x[0]); }).length / (c.length || 1);
   }
 
   /* wunsch: "" = selbst erkennen, "latein" oder ein Name aus SCHRIFTEN */
@@ -508,5 +508,5 @@
     return huelle;
   }
 
-  window.glappaText = { lesen: lesen, buehne: buehne, alles: alles, zeile: zeile, reihen: reihen, SCHRIFTEN: SCHRIFTEN, SCHRIFT: SCHRIFT };
+  window.glappaText = { lesen: lesen, buehne: buehne, alles: alles, zeile: zeile, reihen: reihen, SCHRIFT: SCHRIFT };
 })();

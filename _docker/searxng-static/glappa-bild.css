@@ -352,10 +352,7 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 #glappa-bild .gb-blase-text > p { max-height: 220px; overflow: auto; font-size: 1rem !important; line-height: 1.45 !important; -webkit-user-select: text; user-select: text; }
 #glappa-bild .gb-blase-text > button { width: 100%; border-top: 1px solid rgba(255, 255, 255, 0.2) !important; border-left: none !important; }
 
-.gb-lesen > .gb-auswahl { margin-top: 10px; }
-.gb-sprachen, .gb-lesen > .gb-auswahl { isolation: isolate; }     /* sonst liegen die Felder ueber dem kleinen Menue */
-.gb-sprachen { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
-.gb-sprachen[hidden] { display: none; }
+.gb-sprachen { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; isolation: isolate; }     /* sonst liegen die Felder ueber dem kleinen Menue */
 .gb-auswahl { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--gb-leise); font-size: 0.92rem; }
 #glappa-bild .gb-auswahl select {
   min-width: 0;
