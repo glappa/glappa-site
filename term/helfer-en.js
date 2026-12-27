@@ -47,7 +47,7 @@ export const wissen = [
 	["can't get out; cannot get out; key|keys|keyboard stuck|respond|trapped|work; mouse trapped|gone|stuck",
 		"A program with a window gets all keys, so Alt shortcuts reach the VM too. Alt+1 to 9 still switches the desktop, Ctrl+Alt+G releases the keys completely. If the mouse is trapped, Esc helps."],
 	["copy|paste|clipboard text|terminal|pc|computer|windows; clipboard; paste",
-		"In the terminal: select text and Ctrl+C copies, Ctrl+V pastes. With nothing selected, Ctrl+C stops the running program. In the fast VMs you copy and paste in the terminal with Ctrl+Shift+C and Ctrl+Shift+V, in programs like Firefox without Shift, also between PC and VM. Glappa-Linux (64-bit) can do it right away, Mint, Ubuntu and Debian need this once:\n$ sudo apt install spice-vdagent"],
+		"In the terminal: select text and Ctrl+C copies, Ctrl+V pastes. With nothing selected, Ctrl+C stops the running program. In the fast VMs you copy and paste in the terminal with Ctrl+Shift+C and Ctrl+Shift+V, in programs like Firefox without Shift, also between PC and VM. In a VM with Windows XP, Ctrl+V types the text from the PC, nothing comes out there (set it under ⋮, “Edit …”). Glappa-Linux (64-bit) can do both right away, Mint, Ubuntu and Debian need this once:\n$ sudo apt install spice-vdagent"],
 	["server; server password|login|connect|access",
 		"The one VM on the Glappa server is not public and protected by a password. Whoever knows it unlocks it on the SUPER Secret Page, then it shows up in the VM overview. For yourself, your own VM is best (Alt+P and “vm-new”)."],
 	["slow; lag; faster; performance; speed; vm slow|faster",

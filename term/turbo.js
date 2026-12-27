@@ -215,18 +215,41 @@ export function taste(z, kb) {
 	if (/^[0-9]$/.test(z)) return ["Digit" + z];
 	return { " ": ["Space"], "\n": ["Enter"], "\t": ["Tab"] }[z] || null;
 }
-export async function tippe(r, text, kb = "us", sag = () => {}) {
+/* win: In der VM laeuft Windows. Was es auf ihrer Tastatur nicht gibt (Umlaute auf US, „ “ – …), kommt dann ueber Alt und die Nummer
+ * des Zeichens in Windows-1252 auf dem Ziffernblock, das kann jedes Windows. halt() bricht zwischen zwei Zeichen ab. */
+/* Nach jedem Zeichen: warten, bis QEMU es hat (quittungen, unten), dann noch einen Augenblick fuer die VM. Die PS/2-Tastatur von QEMU
+ * puffert nur 16 Bytes, ein Zeichen mit AltGr sind schon 8, den Rest verwirft sie. Nur mit Pausen (so bis 2026-12) fehlten in einem
+ * langen Text Zeichen, sobald die Leitung stockte und viele auf einmal ankamen: bei einem Passwort merkt man das nicht einmal. */
+async function angekommen(r, ms = 12) {
+	if (r.quittung) await r.quittung(); else ms += 5;
+	await warte(ms);
+}
+const W1252 = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ";
+function nummer(z) {
+	const c = z.codePointAt(0), i = z === " " ? -1 : W1252.indexOf(z);
+	return i >= 0 ? 128 + i : c >= 0xA0 && c < 0x100 ? c : 0;
+}
+export async function tippe(r, text, kb = "us", sag = () => {}, { win = false, halt = () => false } = {}) {
 	const druck = (sym, code) => { r.sendKey(sym, code, true); r.sendKey(sym, code, false); };
 	const zeichen = [...text.replace(/\r\n?/g, "\n")];
 	let fehlt = 0;
-	/* Klemmt in der VM noch eine Taste (Strg, Alt, AltGr, Umschalt), erst loslassen. Einzeln, mit Pause: alle auf einmal
+	/* Klemmt in der VM noch eine Taste (Strg, Alt, AltGr, Umschalt), erst loslassen. Einzeln: alle auf einmal
 	 * passten nicht in den Puffer der Tastatur, und gerade das Loslassen von AltGr ginge verloren */
 	for (const [sym, code] of [[0xFFE3, "ControlLeft"], [0xFFE4, "ControlRight"], [0xFFE9, "AltLeft"], [0xFE03, "AltRight"], [0xFFE1, "ShiftLeft"], [0xFFE2, "ShiftRight"], [0xFFEB, "MetaLeft"]]) {
 		r.sendKey(sym, code, false);
-		await warte(15);
+		await angekommen(r);
 	}
 	for (let n = 0; n < zeichen.length; n++) {
-		const z = zeichen[n], k = taste(z, kb);
+		if (halt()) return fehlt;
+		const z = zeichen[n], k = taste(z, kb), nr = !k && win && nummer(z);
+		if (nr) {
+			r.sendKey(0xFFE9, "AltLeft", true);
+			for (const d of "0" + nr) { await angekommen(r); druck(0xFFB0 + +d, "Numpad" + d); }
+			await angekommen(r);
+			r.sendKey(0xFFE9, "AltLeft", false);
+			await angekommen(r);
+			continue;
+		}
 		if (!k) { fehlt++; continue; }
 		const [code, umschalt, altgr, tot] = k;
 		if (umschalt) r.sendKey(0xFFE1, "ShiftLeft", true);
@@ -235,9 +258,7 @@ export async function tippe(r, text, kb = "us", sag = () => {}) {
 		if (altgr) r.sendKey(0xFE03, "AltRight", false);
 		if (umschalt) r.sendKey(0xFFE1, "ShiftLeft", false);
 		if (tot) druck(0x20, "Space");        /* tote Taste (^ ` ´ ~): erst mit der Leertaste kommt das Zeichen selbst */
-		/* Nach jedem Zeichen eine Pause: die PS/2-Tastatur von QEMU puffert nur 16 Bytes, ein Zeichen mit AltGr sind schon 8.
-		 * Kommen mehrere auf einmal an, verwirft sie den Rest (gemessen: bei 3 Zeichen am Stueck fehlten welche) */
-		await warte(z === "\n" ? 40 : 15);
+		await angekommen(r, z === "\n" ? 40 : 12);
 		if (n % 20 === 19) sag(Math.round(n / zeichen.length * 100));
 	}
 	return fehlt;
@@ -283,7 +304,10 @@ export function loslassen(r) {
  *   des PCs also nicht belauschen. Den Text holt das gewoehnliche Einfuegen des Browsers in ein verstecktes Feld,
  *   das braucht keine Erlaubnis. Danach bekommt die VM den Text und erst dann ihr Strg+V. In einem Terminal
  *   (on.terminal) bekommt sie Strg+Umschalt+V: dort fuegt erst das ein, Strg+V allein waere ein Steuerzeichen.
- * VM -> PC, sobald in der VM etwas kopiert wird und man gerade in ihr ist. */
+ * VM -> PC, sobald in der VM etwas kopiert wird und man gerade in ihr ist.
+ * Einbahnstrasse (on.einweg gibt { kb, win }, vm.js einwegan): fuer Systeme ohne spice-vdagent, etwa Windows XP, und wenn aus der VM
+ *   nichts herauskommen soll. Strg+V tippt den Text vom PC Taste fuer Taste hinein (tippe), QEMUs Zwischenablage sieht ihn nie, und
+ *   was die VM als kopiert meldet, wird verworfen. */
 const warte = ms => new Promise(r => setTimeout(r, ms));
 /* Der Text fuer QEMU, als zlib-Strom mit ordentlichem Ende (ungepackte Bloecke, Adler-32). noVNC laesst
  * das Ende weg, und QEMU verwirft so etwas seit der Korrektur zu CVE-2023-3255 (bis Version 9). Es reicht
@@ -329,7 +353,7 @@ const VIDEO = 50, filme = new WeakMap();
 let h264 = null;
 const kannvideo = () => localStorage.glappaVideo === "0" || !HTMLCanvasElement.prototype.transferControlToOffscreen ? Promise.resolve(false) : h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
 function videoweg(r, RFB, geht, nochmal) {
-	const f = { geht, bilder: 0, voll: () => offen > 2 };
+	const f = { geht, bilder: 0, voll: () => f.geht && offen > 2 };
 	filme.set(r._sock, f);
 	if (!geht) return;
 	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
@@ -419,6 +443,34 @@ function tonweg(r) {
 		return true;
 	};
 }
+/* Quittung: QEMU beantwortet den Wunsch nach einer Bildgroesse sofort und der Reihe nach, also erst, wenn die Tasten davor bei ihm
+ * sind. Gewuenscht wird die Groesse, die das Bild schon hat, es aendert sich also nichts. Kommt keine Antwort (anderer Server), geht es
+ * ohne weiter. */
+function quittungen(r, RFB) {
+	const rechteck = r._handleRect, offen = [];
+	let stumm = 0;
+	r._handleRect = function () {
+		if (!offen.length || this._FBU.encoding !== -308 || this._FBU.x !== 1) return rechteck.call(this);
+		const q = this._sock;
+		if (q.rQwait("Quittung", 4)) return false;
+		const n = 4 + q.rQpeek8() * 16;
+		if (q.rQwait("Quittung", n)) return false;
+		q.rQskipBytes(n);
+		offen.shift()(true);
+		return true;
+	};
+	r.quittung = async () => {
+		if (!r._supportsSetDesktopSize || stumm > 2) return warte(5);
+		let fertig;
+		const da = await new Promise(ok => {
+			offen.push(fertig = ok);
+			RFB.messages.setDesktopSize(r._sock, r._fbWidth, r._fbHeight, r._screenID, r._screenFlags);
+			setTimeout(ok, 1500, false);
+		});
+		if (da) stumm = 0; else { stumm++; const i = offen.indexOf(fertig); if (i >= 0) offen.splice(i, 1); }
+	};
+}
+const TIPPMAX = 10000;                    /* mehr dauert zu lange, es gehen 30 bis 40 Zeichen in der Sekunde */
 function ablage(box, r, on) {
 	const feld = Object.assign(document.createElement("textarea"), { className: "ablage", tabIndex: -1, ariaHidden: "true" });
 	box.append(feld);
@@ -427,12 +479,30 @@ function ablage(box, r, on) {
 	/* Was beide schon haben. Steht auf dem PC noch dasselbe, hat die VM das Neuere (vielleicht ein Bild),
 	 * dann bekommt sie nur ihr Strg+V. Startet sie neu, wechselt die Bildgroesse, und es gilt nicht mehr. */
 	let gleich = null;
+	/* Einbahnstrasse. drin: in der VM wurde gerade etwas kopiert, dann fuegt Strg+V das ein und nicht den Text vom PC (Strg+Umschalt+V
+	 * nimmt immer den vom PC). tippt: der Text ist unterwegs, solange gehen keine anderen Tasten hinein. */
+	let drin = false, tippt = null;
+	const einweg = () => on.einweg?.() || null;
+	async function eintippen(text, { kb, win }) {
+		const n = ++lauf, zahl = [...text.replace(/\r\n?/g, "\n")].length;
+		if (zahl > TIPPMAX) return on.getippt?.({ zulang: zahl, max: TIPPMAX });
+		/* Erst wenn Strg und V wieder los sind: der Browser wiederholt gehaltene Tasten, aus dem Text wuerden sonst Tastenkuerzel */
+		for (let k = 0; gedrueckt.size && k < 400; k++) await warte(25);
+		if (n !== lauf || gedrueckt.size) return;
+		const ich = tippt = { halt: false };
+		drin = false;
+		try {
+			const fehlt = await tippe(r, text, kb, p => on.getippt?.({ prozent: p }), { win, halt: () => ich.halt || r._rfbConnectionState !== "connected" });
+			on.getippt?.(ich.halt ? { abgebrochen: true } : { zahl: zahl - fehlt, fehlt });
+		} finally { tippt = null; }
+	}
 	new MutationObserver(() => gleich = null).observe(box.querySelector("canvas"), { attributes: true, attributeFilter: ["width", "height"] });
 	const raus = () => {
 		const t = offen;
 		if (t !== null) navigator.clipboard?.writeText(t).then(() => { if (offen === t) offen = null; }, () => {});
 	};
 	r.addEventListener("clipboard", e => {
+		if (einweg()) return;                 /* aus dieser VM kommt nichts heraus */
 		offen = gleich = e.detail.text.replace(/\r\n?/g, "\n");
 		if (box.contains(document.activeElement)) raus();
 	});
@@ -441,6 +511,8 @@ function ablage(box, r, on) {
 		const n = ++lauf;
 		feld.value = "";
 		r.focus();
+		const nur = einweg();
+		if (nur && text) return eintippen(text, nur);
 		text = text.replace(/\r\n?/g, "\n").slice(0, 300000);   /* QEMU nimmt hoechstens 1 MB */
 		if (text && text !== gleich) {
 			gleich = text;
@@ -458,9 +530,12 @@ function ablage(box, r, on) {
 	}
 	const taste = e => { if (e.type === "keydown") gedrueckt.add(e.code); else gedrueckt.delete(e.code); };
 	box.addEventListener("keydown", e => {
+		if (tippt) { if (e.key === "Escape") tippt.halt = true; e.preventDefault(); return e.stopPropagation(); }
 		taste(e);
 		if (offen !== null) raus();           /* jetzt, wo eine Taste gedrueckt ist, darf die Seite schreiben */
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && ["KeyC", "KeyX", "Insert"].includes(e.code)) drin = !!einweg();
 		if (e.code !== "KeyV" || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+		if (drin && !e.shiftKey && einweg()) return;
 		vweg = true;
 		e.stopPropagation();                  /* noVNC soll das V nicht schicken, der Browser fuegt ins Feld ein */
 		const umschalt = e.shiftKey || on.terminal?.() > 0;
@@ -471,7 +546,8 @@ function ablage(box, r, on) {
 		setTimeout(() => { if (n === lauf) hinein("", umschalt); }, 200);   /* nichts zum Einfuegen da: dann nur Strg+V */
 	}, true);
 	box.addEventListener("keyup", e => { taste(e); if (e.code === "KeyV" && vweg) { vweg = false; e.stopPropagation(); } }, true);
-	box.addEventListener("pointerdown", () => { if (offen !== null) raus(); }, true);
+	/* Ein Klick waehrend des Tippens bricht es ab: der Rest (vielleicht ein Passwort) landete sonst in einem anderen Feld */
+	box.addEventListener("pointerdown", () => { if (tippt) tippt.halt = true; if (offen !== null) raus(); }, true);
 	/* Rechtsklick auf ein Terminal fuegt ein, was auf dem PC kopiert ist (wie in PuTTY). Den Text gibt der Browser nur her,
 	 * wenn man zustimmt: Firefox zeigt dafuer an der Maus "Einfuegen", Chrome fragt beim ersten Mal. Hat die VM das
 	 * Neuere, nimmt sie ihr eigenes. Den Klick selbst bekommt sie dort nicht. on.terminal(e, true) holt das Fenster nach
@@ -488,8 +564,9 @@ function ablage(box, r, on) {
 		hinein(text, true);
 	}, true);
 	/* Auf dem PC weitergemacht: was dort kopiert wird, ist ab jetzt das Neuere */
-	const weg = () => { gedrueckt.clear(); offen = null; };
+	const weg = () => { gedrueckt.clear(); offen = null; drin = false; }, hier = () => { if (!box.contains(document.activeElement)) drin = false; };
 	addEventListener("blur", weg);
+	addEventListener("copy", hier);           /* auf dieser Seite kopiert, ausserhalb der VM */
 	/* Die Analyse-VM meldet, was in ihr kopiert wurde, ueber ihren Agent (on.kopiert): nachsehen, solange ihr Bild zu sehen ist */
 	let kn = -1, kuhr = 0;
 	if (on.kopiert) kuhr = setInterval(async () => {
@@ -501,7 +578,7 @@ function ablage(box, r, on) {
 		offen = gleich = k.text.replace(/\r\n?/g, "\n");
 		if (box.contains(document.activeElement)) raus();
 	}, 1500);
-	r.addEventListener("disconnect", () => { removeEventListener("blur", weg); clearInterval(kuhr); });
+	r.addEventListener("disconnect", () => { removeEventListener("blur", weg); removeEventListener("copy", hier); clearInterval(kuhr); });
 }
 /* Die Analyse-VM, wie bei any.run: ueber dem Bild liegt der eigene Mauszeiger, nicht der von Windows (der ist dort durchsichtig, sonst
  * liefe er dem eigenen hinterher). Welche Form er haette (Hand, Textmarke, Sanduhr ...), meldet der Agent, und die bekommt der eigene.
@@ -783,6 +860,7 @@ export async function schirm(box, url, on, qemu) {
 		bios();
 	}
 	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger) fangen(box, r, RFB, qemu, on, releaseCapture); }
+	quittungen(r, RFB);
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
 	r.addEventListener("connect", () => on.an?.());

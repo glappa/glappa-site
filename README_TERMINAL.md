@@ -511,6 +511,14 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Text ueber das normale Einfuegen des Browsers (keine Erlaubnis noetig, auch in Firefox) und packt ihn
   selbst: QEMU verwirft seit der Korrektur zu CVE-2023-3255 (bis Version 9) Text ohne zlib-Ende, und
   noVNC schickt keins.
+- Zwischenablage als Einbahnstrasse (⋮ der VM, „Bearbeiten …“, Allgemein: „nur vom PC in die VM“, bei Windows XP und aelter von
+  Haus aus): Strg+V tippt den Text vom PC Taste fuer Taste in die VM, sie braucht dafuer keinen Treiber und bekommt den Text nie
+  als Zwischenablage. Meldet die VM selbst etwas Kopiertes, wirft `term/turbo.js` (`ablage`) es weg, auf dem PC kommt nichts an. Hat man
+  zuletzt in der VM kopiert (Strg+C, X, Einfg), fuegt Strg+V dort dieses ein, Strg+Umschalt+V nimmt immer den Text vom PC. Esc oder ein
+  Klick bricht das Eintippen ab, hoechstens 10000 Zeichen. Die Tastatur der VM muss stimmen (steht daneben, XP mit 64 Bit: US), sonst kommen
+  Sonderzeichen verdreht an. Zeichen, die sie nicht hat, gehen bei Windows ueber Alt und den Ziffernblock.
+- Eintippen wartet nach jedem Zeichen auf QEMU (`quittungen`): die PS/2-Tastatur puffert nur 16 Bytes und verwirft den Rest. Nur mit
+  Pausen fehlten in 1400 Zeichen am Ende viele, sobald die Leitung stockte.
 - Ausschalten ist der Ein-Aus-Knopf (ACPI), die VM faehrt in etwa 4 s sauber herunter. Schaltet man
   sie sofort wieder ein, wartet das Hilfsprogramm, bis sie ganz aus ist. `poweroff` in der VM geht auch.
 - Firefox ist die ESR-Fassung von Alpine 3.25 auf Deutsch (Sprachpaket von Mozilla, gegen dessen

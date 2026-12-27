@@ -157,7 +157,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "diskette", "xp", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor", "edition"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "diskette", "xp", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor", "edition", "ablage", "tasten"];
 const lv = c => c.os === "libvirt";           /* aus dem Virtual Machine Manager: libvirt betreibt sie */
 async function pcfrag() {
 	const i = await turbo.frag();
@@ -203,6 +203,12 @@ const kiosk = c => privat(c) && c.fluechtig;  /* dazu: nur der Tor Browser, ist 
 const profil = c => lv(c) ? "libvirt" : c.os === "win64" || c.os === "winanalyse" ? "windows" : c.bit === 32 ? "alt" : c.xp ? "alt64" : (c.logo || systems[c.os].logo) === "windows" ? "kompatibel" : "linux";
 /* Windows, das noch nichts von TPM und Secure Boot weiss: das bleibt beim Eigenen System */
 const ALTWIN = /xp|vista|win(dows)?[ _.-]?(7|8(?!\d)|nt)|(^|\D)200[038](\D|$)/i;
+/* Zwischenablage. Eine VM ohne spice-vdagent kennt keine gemeinsame, altes Windows (XP, 98 ...) hat nie eines: dort ist sie von Haus aus
+ * eine Einbahnstrasse, Strg+V tippt den Text vom PC hinein, und heraus kommt nichts (turbo.js ablage). c.ablage: "einweg" oder
+ * "gemeinsam", c.tasten: die Tastatur, die das System in der VM eingestellt hat. XP mit 64 Bit gibt es nur auf Englisch */
+const winvm = c => !!c.xp || (c.logo || systems[c.os].logo) === "windows";
+const einwegan = c => turbine(c) && !fern(c) && !systems[c.os].analyse && (c.ablage || (["alt", "alt64"].includes(profil(c)) && winvm(c) ? "einweg" : "")) === "einweg";
+const vmtasten = c => c.tasten || (!c.xp && tastatur() === "de" ? "de" : "us");
 /* XP und Server 2003, dem Namen nach. Sicher sagt es das Hilfsprogramm, das in die ISO hineinsieht (info.xp: { Datei: 32 oder 64 }) */
 const XPWIN = /windows.?xp|win.?xp|(^|[^a-z])xp([^a-z]|$)|(^|\D)2003(\D|$)/i;
 /* Was das Hilfsprogramm dem Profil "kompatibel" dafuer anders bauen soll (c.hw geht vor) */
@@ -1028,6 +1034,15 @@ async function editfast(c, auf = "Allgemein") {
 		if (!turbo.setzehelfer(tunnel.value)) note(T("Nur http://localhost:PORT geht, mehr darf eine Seite aus dem Internet nicht. Ein SSH-Tunnel macht daraus einen anderen Rechner."));
 	}, "leise"), ...(turbo.fern() ? [" ", button(T("Dieser PC"), () => turbo.setzehelfer(""), "leise")] : []), make("br"),
 		klein(T("Etwa eine Linux-Maschine mit KVM und Grafikkarte: dort python3 vmnetz.py starten, auf diesem PC einen SSH-Tunnel aufbauen (ssh -N -L 8097:localhost:8087 benutzer@rechner) und http://localhost:8097 eintragen. Die Seite lädt dann neu und zeigt die VMs dort.")));
+	/* Zwischenablage (einwegan): gilt sofort, das Bild fragt bei jedem Strg+V nach */
+	const ablagewahl = Object.assign(make("select", ""), { ariaLabel: T("Zwischenablage") }), tastenwahl = Object.assign(make("select", ""), { ariaLabel: T("Tastatur der VM") }), ablagetext = make("span", "");
+	ablagewahl.append(...[["gemeinsam", T("gemeinsam mit dem PC (braucht die Treiber in der VM)")], ["einweg", T("nur vom PC in die VM")]].map(([v, t]) => Object.assign(make("option", "", t), { value: v, selected: (v === "einweg") === einwegan(c) })));
+	tastenwahl.append(...[["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]].map(([v, t]) => Object.assign(make("option", "", t), { value: v, selected: v === vmtasten(c) })));
+	const ablagezeige = () => ablagetext.replaceChildren(...(ablagewahl.value === "einweg"
+		? [klein(T("Strg+V tippt den Text vom PC in die VM, Taste für Taste. Heraus kommt nichts. Tastatur der VM: ")), tastenwahl]
+		: [klein(T("Was du in der VM kopierst, landet auch auf dem PC."))]));
+	ablagewahl.onchange = ablagezeige;
+	ablagezeige();
 	const bereiche = {
 		Allgemein: teil(T("Allgemein"),
 			["Name", name],
@@ -1036,6 +1051,7 @@ async function editfast(c, auf = "Allgemein") {
 			["System", c.iso ? `${sys.name} (${c.iso})` : sys.name],
 			["Emulator", T`QEMU auf deinem PC${i.wsl ? " (in WSL)" : ""}, beschleunigt mit ${turbo.BESCHLEUNIGT[i.accel]}`],
 			[T("Zustand"), m ? (m.eis ? T("eingefroren") : T`an, seit ${dauer(Math.floor((Date.now() - m.seit) / 1000))}`) : i.laufen[c.id] ? T("läuft auf deinem PC, ohne Bildschirm hier") : T("aus")],
+			anon || sys.analyse ? null : [T("Zwischenablage"), ablagewahl, make("br"), ablagetext],
 			[T("Kennung"), c.id],
 			[T("Rechner"), make("span", "", i.rechner || "?", klein(T` (${{ wsl: T("Windows mit WSL"), windows: "Windows", linux: "Linux", mac: "macOS" }[i.system] || "?"}, Hilfsprogramm unter ${turbo.helfer()})`)), make("br"), rechnerwahl]),
 		System: teil(T("Hauptplatine und Prozessor"),
@@ -1150,6 +1166,8 @@ async function editfast(c, auf = "Allgemein") {
 		Object.assign(c, { mem: +mem.value, cpus: +cpus.value, logo: bildwahl.value, gpu: gpu.checked, hw: neu, notiz: notiz.value.trim() });
 		if (cdlw) c.iso = cdlw.wert();
 		if (disklw) c.diskette = disklw.wert();
+		if ((ablagewahl.value === "einweg") !== einwegan(c)) c.ablage = ablagewahl.value;
+		if (tastenwahl.value !== vmtasten(c)) c.tasten = tastenwahl.value;
 		if (!anon) {
 			c.ports = portliste();
 			const raus = inet.checked ? Object.fromEntries(c.ports.filter(p => aussenfeld[p]).map(p => [p, Math.round(+aussenfeld[p].value)]).filter(([, a]) => a > 0 && a < 65536)) : {};
@@ -1451,7 +1469,7 @@ function sshblatt(c) {
 function tippen(m) {
 	const c = m.c, feld = Object.assign(make("textarea", "notiz"), { rows: 6, maxLength: 20000, placeholder: T("Text hier hineinschreiben oder einfügen (Strg+V)"), ariaLabel: T("Text zum Eintippen") });
 	const kb = Object.assign(document.createElement("select"), { ariaLabel: T("Tastatur in der VM") });
-	for (const [v, t] of [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === (tastatur() === "de" ? "de" : "us") }));
+	for (const [v, t] of [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === vmtasten(c) }));
 	const enter = Object.assign(make("input", ""), { type: "checkbox" });
 	const los = async () => {
 		const text = feld.value + (enter.checked ? "\n" : "");
@@ -1460,7 +1478,8 @@ function tippen(m) {
 		if (m.home != null) view(1 << m.home);
 		focus(m.desk || win);
 		await new Promise(r => setTimeout(r, 300));
-		const fehlt = await turbo.tippe(m.rfb, text, kb.value, p => status("note", T`Tippe in „${c.name}“ … ${p} %`));
+		if (kb.value !== vmtasten(c)) { c.tasten = kb.value; keep(c); }
+		const fehlt = await turbo.tippe(m.rfb, text, kb.value, p => status("note", T`Tippe in „${c.name}“ … ${p} %`), { win: winvm(c) });
 		note(fehlt ? T`Getippt. ${fehlt} Zeichen gibt es auf dieser Tastatur nicht, die fehlen.` : T`Getippt: ${[...text].length} Zeichen.`);
 	};
 	sheet(T("TEXT EINTIPPEN"), T`Tippt den Text in „${c.name}“, Taste für Taste, als hättest du ihn selbst getippt. Das geht überall, auch im Installer, auf der Konsole und im BIOS. Er landet dort, wo in der VM gerade der Cursor steht.`,
@@ -4664,10 +4683,18 @@ async function verbinde(m, frisch) {
 		},
 		/* Das Video hat keinen Anfang mehr (turbo.js, videoweg): neu verbinden, die VM laeuft weiter */
 		nochmal: () => { const r = m.rfb; if (on.get(m.c.id) !== m || !r) return; m.rfb = null; m.ton?.zu(); r.disconnect(); verbinde(m); },
-		an: () => { m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15); },
+		an: () => { m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15);
+			if (einwegan(m.c) && !m.c.einweggesagt) { m.c.einweggesagt = true; keep(m.c); hinweis(T("Neu: Strg+V fügt Text vom PC in diese VM ein. Aus der VM kommt nichts auf den PC.")); } },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
 			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
+		/* Einbahnstrasse der Zwischenablage (einwegan). Der Text selbst steht nie in einer Meldung, er kann ein Passwort sein */
+		einweg: () => einwegan(m.c) ? { kb: vmtasten(m.c), win: winvm(m.c) } : null,
+		getippt({ prozent, zahl: n, fehlt, abgebrochen, zulang, max }) {
+			if (prozent !== undefined) return status("note", T`Tippe in „${m.c.name}“ … ${prozent} %`);
+			if (zulang) return hinweis(T`Der Text ist zu lang zum Eintippen (${zahl(zulang)} Zeichen, höchstens ${zahl(max)}). Als Datei ins Fenster gezogen kommt er ganz an.`);
+			note(abgebrochen ? T("Eintippen abgebrochen.") : fehlt ? T`Getippt. ${fehlt} Zeichen gibt es auf dieser Tastatur nicht, die fehlen.` : T`Vom PC eingefügt: ${n} Zeichen.`);
+		},
 		/* Ein Spiel will die Maus fuer sich (turbo.js fangen) */
 		maus(was) {
 			if (was === "bereit") { if (!m.mausgesagt && sel === m.desk) { m.mausgesagt = true; hinweis(T("Klick ins Bild: Das Spiel fängt dann die Maus ein. Strg+Alt+G gibt sie wieder frei.")); } return; }
