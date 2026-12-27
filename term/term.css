@@ -441,7 +441,7 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .vmdaten h4 { margin: 16px 0 6px; padding-bottom: 2px; font-size: 1em; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); }
 .vmdaten dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 0; }
 .vmdaten dt { color: var(--neon-yellow); }
-.vmdaten dd { margin: 0; overflow-wrap: anywhere; }
+.vmdaten dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .vmdaten small { opacity: 0.75; }
 .vmdaten code { font-size: 0.92em; user-select: all; }
 .card .vmdaten input { width: min(250px, 100%); padding: 3px 8px; }
@@ -464,6 +464,26 @@ body.wmsolo #screen .win { border: 0; border-radius: 0; box-shadow: none !import
 .vmdaten label.haken { cursor: pointer; }
 .card textarea.notiz { box-sizing: border-box; width: 100%; padding: 4px 8px; font: inherit; color: var(--neon-green); background: var(--grund); border: 1px solid var(--neon-green); border-radius: 3px; resize: vertical; }
 .card .vmdaten button.leise { padding: 2px 10px; }
+.laufwerk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; }
+.laufwerk .msg:empty { display: none; }
+.laufwerk button:disabled { opacity: 0.4; }
+.startliste { display: inline-grid; margin: 0 0 4px; border: 1px solid var(--g5); border-radius: 3px; }
+.startliste > div { display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 8px; }
+.startliste > div + div { border-top: 1px solid var(--g5); }
+.startliste label.haken { flex: 1; margin: 0 18px 0 0; gap: 4px; }
+.card .vmdaten .startliste button { padding: 0 7px; font-size: 12px; line-height: 20px; }
+.card .startliste button:disabled { visibility: hidden; }
+.startliste + small { display: block; }
+.card .medien { flex: 0 1 640px; min-width: 0; text-align: left; }
+.medien h4 { margin: 14px 0 6px; padding-bottom: 5px; color: var(--neon-cyan); border-bottom: 1px solid var(--g5); }
+.card .medien p { max-width: none; margin: 0 0 8px; }
+.medien .abbild { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 8px; margin-bottom: 4px; border: 1px solid var(--g5); border-radius: 3px; }
+.medien .abbild.an { border-color: var(--neon-green); }
+.medien .abbild b { flex: 1 1 260px; min-width: 0; font-weight: normal; overflow-wrap: anywhere; }
+.medien .abbild small { color: var(--matt); }
+.medien .abbild .knoepfe { display: flex; gap: 6px; }
+.card .medien button { padding: 2px 10px; }
+.medien > button, .medien > small { margin-top: 6px; }
 .vmdaten .bilder .erklaer { margin: 0 0 10px; max-width: none; text-align: left; text-wrap: pretty; }
 .vmdaten .neubild { margin-bottom: 12px; }
 .vmdaten .bild { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--g3); }

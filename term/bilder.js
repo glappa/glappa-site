@@ -47,6 +47,8 @@ export async function look(file) {
 	};
 	try {
 		const root = await dir(head.getUint32(158, true), head.getUint32(166, true)), run = root.find(f => f.name === "autorun.inf");
+		/* Windows XP und Server 2003 (Kennung WIN51...), auch wenn die Datei anders heisst. Mit 64 Bit haben sie dazu den Ordner AMD64 */
+		if (root.some(x => /^win5[12]/.test(x.name))) Object.assign(out, { logo: "windows", xp: true, bit: root.some(x => x.name === "amd64") ? 64 : 32 });
 		/* Sagt der Name nichts, sagt es, womit sie startet: EFI/BOOT/BOOTX64.EFI haben nur Systeme mit 64 Bit */
 		const ordner = async (wo, name) => { const o = wo?.find(x => x.name === name); return o && dir(o.at, o.n); };
 		if (!out.bit && await ordner(await ordner(root, "efi"), "boot").then(b => b?.some(x => x.name === "bootx64.efi"))) out.bit = 64;

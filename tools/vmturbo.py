@@ -11,7 +11,7 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
   POST laden  {"art"}             Betriebssystem holen (mint, ubuntu, debian) oder eine fertige Grundplatte
                                   (glappa64, privat64, von GitHub), geprueft mit SHA-256
   POST iso?name=...               eigenes ISO hochladen, der Rumpf ist die Datei
-  POST start  {"id", "mem", "cpus", "platte", "iso", "profil", "bild", "basis", "cmdline", "fluechtig", "daten", "karte", "hw"}
+  POST start  {"id", "mem", "cpus", "platte", "iso", "diskette", "von", "profil", "bild", "basis", "cmdline", "fluechtig", "daten", "karte", "hw"}
                                   profil: linux (virtio), windows (Windows 10/11 wie im Virtual Machine Manager: TPM 2.0,
                                   Secure Boot, Hyper-V-Optimierungen, virtio mit Treiber-CD), kompatibel (aeltere Windows-VMs:
                                   SATA, e1000) oder alt (alles mit 32 Bit: PC mit IDE),
@@ -32,6 +32,9 @@ Alles unter /netz/turbo/, und nur fuer die Seiten, die vmnetz.handle durchlaesst
   WS   bild?id=...                der Bildschirm (VNC) fuer noVNC
   WS   draht?id=...               Zeilen hin und her mit /etc/glappa/draht in der VM: damit steuert die Leiste
                                   der Webseite das dwm in Glappa-Linux (64-Bit) (ein Fenstermanager fuer alles)
+  POST laufwerk  {"id", "was": "stand" | "ein" | "aus", "name", "art": "cd" | "diskette"}   CD oder Diskette im Betrieb wechseln, name aus
+                                  dem Ordner iso. Zurueck kommt, was jetzt darin liegt
+  POST medium {"was": "weg", "name"}   ein Abbild aus dem Ordner iso loeschen
   POST datei?id=&name=&nr=&von=   eine Datei in die VM legen (nr von: die wievielte von wie vielen), der Rumpf ist sie.
                                   Glappa-Linux (64-Bit) nimmt sie ueber seinen Anschluss glappa.post (~/Downloads),
                                   jedes andere System bekommt sie als CD ins Laufwerk, dafuer braucht es nichts
@@ -105,7 +108,9 @@ WIN = sys.platform == 'win32'
 # 32 Maus in Spielen fluessig: eine virtio-Maus steckt von Anfang an in der VM und wird fuer ein Spiel nur umgeschaltet (virtmaus). Die
 #    USB-Maus von vorher meldet sich nur 125-mal je Sekunde und je Mal hoechstens 127 Punkte weit. Wer noch unser QEMU von davor hat,
 #    bekommt beim naechsten Einschalten das neue (QEMU_ALT). Mini-XP: Spiele ohne Mausbeschleunigung (neue Grundplatte in FERTIG)
-WERKZEUGE = 32
+# 33 CD-Laufwerk wie in jedem VM-Programm: ISO vor dem Einschalten oder im Betrieb einlegen und auswerfen, bei alten PCs auch Disketten
+#    (/netz/turbo/laufwerk), Startreihenfolge als Liste, einmal von der CD starten (von), ISOs aufzaehlen und loeschen (medium)
+WERKZEUGE = 33
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -269,6 +274,54 @@ def tarnung(i, amd=False):
             'platte': (platte[0], platte[1], ziffern(platte[2])), 'laufwerke': [(m, f, ziffern('K' + '#' * 9)) for m, f in laufwerke],
             'rechner': 'DESKTOP-' + ''.join(r.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') for _ in range(7)),
             'name': vor, 'voll': f'{vor} {nach}'}
+
+
+DISKETTE = 2949120                              # so gross ist die groesste (2,88 MB), ein groesseres Abbild ist keine
+CDS, DISKETTEN = ('.iso', '.img'), ('.img', '.ima', '.flp', '.vfd')
+
+
+def xp_bit(pfad, gemerkt={}):
+    """Ist das eine CD von Windows XP oder Server 2003? 32 oder 64 (Bit), sonst 0. Sie haben obenauf eine Datei WIN51..., mit 64 Bit
+    dazu den Ordner AMD64. Diese Systeme brauchen einen alten PC (i440FX, IDE), der Name der Datei sagt es nicht immer"""
+    try:
+        st = os.stat(pfad)
+        wer = (pfad, st.st_size, st.st_mtime)
+        if wer not in gemerkt:
+            gemerkt[wer] = 0
+            with open(pfad, 'rb') as f:
+                f.seek(32768)
+                kopf = f.read(2048)
+                if kopf[1:6] == b'CD001':
+                    f.seek(int.from_bytes(kopf[158:162], 'little') * 2048)
+                    wurzel = f.read(min(int.from_bytes(kopf[166:170], 'little'), 1 << 20))
+                    namen, p = set(), 0
+                    while p < len(wurzel):
+                        if not wurzel[p]:                   # ein Eintrag geht nie ueber die Grenze eines Sektors
+                            p += 2048 - p % 2048
+                            continue
+                        namen.add(wurzel[p + 33:p + 33 + wurzel[p + 32]].split(b';')[0].rstrip(b'.').upper())
+                        p += wurzel[p]
+                    if any(n.startswith((b'WIN51', b'WIN52')) for n in namen):
+                        gemerkt[wer] = 64 if b'AMD64' in namen else 32
+        return gemerkt[wer]
+    except (OSError, IndexError):
+        return 0
+
+
+def startfolge(boot, von_cd=False):
+    """Die Startreihenfolge aus dem Blatt Bearbeiten als ({Geraet: bootindex}, streng). boot: "cd,platte" oder "platte," (mit Komma: nur
+    was darin steht, darf starten) oder wie bis Hilfsprogramm 32 "platte" und "cd" (das andere danach). Die CD bekommt zwei Nummern: das
+    Laufwerk vom Start und gleich dahinter das, in das man im Betrieb etwas legt"""
+    boot = str(boot or 'platte')
+    folge = [x for x in dict.fromkeys(boot.split(',')) if x in ('platte', 'cd', 'diskette')]
+    if ',' not in boot or not folge:
+        folge = ['cd', 'platte'] if boot == 'cd' else ['platte', 'cd']
+    if von_cd:
+        folge = ['cd', *(x for x in folge if x != 'cd')]
+    out, n = {}, 1
+    for x in folge:
+        out[x], n = n, n + (2 if x == 'cd' else 1)
+    return out, ',' in boot
 
 
 def tarn_argumente(t, cpu):
@@ -5938,7 +5991,9 @@ class Turbo:
         for i in tot:                         # ihr Tor-Router hat nichts mehr zu tun, die Platte eines Analyse-Laufs ist weg
             self.tor_stopp(i)
             self.wegwerf_weg(i)
-        isos = sorted(f for f in os.listdir(w.p('iso')) if f.endswith(('.iso', '.img'))) if w.qemu and os.path.isdir(w.p('iso')) else []
+        medien = {f: os.path.getsize(w.p('iso', f)) for f in sorted(os.listdir(w.p('iso')), key=str.lower) if f.lower().endswith(CDS + DISKETTEN)} if w.qemu and os.path.isdir(w.p('iso')) else {}
+        disketten = [f for f, n in medien.items() if f.lower().endswith(DISKETTEN) and n <= DISKETTE]
+        isos = [f for f in medien if f.lower().endswith(CDS) and f not in disketten]
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')),
@@ -5954,7 +6009,7 @@ class Turbo:
                 'tasten': WIN,                                       # /netz/tasten: der Tastenfang (vmnetz.py)
                 'libvirt': bool(w.qemu) and self.lv_da(),
                 'windows': self.windows() if w.qemu else {},
-                'laden': self.laden, 'isos': isos,
+                'laden': self.laden, 'isos': isos, 'xp': {f: b for f in isos if (b := xp_bit(w.p('iso', f)))}, 'disketten': disketten, 'medien': {f: n >> 20 for f, n in medien.items()},
                 'platten': {f[:-6]: os.path.getsize(w.p(f)) >> 20 for f in os.listdir(w.ordner) if f.endswith('.qcow2')} if w.qemu and os.path.isdir(w.ordner) else {},
                 'karten': self.karten(),
                 'ladbar': {**{n: mb for n, (_, _, mb) in FERTIG.items() if not (self.fassung(n) if n in BASEN + ROUTER else self.eigenes(neu=True) or w.accel != 'kvm' or os.path.exists(w.p('qemu.aus')))},
@@ -6140,9 +6195,9 @@ class Turbo:
 
     def hochladen(self, h, name):
         name = re.sub(r'[^A-Za-z0-9._-]', '_', os.path.basename(name))[:80]
-        if not name.lower().endswith(('.iso', '.img')):
-            return {'fehler': 'Nur .iso oder .img'}
         n, ziel = int(h.headers.get('Content-Length', 0)), self.w().p('iso', name)
+        if not name.lower().endswith(CDS + (DISKETTEN if n <= DISKETTE else ())):
+            return {'fehler': 'Nur .iso oder .img'}
         with open(ziel + '.teil', 'wb') as f:
             while n > 0:
                 b = h.rfile.read(min(n, 1 << 20))
@@ -6246,6 +6301,8 @@ class Turbo:
             lauscht = lambda name, port: f'path={w.q(f".{i}.lauf", name)}' if kaefig else f'host=127.0.0.1,port={port}'
             iso = d.get('iso') and os.path.basename(str(d['iso']))
             iso = iso if iso and os.path.exists(w.p('iso', iso)) else None
+            disk = d.get('diskette') and os.path.basename(str(d['diskette']))
+            disk = disk if disk and self.diskette(disk) else None
             hw_beschl = {'kvm': ['-accel', 'kvm', '-cpu', 'host'], 'hvf': ['-accel', 'hvf', '-cpu', 'host'], 'whpx': ['-accel', 'whpx'],
                          'tcg': ['-accel', 'tcg,thread=multi', '-cpu', 'max']}[w.accel]
             eigen = self.eigenes()
@@ -6315,19 +6372,24 @@ class Turbo:
             if geheim:
                 platte += ',encrypt.key-secret=geheim'
             # die Platte und die CD, in der Reihenfolge, in der gestartet wird (bootindex: gilt fuer BIOS und UEFI)
-            zuerst_cd = hw.get('boot') == 'cd' and bool(iso)
+            # XP-CD und noch nichts installiert: erst die CD. Ein abgebrochenes Setup hinterlaesst Startsektoren, an denen der PC sonst schwarz haengt
+            xp_neu = frisch and iso and not v and not weg and not win and not hw.get('boot') and bool(xp_bit(w.p('iso', iso)))
+            folge, streng = startfolge(None if analyse else hw.get('boot'), (d.get('von') == 'cd' or xp_neu) and not analyse)
+            start_nr = lambda was, dazu=0: f',bootindex={folge[was] + dazu}' if was in folge else ''
+            # Mini-XP und Glappa-Linux starten ihren Kernel ohne Umweg. Steht die CD vorn und liegt eine darin, startet stattdessen sie
+            von_cd = bool(v and not weg and iso and not lade and next(iter(folge)) == 'cd')
             cache = wahl("cache", ("writeback", "none"), "writeback")
             aio = ',aio=native' if cache == 'none' and (w.wsl or sys.platform.startswith('linux')) else ''
             fmt = 'qcow2' if v or weg else wahl('format', ('qcow2', 'raw', 'vmdk', 'vdi', 'vhdx', 'vpc'), 'qcow2')   # eine vorhandene Platte kann auch anders sein
-            opt, idx = f'format={fmt},discard=unmap,cache={cache}{aio}', ('2' if zuerst_cd else '1')
+            opt, nr = f'format={fmt},discard=unmap,cache={cache}{aio}', start_nr('platte')
             if bus == 'virtio':
-                eigene = ['-drive', f'file={platte},if=virtio,{opt}'] if v or weg else \
-                         ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'virtio-blk-pci,drive=platte,bootindex={idx}']
+                eigene = ['-drive', f'file={platte},if=virtio,{opt}'] if (v or weg) and not von_cd else \
+                         ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'virtio-blk-pci,drive=platte{nr}']
             elif bus == 'ide':
-                eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'ide-hd,drive=platte,bus=ide.0,{"unit=0," if chip == "pc" else ""}bootindex={idx}']
+                eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', '-device', f'ide-hd,drive=platte,bus=ide.0{",unit=0" if chip == "pc" else ""}{nr}']
             else:
                 eigene = ['-drive', f'file={platte},if=none,id=platte,{opt}', *(['-device', 'ich9-ahci,id=sata'] if chip == 'pc' else []),
-                          '-device', f'ide-hd,drive=platte,bus={"sata" if chip == "pc" else "ide"}.0,bootindex={idx}'
+                          '-device', f'ide-hd,drive=platte,bus={"sata" if chip == "pc" else "ide"}.0{nr}'
                           + (',model={},ver={},serial={},rotation_rate=1'.format(*tarn['platte']) if tarn else '')]
             geraete = [*(['-drive', f'file={w.q("basis", f"{basis}-{v}", f"{basis}.qcow2")},if=virtio,format=qcow2,readonly=on'] if weg else eigene), *(eigene if daten else [])]
             if not weg:                          # weitere Platten (hw.platten): neue liegen in platten/ID-NAME.qcow2, vorhandene bleiben, wo sie sind
@@ -6426,16 +6488,17 @@ class Turbo:
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     '-rtc', uhr, '-vnc', (f'unix:{w.q(f".{i}.lauf", "vnc")}' if kaefig else f'127.0.0.1:{n}') + (',audiodev=ton' if ton else ''),
                     '-qmp', (f'unix:{w.q(f".{i}.lauf", "qmp")}' if kaefig else f'tcp:127.0.0.1:{4400 + n}') + ',server=on,wait=off',
-                    *([] if v or weg or analyse else ['-boot', 'menu=on'])]                 # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
+                    *([] if (v or weg or analyse) and not von_cd else ['-boot', 'menu=on' + (',strict=on' if streng else '')])]   # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
-                k = w.q('basis', f'{basis}-{v}')
-                extra = ' '.join(t for t in str(d.get('cmdline', '')).split() if re.fullmatch(r'glappa\.[a-z]+=[\w.:+/-]{1,40}', t))
-                argv += ['-kernel', f'{k}/vmlinuz', '-initrd', f'{k}/initramfs',
-                         '-append', f'root=/dev/vda {"ro overlaytmpfs=yes" if weg else "rw"} rootfstype=ext4 quiet net.ifnames=0 {extra}'.strip()]
-                # der Grafiktreiber gleich als Erstes: dann laeuft schon das Hochfahren so gross wie das Fenster
-                argv[-1] += ' modules=virtio_gpu'
-                if hw.get('seriell'):           # alle Meldungen des Kernels auch auf die serielle Schnittstelle, in die Datei. Hauptkonsole bleibt
-                    argv[-1] = argv[-1].replace(' quiet', '') + ' console=ttyS0 console=tty0'   # der Bildschirm: sonst haengt das Hochfahren
+                if not von_cd:
+                    k = w.q('basis', f'{basis}-{v}')
+                    extra = ' '.join(t for t in str(d.get('cmdline', '')).split() if re.fullmatch(r'glappa\.[a-z]+=[\w.:+/-]{1,40}', t))
+                    argv += ['-kernel', f'{k}/vmlinuz', '-initrd', f'{k}/initramfs',
+                             '-append', f'root=/dev/vda {"ro overlaytmpfs=yes" if weg else "rw"} rootfstype=ext4 quiet net.ifnames=0 {extra}'.strip()]
+                    # der Grafiktreiber gleich als Erstes: dann laeuft schon das Hochfahren so gross wie das Fenster
+                    argv[-1] += ' modules=virtio_gpu'
+                    if hw.get('seriell'):           # alle Meldungen des Kernels auch auf die serielle Schnittstelle, in die Datei. Hauptkonsole bleibt
+                        argv[-1] = argv[-1].replace(' quiet', '') + ' console=ttyS0 console=tty0'   # der Bildschirm: sonst haengt das Hochfahren
                 k = d.get('konto') if isinstance(d.get('konto'), dict) and not weg else None
                 if k and re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', str(k.get('name', ''))) and len(str(k.get('passwort', ''))) <= 256:
                     text = '\n'.join((k['name'], 'sudo' if k.get('sudo') else '-', 'anmelden' if k.get('anmelden') else '-', str(k.get('passwort', '')).replace('\n', ''))) + '\n'
@@ -6448,8 +6511,10 @@ class Turbo:
                 if basis in MINIXP and nic == 'virtio':   # ihr Kernel startet direkt: das Startprogramm der Netzwerkkarte kostet nur Zeit
                     argv += ['-global', 'virtio-net-pci.romfile=']
                 if basis in MINIXP:             # sein Laufwerk D: leer oder mit dem ISO aus dem Blatt Bearbeiten, im Betrieb wechselbar (datei_rein)
-                    argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on' + (f',file={w.q("iso", iso)}' if iso else ''), '-device', 'ide-cd,drive=post,id=post,bus=ide.5']
-                iso = None
+                    argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on' + (f',file={w.q("iso", iso)}' if iso else ''), '-device', 'ide-cd,drive=post,id=post,bus=ide.5' + (start_nr('cd') if von_cd else '')]
+                    iso = None
+                if weg:                         # die anonyme VM bekommt nichts vom PC
+                    iso = None
             elif analyse:                   # zwei DVD-Brenner, immer dieselben (der saubere Stand passt dann vor und nach dem Einrichten):
                 # beim Einrichten im einen das Windows, im anderen die Antwort-CD (darin die Werkzeuge), danach leer. Im zweiten kommen
                 # sonst Dateien vom PC als CD
@@ -6466,12 +6531,15 @@ class Turbo:
                          '-device', f'ide-cd,drive=post,id=post,bus=ide.5,model={m1},ver={f1},serial={s1}']
                 iso = None
             else:                           # ein leeres Laufwerk: darin kommen Dateien vom PC als CD
-                argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if chip == 'pc' else 'ide.5')]
+                argv += ['-drive', 'if=none,id=post,media=cdrom,readonly=on', '-device', 'ide-cd,drive=post,id=post,bus=' + ('ide.1,unit=1' if chip == 'pc' else 'ide.5') + start_nr('cd', 1)]
+                if chip == 'pc':                # so ein PC hat ein Diskettenlaufwerk (A:), leer oder mit dem Abbild aus dem Blatt Bearbeiten
+                    argv += [*(['-drive', f'if=floppy,index=0,format=raw,readonly=on,file={w.q("iso", disk)}'] if disk else []),
+                             *(['-global', f'isa-fdc.bootindexA={folge["diskette"]}'] if 'diskette' in folge else [])]
                 if alt:                     # daran erkennt es ein neu gestartetes Hilfsprogramm: hier ist ein ISO vom PC selbst die CD (datei_rein)
                     argv += ['-fw_cfg', 'name=opt/glappa/alt,string=1']
             if iso:                         # die CD: ist auf der Platte schon ein System, startet das, sonst die CD (Esc im BIOS: Auswahl)
                 argv += ['-drive', f'if=none,id=cd,media=cdrom,readonly=on,file={w.q("iso", iso)}',
-                         '-device', 'ide-cd,drive=cd,bus=' + ('ide.1,unit=0' if chip == 'pc' else 'ide.4') + f',bootindex={"1" if zuerst_cd else "2"}']
+                         '-device', 'ide-cd,drive=cd,bus=' + ('ide.1,unit=0' if chip == 'pc' else 'ide.4') + start_nr('cd')]
             if treiber:                     # Windows: die virtio-Treiber als CD, auch spaeter (virtio-win-guest-tools.exe darauf installiert den Rest)
                 argv += ['-drive', f'if=none,id=treiber,media=cdrom,readonly=on,file={treiber}', '-device', 'ide-cd,drive=treiber,bus=ide.2']
             if win and iso and frisch:      # und beim Installieren die Antwort-CD: wo die Treiber liegen, ohne TPM/Secure Boot nicht pruefen
@@ -7475,16 +7543,7 @@ class Turbo:
 
     def cd_wechseln(self, i, vm, neu):
         """Die CD post/ID/neu ins Laufwerk, was vorher dort lag, weg"""
-        # Erst auswerfen (auch wenn das System darin die alte CD noch haelt), dann die neue hinein. Die alte gleich ganz heraus:
-        # Linux schliesst die Schublade gern von selbst, haette sie dann wieder und verriegelte das Laufwerk
-        self.qmp(vm, ('blockdev-open-tray', {'id': 'post', 'force': True}), ('blockdev-remove-medium', {'id': 'post'}))
-        r = None
-        for _ in range(3):
-            time.sleep(1.5)
-            r = self.qmp(vm, ('blockdev-open-tray', {'id': 'post', 'force': True}),
-                         ('blockdev-change-medium', {'id': 'post', 'filename': self.wirt.q('post', i, neu), 'format': 'raw', 'read-only-mode': 'read-only'}))
-            if r is not None:
-                break
+        ok = self.medium_wechseln(vm, 'post', self.wirt.q('post', i, neu))
         for f in os.listdir(self.wirt.p('post', i)):
             if f != neu:
                 try:
@@ -7492,7 +7551,69 @@ class Turbo:
                 except OSError:
                     pass
         vm['dateien'] = []
-        return {'ok': 'cd'} if r is not None else {'fehler': 'Die CD ließ sich nicht einlegen.'}
+        return {'ok': 'cd'} if ok else {'fehler': 'Die CD ließ sich nicht einlegen.'}
+
+    def medium_wechseln(self, vm, lw, datei=None):
+        """Auswerfen, was im Laufwerk lw liegt, und datei einlegen (None: es bleibt leer). Ging es?"""
+        # Erst auswerfen (auch wenn das System darin die alte CD noch haelt), dann die neue hinein. Die alte gleich ganz heraus:
+        # Linux schliesst die Schublade gern von selbst, haette sie dann wieder und verriegelte das Laufwerk
+        raus = ('eject', {'device': lw, 'force': True})
+        r = self.qmp(vm, raus)
+        for _ in range(3 if datei else 0):
+            time.sleep(1.5)
+            r = self.qmp(vm, raus, ('blockdev-change-medium', {'device': lw, 'filename': datei, 'format': 'raw', 'read-only-mode': 'read-only'}))
+            if r is not None:
+                break
+        return r is not None
+
+    def laufwerke(self, vm):
+        """{Laufwerk: was darin liegt} einer laufenden VM: cd (vom Start), post (fuer Dateien vom PC, bei Mini-XP das einzige) und floppy0"""
+        out = {}
+        for b in self.qmp(vm, 'query-block') or []:
+            if b.get('device') in ('cd', 'post', 'floppy0'):
+                datei = (b.get('inserted') or {}).get('file') or ''
+                # Aus dem Ordner iso mit Namen. Was man ins Fenster gezogen hat, liegt in post/ID unter einem erfundenen
+                out[b['device']] = datei and (os.path.basename(datei) if re.split(r'[\\/]', datei)[-2:-1] == ['iso'] else 'Dateien vom PC')
+        return out
+
+    def laufwerk(self, d):
+        """Das CD- und das Diskettenlaufwerk einer laufenden VM: {id, was: stand | ein | aus, name, art: cd | diskette}. Zurueck kommt,
+        was jetzt darin liegt: {cd, diskette}, je '' fuer leer, ohne den Eintrag gibt es das Laufwerk nicht"""
+        vm = self.vms.get(d.get('id', ''))
+        if not vm or not self.lebt(vm):
+            return {'fehler': 'Die VM ist aus.'}
+        if vm.get('lv') or vm.get('analyse') or vm.get('privat'):
+            return {'fehler': 'Diese VM hat kein Laufwerk zum Wechseln.'}
+        da = self.laufwerke(vm)
+        lw = 'floppy0' if d.get('art') == 'diskette' else 'cd' if 'cd' in da else 'post'
+        if d.get('was') in ('ein', 'aus'):
+            if lw not in da:
+                return {'fehler': 'Diese VM hat kein solches Laufwerk. Leg es unter Bearbeiten ein, dann ist es beim nächsten Einschalten da.'}
+            name = os.path.basename(str(d.get('name') or '')) if d['was'] == 'ein' else ''
+            if d['was'] == 'ein' and not (self.diskette(name) if lw == 'floppy0' else name.lower().endswith(CDS) and os.path.exists(self.wirt.p('iso', name))):
+                return {'fehler': 'Dieses Abbild liegt nicht mehr beim Hilfsprogramm.'}
+            with vm.setdefault('postlock', threading.Lock()):
+                if not self.medium_wechseln(vm, lw, self.wirt.q('iso', name) if name else None):
+                    return {'fehler': 'Das ließ sich nicht einlegen.' if name else 'Das ließ sich nicht auswerfen.'}
+            da = self.laufwerke(vm)
+        return {**({'cd': da.get('cd', da.get('post'))} if 'cd' in da or 'post' in da else {}), **({'diskette': da['floppy0']} if 'floppy0' in da else {})}
+
+    def diskette(self, name):
+        """Ist das ein Diskettenabbild, das hier liegt?"""
+        try:
+            return name.lower().endswith(DISKETTEN) and 0 < os.path.getsize(self.wirt.p('iso', name)) <= DISKETTE
+        except OSError:
+            return False
+
+    def medium(self, d):
+        """Ein Abbild aus dem Ordner iso loeschen: {was: "weg", name}"""
+        name = os.path.basename(str(d.get('name') or ''))
+        if d.get('was') != 'weg' or not name.lower().endswith(CDS + DISKETTEN) or not os.path.isfile(self.w().p('iso', name)):
+            return {'fehler': 'Dieses Abbild liegt nicht mehr beim Hilfsprogramm.'}
+        if any(name in self.laufwerke(vm).values() for vm in list(self.vms.values()) if not vm.get('lv')):
+            return {'fehler': f'„{name}“ liegt gerade in einer laufenden VM. Wirf es dort erst aus.'}
+        os.remove(self.wirt.p('iso', name))
+        return {'ok': name}
 
     def datei_raus(self, h, d, kopf):
         """Was "runterladen" in der VM herausgibt, als Download. kopf(code, groesse) schreibt den Kopf der Antwort"""
@@ -8237,7 +8358,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'spielmaus', 'analysepro', 'wege', 'berichtweg'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'spielmaus', 'analysepro', 'wege', 'berichtweg', 'laufwerk', 'medium'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

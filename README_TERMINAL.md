@@ -246,6 +246,20 @@ Datei. Der **gemeinsame Ordner** liegt in `~/glappa-vms/geteilt/ID`: QEMU starte
 10.0.2.4:445 ein eigenes Samba (`guestfwd`, `smb_freigabe()`); `smb=` ginge nicht, unser QEMU ist ohne gebaut. In der
 VM: `smb://10.0.2.4/qemu` (Linux) oder `\\10.0.2.4\qemu` (Windows).
 
+**CD, Diskette, Startreihenfolge** (Hilfsprogramm 33): Die ISO waehlt man vor dem Einschalten aus, wie in jedem VM-Programm: unter
+Massenspeicher (`laufwerkzeile()` in `vm.js`: Liste der ISOs beim Hilfsprogramm, „ISO vom PC …“, Auswerfen), im Menue ⋮ unter
+„CD-Laufwerk …“ (`cdblatt()`, dort auch loeschen) oder beim Einrichten mit „Erst einstellen …“. Bei laufender VM wechselt sie sofort
+(`medium_wechseln()`: `eject` und `blockdev-change-medium`). Diskettenlaufwerk (A:, schreibgeschuetzt, bis 2,88 MB) nur mit i440FX.
+Die Startreihenfolge ist eine Liste mit Haken und Pfeilen (`startliste()`, `hw.boot` wie `cd,platte`, `startfolge()` macht daraus
+`bootindex`; fehlt ein Haken, startet davon nichts, `strict=on`). „Einmal von der CD starten“ gilt nur fuer einen Start (`von: "cd"`).
+Steht bei Mini-XP oder Glappa-Linux die CD vorn, startet die VM ohne `-kernel`, der haette sonst immer Vorrang.
+
+**Windows XP und Server 2003** bekommen einen alten PC (i440FX, IDE, USB 1, AC'97), auch mit 64 Bit (`c.xp`, Profil `alt64`): auf dem Q35
+bleibt das Setup der x64 Edition mit STOP 0x000000A5 stehen. Erkannt werden sie am Inhalt der CD (`WIN51…` obenauf, mit 64 Bit dazu
+`AMD64`), beim Aussuchen im Browser (`look()` in `bilder.js`) und im Hilfsprogramm (`xp_bit()`, `info.xp`), nicht nur am Namen. Eine VM,
+auf der noch nichts installiert ist, stellt sich beim Einschalten von selbst um (`xpmerken()`), eine mit Windows darauf nie. Solange nichts
+installiert ist, startet zuerst die CD: ein abgebrochenes Setup hinterlaesst Startsektoren, an denen der PC sonst schwarz haengt.
+
 **Werkzeuge** im Menue ⋮ einer laufenden schnellen VM (`werkzeug()` in `vmturbo.py`): Einfrieren/Auftauen (QMP
 `stop`/`cont`, die Karte zeigt „eingefroren“), Text eintippen (Taste fuer Taste als Scancodes, deutsche oder US-Belegung,
 nach jedem Zeichen 15 ms: die PS/2-Tastatur von QEMU puffert nur 16 Bytes), Bildschirmfoto (`screendump`; mit 3D kann
