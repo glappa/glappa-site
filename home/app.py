@@ -19,7 +19,8 @@ except ImportError:
 # GIFs sind der groesste Teil von Pinterest. home/pinterest.py loest einen Pin
 # vollstaendig auf. Videos gehen danach trotzdem an yt-dlp (das kann HLS,
 # getrennte Tonspuren und die MP3-Umwandlung) - selbst geholt werden nur
-# Bilder und GIFs.
+# Bilder und GIFs. Videos in einem Karussell uebersieht yt-dlp, dafuer gibt es
+# _pin_ergaenzen().
 try:
     import requests
     import pinterest
@@ -1044,6 +1045,9 @@ document.addEventListener('DOMContentLoaded', () => {{
 
 # ── Helpers ───────────────────────────────────────────────────────
 def safe_title(raw: str) -> str:
+    # Pinterest-Titel gehen oft ueber mehrere Zeilen. Ein Zeilenumbruch im
+    # Dateinamen landet im Download-Header, und /file antwortet mit Fehler 500.
+    raw = re.sub(r'[\x00-\x1f\x7f\s]+', ' ', raw)
     return re.sub(r'[\\/*?:"<>|]', '_', raw).strip()
 
 def sizeof_fmt(b: int) -> str:
@@ -1172,6 +1176,8 @@ _KLARTEXT = (
     ('requested format is not', 'Diese Qualität gibt es bei dem Video nicht. Nimm eine andere.'),
     ('video unavailable',       'Dieses Video gibt es nicht mehr, oder es ist für den Server gesperrt.'),
     ('is not a valid url',      'Das ist kein gültiger Link.'),
+    ('unable to obtain file audio codec',
+                                'Dieses Video hat keinen Ton, eine MP3 wird daraus nicht. Nimm MP4.'),
     ('unsupported url',         'Diesen Link kann ich nicht laden. Es gehen YouTube und Pinterest.'),
 )
 
@@ -1417,17 +1423,44 @@ def _pin_download(media, out_path: str, q: _Meldungen) -> None:
                 })
 
 
-def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen) -> bool:
+def _pin_ergaenzen(meta: dict, pin) -> None:
+    """In yt-dlps Rohdaten eintragen, was dessen Pinterest-Extraktor uebersieht.
+
+    Er sucht Videos nur in 'videos' und 'story_pin_data'. Bei einem Karussell
+    (mehrere Bilder oder Clips zum Durchwischen, oft von Instagram uebernommen)
+    stecken sie in 'carousel_data', und yt-dlp bricht mit "No video formats
+    found" ab. pinterest.py findet sie, also bekommt yt-dlp die Adresse von
+    dort: denselben Clip, den die Vorschau zeigt.
+    """
+    # Ohne Titel hiesse die Datei sonst wie der Link. Gekuerzt wie in _pin_job.
+    if not meta.get('title'):
+        meta['title'] = (pin.title or '')[:80].rstrip(' .') or f'pin-{pin.pin_id}'
+
+    # Ein Verweis auf eine andere Seite (url_transparent) hat nie Formate.
+    if meta.get('formats') or meta.get('_type', 'video') != 'video':
+        return
+    best = pin.best
+    if not pinterest.media_host_allowed(best.url):
+        raise RuntimeError('Diese Datei liegt nicht auf einem Pinterest-Server.')
+    fmt = {'url': best.url, 'format_id': 'karussell', 'ext': 'mp4',
+           'width': best.width or None, 'height': best.height or None}
+    if best.is_hls:
+        fmt['protocol'] = 'm3u8'        # Uebersichtsliste: ffmpeg nimmt die beste Stufe
+    meta['formats']  = [fmt]
+    meta['duration'] = best.duration_ms / 1000 or None
+
+
+def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen):
     """Einen Bild- oder GIF-Pin komplett abwickeln.
 
-    True  = erledigt, die Datei liegt bereit.
-    False = der Pin ist ein Video; dann uebernimmt der normale yt-dlp-Weg,
-            der dafuer ohnehin alles mitbringt.
+    None = erledigt, die Datei liegt bereit.
+    Pin  = der Pin ist ein Video; dann uebernimmt der normale yt-dlp-Weg,
+           der dafuer ohnehin fast alles mitbringt (Rest: _pin_ergaenzen).
     """
     pin  = _pin_resolve(url)
     best = pin.best
     if best.kind == 'video':
-        return False
+        return pin
 
     # Nur Endungen, die /file auch ausliefern kann - sonst laege die Datei
     # zwar da, waere aber nicht abholbar.
@@ -1453,7 +1486,7 @@ def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen) -> bool:
 
     q.put({'type': 'done', 'file_id': file_id, 'filename': filename,
            'total': sizeof_fmt(os.path.getsize(out_path))})
-    return True
+    return None
 
 
 def _glappa_base() -> str:
@@ -1648,9 +1681,12 @@ def start():
         angestellt = False              # zaehlt dieser Job in _SPERRE['wartende']?
         try:
             # Pinterest: Bilder und GIFs holt die App selbst. Ist der Pin ein
-            # Video, meldet _pin_job False und es geht unveraendert weiter.
-            if _is_pin_link(url) and _pin_job(url, file_id, job_id, q):
-                return
+            # Video, gibt _pin_job ihn zurueck und es geht mit yt-dlp weiter.
+            pin = None
+            if _is_pin_link(url):
+                pin = _pin_job(url, file_id, job_id, q)
+                if pin is None:
+                    return
 
             if yt_dlp is None:
                 raise RuntimeError('yt-dlp nicht installiert')
@@ -1717,6 +1753,16 @@ def start():
                     'best':  'bv+ba/b',
                 }
                 opts['format'] = qmap.get(quality, qmap['1080p'])
+                if pin is not None:
+                    # Pins sind meist hochkant, da misst height die lange Kante:
+                    # 1080p ergab 480x852 und 360p gar nichts. 'res' misst die
+                    # kurze Kante und nimmt die naechste Stufe, wenn es die
+                    # gewuenschte nicht gibt. bv* am Ende, weil manche Pins keine
+                    # Tonspur haben.
+                    opts['format'] = 'bv+ba/bv*'
+                    if quality != 'best':
+                        stufe = {'360p': 360, '720p': 720}.get(quality, 1080)
+                        opts['format_sort'] = [f'res:{stufe}']
                 opts['merge_output_format'] = 'mp4'
                 target_ext = 'mp4'
 
@@ -1750,7 +1796,8 @@ def start():
             # Sperre schon bekannt und keine Rohdaten da: gleich anstellen. Wer
             # nicht warten will (Mail-Wache), bekommt sofort Bescheid, statt
             # waehrend der Sperre noch viermal nachzufragen.
-            if meta is None and _SPERRE['seit']:
+            # Pinterest geht die YouTube-Sperre nichts an.
+            if meta is None and pin is None and _SPERRE['seit']:
                 hinweis_an = True
                 if not (anstellen() if warten else _sperre_rest(buchen=True) <= 0):
                     raise RuntimeError('not a bot')
@@ -1760,7 +1807,10 @@ def start():
                     with yt_dlp.YoutubeDL({**opts, **konto}) as ydl:
                         if meta is None:
                             meta = ydl.extract_info(url, download=False, process=False)
-                            _sperre_weg()
+                            if pin is None:
+                                _sperre_weg()
+                            else:
+                                _pin_ergaenzen(meta, pin)
                         if title is None or hinweis_an:
                             raw_title = meta.get('title') or url
                             title     = safe_title(raw_title)
@@ -1823,6 +1873,11 @@ def start():
             # Den echten Grund IMMER ins Container-Log — auf der Seite steht
             # bei der Bot-Sperre nur der freundliche Text.
             print(f'[yt] Download fehlgeschlagen: {url}: {msg[:300]}', flush=True)
+            # Was schon geladen war (z. B. ein stummes Video fuer eine MP3),
+            # holt niemand mehr ab.
+            for rest in glob.glob(os.path.join(DOWNLOAD_DIR, f'{file_id}.*')):
+                try: os.remove(rest)
+                except OSError: pass
             q.put({'type':'done','error': BOT_MSG if _bot_error(msg) else _klartext(msg)})
         finally:
             if angestellt:
