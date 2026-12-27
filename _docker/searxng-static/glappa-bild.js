@@ -11,8 +11,8 @@
  * derselben Seite. Bild und Treffer liegen im sessionStorage dieses Tabs,
  * damit Neu laden und der Zurueck-Knopf ohne neue Suche funktionieren.
  *
- * "Text lesen" holt den Text aus dem Bild (glappa-text.js, laeuft ganz im
- * Browser). Mit dem Haken "Nur Text lesen" entfaellt die Suche, das Bild
+ * "Text lesen" legt den Text markierbar uebers Bild (glappa-text.js, laeuft
+ * ganz im Browser). Mit dem Haken "Nur Text lesen" entfaellt die Suche, das Bild
  * verlaesst das Geraet dann gar nicht.
  *
  * Wird wie glappa-search.js per Apache/nginx vor </body> injiziert, das
@@ -106,7 +106,9 @@
 
   function starten(s, datei) {
     s.id = Date.now().toString(36);
+    if (originalAdresse) URL.revokeObjectURL(originalAdresse);
     original = datei || null;
+    originalAdresse = datei ? URL.createObjectURL(datei) : "";
     originalId = s.id;
     feldZu();
     merken(s);
@@ -323,7 +325,7 @@
   }
 
   /* ── Text im Bild ────────────────────────────────────────────────── */
-  var original = null, originalId = "";   /* volle Aufloesung, nur im Speicher */
+  var original = null, originalId = "", originalAdresse = "";   /* volle Aufloesung, nur im Speicher */
   var lesung = null;                      /* { id, kasten } des letzten Lesens */
 
   function textLaden() {
@@ -343,53 +345,77 @@
     kasten.appendChild(el("h2", "", "Text im Bild"));
     kasten.appendChild(stand);
     if (ansicht && ansichtId === s.id) zeigenOhneNeu(s);
-    var bild = originalId === s.id && original ? original
-      : s.bild ? alsBlob(s.bild)
-      : API + "vorschau?gross=1&cbir=" + encodeURIComponent(s.treffer.cbir);
     textLaden().then(function () {
-      return window.glappaText(bild, function (t) { stand.textContent = t; });
-    }).then(function (zeilen) {
-      s.text = zeilen;
+      var vorab = window.glappaText.buehne(bildAdresse(s), null);
+      vorab.classList.add("gb-sucht");
+      kasten.appendChild(vorab);
+      return window.glappaText.lesen(originalId === s.id && original || bildAdresse(s), function (t) { stand.textContent = t; });
+    }).then(function (text) {
+      s.text = text;
       var gemerkt = erinnern(s.id) || s;    /* evtl. sind die Treffer inzwischen da */
-      gemerkt.text = zeilen;
+      gemerkt.text = text;
       merken(gemerkt);
-      textFuellen(kasten, zeilen);
+      textFuellen(kasten, s);
     }).catch(function (e) {
+      var vorab = kasten.querySelector(".gb-buehne");
+      if (vorab) vorab.remove();
       stand.textContent = e.message;
       kasten.appendChild(knopf("gb-knopf", "Nochmal versuchen", function () { lesen(s); }));
     });
   }
-  function alsText(zeilen) {
-    return zeilen.map(function (z) {
-      return z.map(function (w) { return w[0]; }).join(" ").replace(/ ?\t ?/g, "\t");
-    }).join("\n");
+  /* Das schaerfste Bild, das da ist: nach dem Neuladen nur noch das kleine. */
+  function bildAdresse(s) {
+    return originalId === s.id && originalAdresse || s.bild || API + "vorschau?gross=1&cbir=" + encodeURIComponent(s.treffer.cbir);
   }
-  function textFuellen(kasten, zeilen) {
+  function textFuellen(kasten, s) {
+    var text = s.text, G = window.glappaText;
     kasten.textContent = "";
-    var kopf = el("div", "gb-textkopf");
+    var kopf = el("div", "gb-textkopf"), knoepfe = el("div", "gb-reihe");
     kopf.appendChild(el("h2", "", "Text im Bild"));
+    kopf.appendChild(knoepfe);
     kasten.appendChild(kopf);
-    if (!zeilen.length) {
+    if (!text.stuecke.length) {
       kasten.appendChild(el("p", "", "In diesem Bild ist kein lesbarer Text."));
       return;
     }
-    var feld = el("div", "gb-gelesen"), unsicher = false;
+    var finger = window.matchMedia("(pointer: coarse)").matches;
+    var buehne = G.buehne(bildAdresse(s), text);
+    if (finger) {
+      var stelle = knopf("gb-knopf gb-stellen", "Stelle auswählen", function () {
+        var an = stelle.getAttribute("aria-pressed") !== "true";
+        stelle.setAttribute("aria-pressed", an);
+        buehne.stellen(an);
+      });
+      stelle.setAttribute("aria-pressed", "false");
+      knoepfe.appendChild(stelle);
+    }
+    var kopieren = knopf("gb-knopf gb-haupt-knopf", "Alles kopieren", function () {
+      function fertig(ok) {
+        kopieren.textContent = ok ? "Kopiert" : "Markiert, jetzt " + (MAC ? "⌘C" : "Strg+C");
+        setTimeout(function () { kopieren.textContent = "Alles kopieren"; }, 2500);
+      }
+      function vonHand() { liste.open = true; feld.focus(); getSelection().selectAllChildren(feld); fertig(false); }
+      if (!navigator.clipboard) { vonHand(); return; }
+      navigator.clipboard.writeText(G.alles(text)).then(function () { fertig(true); }, vonHand);
+    });
+    kopieren.setAttribute("aria-live", "polite");
+    knoepfe.appendChild(kopieren);
+    kasten.appendChild(buehne);
+    kasten.appendChild(el("p", "gb-leise", finger
+      ? "Text gedrückt halten zum Markieren, oder „Stelle auswählen“ und mit dem Finger einen Rahmen ziehen."
+      : "Text mit der Maus markieren oder einen Rahmen um eine Stelle ziehen, dann " + (MAC ? "⌘C" : "Strg+C") + " oder Rechtsklick und Kopieren."));
+
+    /* Derselbe Text noch einmal als Liste, fuer kleine Bildschirme. */
+    var liste = el("details", "gb-liste"), feld = el("div", "gb-gelesen");
+    liste.open = finger;
+    liste.appendChild(el("summary", "", "Als Text anzeigen"));
+    feld.textContent = G.alles(text);
     feld.tabIndex = 0;
     feld.setAttribute("role", "textbox");
     feld.setAttribute("aria-readonly", "true");
     feld.setAttribute("aria-multiline", "true");
     feld.setAttribute("aria-label", "Text im Bild");
-    zeilen.forEach(function (z, i) {
-      if (i) feld.appendChild(document.createTextNode("\n"));
-      z.forEach(function (w, j) {
-        if (j && w[0] !== "\t" && z[j - 1][0] !== "\t") feld.appendChild(document.createTextNode(" "));
-        if (!w[1]) { feld.appendChild(document.createTextNode(w[0])); return; }
-        unsicher = true;
-        feld.appendChild(el("mark", "gb-unsicher", w[0]));
-      });
-    });
-    /* Markierter Teil: als reiner Text kopieren, ohne Farben und Striche.
-     * Strg+A meint den Text und nicht die ganze Seite. */
+    /* Als reiner Text kopieren, und Strg+A meint den Text, nicht die Seite. */
     feld.addEventListener("copy", function (ev) {
       ev.clipboardData.setData("text/plain", String(getSelection()));
       ev.preventDefault();
@@ -399,31 +425,17 @@
       ev.preventDefault();
       getSelection().selectAllChildren(feld);
     });
-    var kopieren = knopf("gb-knopf gb-haupt-knopf", "Alles kopieren", function () {
-      function fertig(ok) {
-        kopieren.textContent = ok ? "Kopiert" : "Markiert, jetzt " + (MAC ? "⌘C" : "Strg+C");
-        setTimeout(function () { kopieren.textContent = "Alles kopieren"; }, 2500);
-      }
-      function vonHand() { feld.focus(); getSelection().selectAllChildren(feld); fertig(false); }
-      if (!navigator.clipboard) { vonHand(); return; }
-      navigator.clipboard.writeText(alsText(zeilen)).then(function () { fertig(true); }, vonHand);
-    });
-    kopieren.setAttribute("aria-live", "polite");
-    kopf.appendChild(kopieren);
-    kasten.appendChild(feld);
-    if (unsicher) {
-      var hinweis = el("p", "gb-leise");
-      hinweis.appendChild(el("mark", "gb-unsicher", "Unterstrichenes"));
-      hinweis.appendChild(document.createTextNode(" ist unsicher gelesen. Bitte mit dem Bild vergleichen."));
-      kasten.appendChild(hinweis);
-    }
+    liste.appendChild(feld);
+    if (buehne.querySelector(".gb-wackelig")) kasten.appendChild(el("p", "gb-leise", "Gepunktet unterstrichene Wörter sind unsicher gelesen."));
+    kasten.appendChild(liste);
   }
   function textKasten(s) {
     if (lesung && lesung.id === s.id) return lesung.kasten;
-    if (!s.text) return null;
-    lesung = { id: s.id, kasten: el("section", "gb-abschnitt gb-lesen") };
-    textFuellen(lesung.kasten, s.text);
-    return lesung.kasten;
+    if (!s.text || s.text.v !== 2) return null;       /* v fehlt: noch vom alten Leser */
+    var kasten = el("section", "gb-abschnitt gb-lesen");
+    lesung = { id: s.id, kasten: kasten };
+    textLaden().then(function () { textFuellen(kasten, s); }, function (e) { kasten.appendChild(el("p", "", e.message)); });
+    return kasten;
   }
   /* Den Textkasten in die offene Ansicht setzen, ohne sie neu zu bauen. */
   function zeigenOhneNeu(s) {
@@ -536,6 +548,7 @@
       var gross = el("img", "gb-original");
       gross.alt = "Dein Bild";
       gross.src = quelle;
+      gross.addEventListener("click", function () { if (!textKasten(s)) lesen(s); });
       links.appendChild(gross);
       if (!textKasten(s) && !s.nurText) links.appendChild(knopf("gb-knopf gb-haupt-knopf gb-lesen-knopf", "Text lesen", function () { lesen(s); }));
     } else {

@@ -252,9 +252,111 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 .gb-laedt .gb-original { animation: gb-puls 0.9s ease-in-out infinite alternate; }
 @keyframes gb-puls { from { opacity: 1; } to { opacity: 0.45; } }
 
-/* Gelesener Text: Zeilen und Spalten wie im Bild, zum Markieren. */
+/* ── Text im Bild ──────────────────────────────────────────────────── */
 .gb-textkopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 #glappa-bild .gb-textkopf h2 { margin: 0; }
+#glappa-bild:has(.gb-buehne) .gb-original { display: none; }     /* steht ja gross daneben */
+.gb-original { cursor: pointer; }
+
+/* Buehne: das Bild, so gross es sinnvoll geht (--r Seitenverhaeltnis,
+ * --nb echte Breite). Darueber liegt jedes Wort als durchsichtiger Text. */
+.gb-buehne {
+  position: relative;
+  width: min(100%, calc(78vh * var(--r)), max(calc(var(--nb, 640px) * 1.5), 320px));
+  outline: none;
+}
+.gb-flaeche {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: var(--r);
+  overflow: hidden;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--gb-text) 9%, transparent);
+  -webkit-user-select: none; user-select: none;
+}
+.gb-flaeche img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.gb-ebene { position: absolute; inset: 0; }
+.gb-stueck { position: absolute; white-space: pre; }
+.gb-stueck::before { content: ""; position: absolute; inset: 0; border-radius: 3px; background: #fff; opacity: 0; animation: gb-gefunden 1.1s ease-out; }
+@keyframes gb-gefunden { 30% { opacity: 0.4; } }
+.gb-wort {
+  position: absolute;
+  top: 0;
+  overflow: hidden;     /* sonst ragt die Markierung ins naechste Wort */
+  color: transparent !important;
+  font-family: Arial, Helvetica, sans-serif !important;
+  font-weight: 400 !important;
+  letter-spacing: 0 !important;
+  text-shadow: none !important;
+  text-transform: none !important;
+  transform-origin: 0 0;
+  -webkit-user-select: text; user-select: text;
+  cursor: text;
+}
+.gb-wort::selection { background: rgba(66, 133, 244, 0.5) !important; color: transparent !important; }
+.gb-wort.gb-aussen { -webkit-user-select: none; user-select: none; }
+.gb-wackelig { border-bottom: 2px dotted #ffd400; box-sizing: border-box; }
+.gb-stellen-an { touch-action: none; }
+
+/* Auswahlrahmen: aussen dunkel, vier Ecken zum Nachziehen */
+.gb-rahmen { position: absolute; border-radius: 10px; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.5); pointer-events: none; }
+.gb-rahmen[hidden], .gb-blase[hidden] { display: none; }
+.gb-ecke { position: absolute; width: 34px; height: 34px; pointer-events: auto; touch-action: none; }
+.gb-ecke::after { content: ""; position: absolute; inset: 7px; border: 0 solid #fff; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.7)); }
+.gb-ol { left: -10px; top: -10px; cursor: nwse-resize; }
+.gb-or { right: -10px; top: -10px; cursor: nesw-resize; }
+.gb-ul { left: -10px; bottom: -10px; cursor: nesw-resize; }
+.gb-ur { right: -10px; bottom: -10px; cursor: nwse-resize; }
+.gb-ol::after { border-width: 4px 0 0 4px; border-top-left-radius: 11px; }
+.gb-or::after { border-width: 4px 4px 0 0; border-top-right-radius: 11px; }
+.gb-ul::after { border-width: 0 0 4px 4px; border-bottom-left-radius: 11px; }
+.gb-ur::after { border-width: 0 4px 4px 0; border-bottom-right-radius: 11px; }
+
+.gb-blase {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  overflow: hidden;
+  background: #2b2d31;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 9px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  -webkit-user-select: none; user-select: none;
+  white-space: nowrap;
+}
+#glappa-bild .gb-blase > * {
+  box-sizing: border-box;
+  height: auto;
+  margin: 0 !important;
+  padding: 9px 15px !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #f1f1f4 !important;
+  font: 500 0.92rem/1.3 var(--gb-schrift) !important;
+  letter-spacing: 0 !important;
+  text-decoration: none !important;
+  text-shadow: none !important;
+}
+#glappa-bild .gb-blase > * + * { border-left: 1px solid rgba(255, 255, 255, 0.2) !important; }
+#glappa-bild .gb-blase > :is(a, button):hover { background: rgba(255, 255, 255, 0.14) !important; }
+
+/* Waehrend des Lesens wandert ein heller Streifen uebers Bild */
+.gb-sucht { margin-top: 12px; }
+.gb-sucht .gb-flaeche::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.35) 50%, transparent 65%) 0 0 / 250% 100%;
+  animation: gb-streifen 1.5s linear infinite;
+}
+@keyframes gb-streifen { from { background-position: 125% 0; } to { background-position: -25% 0; } }
+.gb-stellen[aria-pressed="true"] { border-color: var(--gb-akzent) !important; background: color-mix(in srgb, var(--gb-akzent) 22%, var(--gb-feld)) !important; }
+
+.gb-liste { margin-top: 12px; }
+.gb-liste summary { width: fit-content; color: var(--gb-link); font-size: 0.92rem; cursor: pointer; }
+.gb-liste .gb-gelesen { margin-top: 8px; }
 .gb-gelesen {
   box-sizing: border-box;
   max-height: 440px;
@@ -269,10 +371,9 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
   overflow-wrap: anywhere;
   tab-size: 6;
   cursor: text;
-  user-select: text;
+  -webkit-user-select: text; user-select: text;
 }
 .gb-gelesen:focus-visible { outline: 2px solid var(--gb-akzent); outline-offset: 1px; }
-.gb-unsicher { background: none; color: inherit; text-decoration: underline wavy var(--gb-betont) 1px; text-underline-offset: 3px; }
 #glappa-bild .gb-lesen .gb-leise { margin-top: 8px; }
 .gb-lesen > .gb-knopf { margin-top: 12px !important; }
 
@@ -351,4 +452,5 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gb-laedt .gb-original { animation: none; opacity: 0.6; }
+  .gb-stueck::before, .gb-sucht .gb-flaeche::after { animation: none; }
 }

@@ -227,16 +227,17 @@ sudo chown -R www-data:www-data /var/www/html/.well-known
 #   glappa-theme.js   Design-Umschalter (localStorage) + Panel auf /preferences
 #   glappa-search.js  Dateiformat-Filter fuer die Bilder-Suche
 #   glappa-bild.js    "Mit Bild suchen" (+ glappa-bild.css)
-#   glappa-text.js    Text aus dem Bild lesen (+ Ordner ocr/, Tesseract)
+#   glappa-text.js    Text im Bild lesen (+ glappa-text-worker.js und ocr/)
 sudo mkdir -p /var/www/search-static
-for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js glappa-bild.js glappa-bild.css glappa-text.js; do
+for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js glappa-bild.js glappa-bild.css glappa-text.js glappa-text-worker.js; do
     if [ -f "$PROJECT/searxng-static/$asset" ]; then
         sudo cp "$PROJECT/searxng-static/$asset" /var/www/search-static/
         ok "$asset nach /var/www/search-static/ deployed"
     else
-        warn "FEHLT: $PROJECT/searxng-static/$asset — die Suche braucht alle 7 Assets"
+        warn "FEHLT: $PROJECT/searxng-static/$asset — die Suche braucht alle 8 Assets"
     fi
 done
+sudo rm -rf /var/www/search-static/ocr          # alte Versionen nicht ansammeln
 sudo cp -r "$PROJECT/searxng-static/ocr" /var/www/search-static/
 ok "ocr/ (Texterkennung) nach /var/www/search-static/ deployed"
 sudo chown -R www-data:www-data /var/www/search-static
