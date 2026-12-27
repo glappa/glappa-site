@@ -355,7 +355,10 @@
       haupt.appendChild(chips);
     }
     if (t.seiten.length) {
-      var s = abschnitt(haupt, "Seiten mit diesem Bild");
+      /* Yandex liefert auch zu nie veroeffentlichten Bildern (eigener
+       * Screenshot) Seiten, dann aber nur aehnliche. Andere Groessen gibt es
+       * nur, wenn es genau dieses Bild im Netz gefunden hat. */
+      var s = abschnitt(haupt, t.groessen.length ? "Seiten mit diesem Bild" : "Seiten mit ähnlichen Bildern");
       var liste = el("div", "gb-seiten");
       t.seiten.slice(0, ERSTE_SEITEN).forEach(function (x) { liste.appendChild(seitenZeile(x)); });
       s.appendChild(liste);
