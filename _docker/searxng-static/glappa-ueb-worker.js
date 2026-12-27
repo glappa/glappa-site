@@ -111,18 +111,35 @@ function spracheVon(texte, moeglich) {
 }
 
 /* ── Modelle ─────────────────────────────────────────────────────────── */
-function datei(url, stand) {
-  return holen(url).then(function (r) {
+/* Der Weg zu Mozillas Server haengt manchmal ganz ohne Fehler: kommt zehn
+ * Sekunden lang nichts an, wird abgebrochen und neu gefragt, hoechstens dreimal. */
+var STILLE = 10000, VERSUCHE = 3;
+function laden(url, stand, versuch) {
+  var ab = new AbortController(), uhr, da = 0;
+  function wach() { clearTimeout(uhr); uhr = setTimeout(function () { ab.abort(); }, STILLE); }
+  wach();
+  return fetch(url, { signal: ab.signal }).then(function (r) {
+    if (!r.ok) throw new Error(url + ": " + r.status);
     var leser = r.body.getReader(), teile = [];
     return (function weiter() {
+      wach();
       return leser.read().then(function (x) {
-        if (x.done) return new Blob(teile);
+        if (x.done) { clearTimeout(uhr); return new Blob(teile); }
         teile.push(x.value);
+        da += x.value.length;
         stand(x.value.length);
         return weiter();
       });
     })();
-  }).then(function (blob) {
+  }).catch(function (e) {
+    clearTimeout(uhr);
+    if (versuch >= VERSUCHE) throw e;
+    if (da) stand(-da);
+    return new Promise(function (ok) { setTimeout(ok, 1000); }).then(function () { return laden(url, stand, versuch + 1); });
+  });
+}
+function datei(url, stand) {
+  return laden(url, stand, 1).then(function (blob) {
     return blob.slice(0, 2).arrayBuffer().then(function (k) {
       k = new Uint8Array(k);
       /* Packt der Server die Datei selbst schon aus, ist hier nichts zu tun. */
