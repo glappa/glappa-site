@@ -655,15 +655,8 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - Chrome fragt auf home.glappa.de einmal, ob die Seite auf Programme auf dem Geraet zugreifen darf. Ohne das Ja
   erreicht sie das Hilfsprogramm nicht.
 
-**Mini-XP** (`minixpfrei`, ab Hilfsprogramm 26): ein eigenes System im Aussehen von Windows XP (2004), kein Windows. Darunter
-laufen Alpine und Wine, die Oberflaeche ist selbst geschrieben. Es steckt nichts von Microsoft darin: Symbole, Klaenge und
-Hintergrund sind selbst gezeichnet oder berechnet. Hat der Besucher eine Windows-XP-CD (32 Bit, Home oder Professional),
-zieht er ihr ISO ins Fenster der VM. Mini-XP prueft die Unterschrift von Microsoft auf der CD und zeigt dann die Originale.
-Sie bleiben in dieser einen VM, hochgeladen wird nichts, nach einem Product Key fragt es nicht. Eine echte CD ist kein
-Nachweis einer Lizenz, danach fragt Mini-XP nur. Wie das geht und welche freien Programme darin stecken:
-`_docker/glappa-minixp/LIESMICH.md`. Ins Netz geht es mit dem Firefox ESR von heute, der nur aussieht wie Firefox 1.0; neue VMs haben
-dafuer eine Netzwerkkarte, vom Heimnetz abgeschottet wie die anderen (aeltere: Bearbeiten, Netzwerkkarte). Eine auf dem PC selbst gebaute Fassung heisst `minixp` und steht als eigene Karte
-daneben, zum Herunterladen gibt es sie nicht.
+**Mini-XP** (`minixpfrei`, `minixp`) ist seit dem 27.12.2026 abgeschafft: neue VMs davon gibt es nicht mehr. Schon angelegte laufen
+weiter, damit niemand Dateien verliert. Wer Windows XP will, legt eine echte VM mit seiner CD an (eigenes System, siehe unten).
 
 **Privat surfen** (neben Glappa-Linux (64-Bit)): ein anonymes Linux mit dem Tor Browser, gebaut aus
 `_docker/glappa-privat/` (`build.sh`). Tor verbindet sich, der Browser geht auf (rund 15 s). Beim Einrichten sucht man sich aus:

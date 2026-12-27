@@ -54,13 +54,10 @@ const systems = {
 	/* Ihr System ist nur lesbar und bei jedem Start frisch (_docker/glappa-privat). fluechtig ist die Vorgabe: alles liegt
 	 * in ihrem Arbeitsspeicher. Beim Einrichten geht auch: Dateien und Lesezeichen bleiben, auf einer verschluesselten Platte. */
 	privat64: { name: "Privat surfen", logo: "bombe", engine: "turbo", basis: "privat64", fluechtig: true, mem: 4096, cpus: 4, text: "Anonymes Linux mit dem Tor Browser, alles geht nur über Tor. Beim Ausschalten ist alles weg, oder deine Dateien bleiben verschlüsselt liegen. Das suchst du dir aus.", merkmal: ["Tor Browser", "ohne Spuren", "auch mit Speicher"] },
-	/* Mini-XP: ein eigenes System im Aussehen von Windows XP (2004), kein Windows (_docker/glappa-minixp). minixpfrei ist die Fassung fuer
-	 * alle: nur Eigenes und freie Software. Die echten Symbole, Klaenge und Hintergruende holt sie sich von der Windows-XP-CD des
-	 * Besuchers, geprueft und nur in seiner VM. minixp baut man auf dem PC selbst, zum Herunterladen gibt es sie nicht: ihre Karte steht
-	 * nur da, wo sie liegt. Beide mit Netz wie Glappa-Linux, abgeschottet vom Heimnetz: Firefox darin ist ein aktueller, nur im Aussehen von 2004.
-	 * VMs von vor dem 26.12.2026 haben keine Netzwerkkarte (hw.nic), bis man eine einbaut (Bearbeiten). */
-	minixpfrei: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixpfrei", mem: 3072, cpus: 4, text: "Sieht aus wie Windows XP im Jahr 2004 und nimmt Programme von damals. Kein Windows: Darunter laufen Linux und Wine. Hast du eine Windows-XP-CD, zeigt es die echten Symbole, Klänge und Hintergründe. Ins Netz geht es mit einem aktuellen Firefox im Kleid von 2004.", merkmal: ["in 10 Sekunden da", "wie 2004", "Firefox"] },
-	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", basis: "minixp", mem: 3072, cpus: 4, text: "Deine eigene Fassung von Mini-XP, auf diesem PC gebaut. Nur du siehst sie.", merkmal: ["in 10 Sekunden da", "wie 2004", "Firefox"] },
+	/* Mini-XP gibt es seit dem 27.12.2026 nicht mehr: neue VMs davon lassen sich nicht anlegen. Wer noch eine hat, behaelt sie und kommt an
+	 * seine Dateien. minixp war die selbst gebaute Fassung. */
+	minixpfrei: { name: "Mini-XP", logo: "huegel", engine: "turbo", weg: true, basis: "minixpfrei", mem: 3072, cpus: 4 },
+	minixp: { name: "Mini-XP", logo: "huegel", engine: "turbo", weg: true, basis: "minixp", mem: 3072, cpus: 4 },
 	mint: { name: "Linux Mint", logo: "mint", engine: "turbo", quelle: "mint", laden: "3 GB", iso: "linuxmint-", text: "Bedient sich wie Windows, mit Firefox und Office. Gut für den Anfang." },
 	ubuntu64: { name: "Ubuntu", logo: "ubuntu", engine: "turbo", quelle: "ubuntu", laden: "6,5 GB", iso: "ubuntu-", text: "Das bekannteste Linux, mit Firefox und Langzeit-Pflege (LTS)." },
 	debian64: { name: "Debian", logo: "debian", engine: "turbo", quelle: "debian", laden: "3,9 GB", iso: "debian-live-", text: "Grundsolide und schlank, mit Xfce-Desktop und Firefox." },
@@ -123,8 +120,6 @@ const LIST = "glappaVms", LAST = "glappaVmZuletzt";
 const on = new Map();                         /* id -> laufende Maschine m */
 const keys = new Map();                       /* id -> Schluessel der Platte, nur solange sie laeuft */
 const geheimnisse = new Map();                /* id -> Passwort der Platte einer schnellen VM, nur im Speicher dieser Seite */
-/* Der Name fuer Mini-XP geht als Kernel-Parameter mit: hoechstens 40 Zeichen, nur aus [A-Za-z0-9_-] (vmturbo.py cmdline) */
-const b64url = s => { let b; while ((b = new TextEncoder().encode(s)).length > 30) s = [...s].slice(0, -1).join(""); return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
 const erstkonto = new Map();                  /* id -> Benutzer fuer Glappa-Linux (64-Bit), bis zu ihrem ersten Start */
 const laden = new Map();                      /* id -> Schnappschuss mit Arbeitsspeicher, mit dem sie beim naechsten Start weitermacht */
 /* Seit Dezember 2026 steht im Namen, wie viele Bit: so weiss man gleich, was die 64 heisst */
@@ -3373,20 +3368,18 @@ function choose() {
 			browserraster.append(eigen);
 			return pc.replaceChildren(fehlt(i));
 		}
-		const { glappa64, privat64, minixpfrei, minixp, iso64, win64, libvirt, winanalyse, ...rest } = Object.fromEntries(Object.entries(systems).filter(([, s]) => s.engine === "turbo"));
+		const { glappa64, privat64, iso64, win64, libvirt, winanalyse, ...rest } = Object.fromEntries(Object.entries(systems).filter(([id, s]) => s.engine === "turbo" && (!s.weg || id === "libvirt")));
 		const bereit = s => i.isos.some(f => f.startsWith(s.iso)) ? [T("liegt bereit"), "da"] : [T`lädt einmal ${s.laden}`, "laedt"];
 		const lade = n => i.basen?.[n] ? [] : [[i.ladbar?.[n] ? T`lädt einmal ${i.ladbar[n]} MB` : T("fehlt, Hilfsprogramm erneuern"), "laedt"]];
 		const erste = karte("glappa64", glappa64, () => einrichten("glappa64"), [[T("Empfohlen"), "tipp"], ...lade("glappa64")]);
 		const geheim = karte("privat64", privat64, () => einrichten("privat64"), lade("privat64"));
 		for (const k of [erste, geheim]) k.classList.add("gross");
-		const xp = [karte("minixpfrei", minixpfrei, () => einrichten("minixpfrei"), lade("minixpfrei")),
-			...(i.basen?.minixp ? [karte("minixp", minixp, () => einrichten("minixp"), [[T("eigene Fassung"), "da"]])] : [])];
 		const fenster = karte("win64", win64, () => windows(), [winisos(i).length ? [T("ISO liegt bereit"), "da"] : [T("dein ISO"), "laedt"]]);
 		/* Erst die Wahl: Evaluation (laedt sich selbst) oder Pro mit eigenem Schluessel (analyseanlegen) */
 		const sandbox = karte("winanalyse", winanalyse, analyseanlegen, [[T("Evaluation oder Pro"), "da"], [T("richtet sich in etwa 25 min ein"), "laedt"]]);
 		/* Laeuft auf dem PC libvirt (Virtual Machine Manager), lassen sich dessen VMs uebernehmen */
 		const vmm = i.libvirt ? [karte("libvirt", libvirt, () => uebernehmen())] : [];
-		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim, ...xp,
+		pc.replaceChildren(...(i.hinweis ? [make("p", "msg", i.hinweis)] : []), raster(erste, geheim,
 			...Object.entries(rest).map(([id, s]) => karte(id, s, () => einrichten(id), [bereit(s)])), fenster, sandbox, ...vmm, eigen));
 		if ((i.werkzeuge || 0) < WERKZEUGE) diagnose(i).then(d => d && pc.isConnected && pc.prepend(hilfebox(d)));   /* veraltet: geht, aber nicht alles */
 	};
@@ -3425,7 +3418,7 @@ function fehltbox(i, war) {
 	if (i) return make("div", "fehlt", make("p", "", i.hinweis), button(T("So geht's"), anleitung));
 	if (war) return make("div", "fehlt", make("p", "", make("b", "", T("QEMU ist auf deinem PC installiert, nur das Hilfsprogramm läuft gerade nicht. ")),
 		T("Nach einem Neustart des PCs muss man es einmal starten, dann geht es hier von selbst weiter.")), ...befehl(war.befehl));
-	return make("div", "fehlt", make("p", "", T("Glappa-Linux (64-Bit) mit Firefox, Mini-XP im Aussehen von Windows XP, Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit. Mit allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.")), button(T("So geht's"), anleitung));
+	return make("div", "fehlt", make("p", "", T("Glappa-Linux (64-Bit) mit Firefox, Linux Mint, Ubuntu, Debian oder dein eigenes System mit 64 Bit. Mit allen Kernen, fast so schnell wie dein PC. Dafür braucht es einmal ein kleines Programm.")), button(T("So geht's"), anleitung));
 }
 /* Das Hilfsprogramm mit einem Befehl holen und einrichten: vmnetz.py und vmturbo.py von dieser Seite (sonst von GitHub) in einen
  * festen Ordner, dann --einrichten (startet es auch gleich und ersetzt eine aeltere Fassung, die noch laeuft). Genauso kommt spaeter
@@ -3784,7 +3777,7 @@ async function startturbo(m) {
 			platte: (c.disk || 65536) >> 10, iso, diskette: c.diskette, von, profil: profil(c) === "alt64" ? "kompatibel" : profil(c), bild, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
 			hw: profil(c) === "alt64" ? { ...XPHW, ...c.hw } : c.hw || {}, loadvm: laden.get(c.id), tor: torhelfer(c) && !!c.tor, analyse: !!systems[c.os].analyse, fuer_analyse: analyseauftrag.has(c.id),
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
-			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c), ...(erstkonto.get(c.id)?.nutzer ? ["glappa.nutzer=" + b64url(erstkonto.get(c.id).nutzer)] : []),   /* die private erfaehrt weder Namen noch Zeitzone */
+			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
 		/* Waehrend sie startete, zugemacht (oder "Beenden" in der Analyse): sie waere jetzt da und liefe unsichtbar weiter, also gleich wieder aus */
 		if (gone()) { if (r.ok === "gestartet" && !on.has(c.id)) { await turbo.schick("stopp", { id: c.id, hart: true }); setTimeout(() => turbo.frag().then(() => all.forEach(zahlen)), 5000); } return; }
@@ -4747,7 +4740,7 @@ function einrichten(os, eigen) {
 	/* Ein Windows 10/11 als eigenes System: das bekommt die Einrichtung fuer Windows (TPM, Secure Boot, Treiber) */
 	if (os === "eigenes" && eigen && schnell() && eigen.face?.logo === "windows" && eigen.face?.bit !== 32 && !eigen.face?.xp && !ALTWIN.test(eigen.iso || eigen.file.name) && /\.iso$/i.test(eigen.iso || eigen.file.name))
 		return einrichten("win64", { ...eigen, face: { ...eigen.face, bit: 64 } });
-	const s = systems[os], i = schnell() ? turbo.jetzt : null, glappa = os === "glappa64", xp = istxp(os), tor = os === "privat64", msg = make("p", "msg"), face = eigen?.face || {};
+	const s = systems[os], i = schnell() ? turbo.jetzt : null, glappa = os === "glappa64", tor = os === "privat64", msg = make("p", "msg"), face = eigen?.face || {};
 	const fenster = os === "win64";               /* Windows: immer 64 Bit auf dem PC, dazu Grafikkarte und Pinning gleich hier */
 	msg.setAttribute("role", "status");
 	const feld = (type, text, value = "") => Object.assign(make("input", ""), { type, placeholder: text, ariaLabel: text, value, autocomplete: type === "password" ? "new-password" : "off", spellcheck: false });
@@ -4785,7 +4778,6 @@ function einrichten(os, eigen) {
 	const [zu, zuL] = haken(T("Platte mit Passwort verschlüsseln"), tor, ""), pw1 = feld("password", T("Passwort für die Platte")), pw2 = feld("password", T("Nochmal"));
 	const tresor = make("div", "felder", pw1, pw2, make("small", "", T("Beim Einschalten fragt sie danach. Vergisst du es, kommt keiner mehr an die Daten, auch du nicht.")));
 	/* Benutzer */
-	const nutzer = Object.assign(feld("text", T("Benutzername"), "Besitzer"), { maxLength: 30 });
 	const user = feld("text", T("Benutzername"), "user"), upw = feld("password", T("Passwort (freiwillig)"));
 	const [sudo, sudoL] = haken(T("Darf Programme installieren und alles ändern (sudo)"), true), [anmelden, anmeldenL] = haken(T("Beim Start nach dem Passwort fragen"), false);
 	upw.oninput = () => { anmelden.disabled = !upw.value; if (!upw.value) anmelden.checked = false; };
@@ -4883,7 +4875,6 @@ function einrichten(os, eigen) {
 		...(eigen && !fenster ? [teil(T("Dein System"), make("div", "zeile", b64L, b32L), make("div", "zeile", opcL, obrL), ortmsg, ...(i ? [] : [button(T("Schnelle VMs einrichten"), anleitung, "leise")]))] : []),
 		datenteil,
 		...(glappa ? [teil(T("Dein Benutzer"), make("div", "felder", user, upw), sudoL, anmeldenL)] : []),
-		...(xp ? [teil(T("Dein Benutzer"), make("div", "felder", nutzer), make("small", "", T("Der Name auf dem Willkommensbildschirm und im Startmenü.")))] : []),
 		...(fenster ? [kontoteil] : []),
 		teil("Hardware", geraet),
 		...(!tor ? plattenteil : []),
@@ -4897,7 +4888,7 @@ function einrichten(os, eigen) {
 		if (geheim && pw1.value !== pw2.value) return sag(T("Die beiden Passwörter für die Platte sind nicht gleich."));
 		if (glappa && !/^[a-z_][a-z0-9_-]{0,31}$/.test(user.value)) return sag(T("Der Benutzername: kleine Buchstaben, Ziffern, - und _, vorne ein Buchstabe."));
 		const neu = { erst: nurmal, diskette: !!eigen && !/\.iso$/i.test(datei) && (eigen.file ? eigen.file.size <= 2949120 : !!i?.disketten?.includes(eigen.iso)), name: name.value.trim() || s.name, fluechtig: weg.checked, geheim, mem: +mem.value, cpus: cpus ? +cpus.value : undefined, disk: disk ? +disk.value : undefined, ...(eigen && { bit: b32.checked ? 32 : 64 }),
-			konto: xp ? { nutzer: nutzer.value.trim() } : glappa && { name: user.value, passwort: upw.value, sudo: sudo.checked, anmelden: anmelden.checked } };
+			konto: glappa && { name: user.value, passwort: upw.value, sudo: sudo.checked, anmelden: anmelden.checked } };
 		if (fenster && sysalt.checked && !system) return sag(T("Such die Platte aus, auf der Windows ist (Platten, „Platte aussuchen …“)."));
 		if (fenster && !kontoteil.hidden && klokal.checked) {
 			const n = kname.value.trim();
