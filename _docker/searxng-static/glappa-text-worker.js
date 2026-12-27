@@ -14,18 +14,22 @@ const SCHWELLE = 0.3, KASTEN = 0.6, WEITEN = 1.5;         /* Vorgaben des Modell
 const MITTEL = [0.485, 0.456, 0.406], STREU = [0.229, 0.224, 0.225];
 
 async function holen(name) {
-  const r = await fetch(ORT + name);
+  const r = await fetch(name[0] === "/" ? name : ORT + name);
   if (!r.ok) throw new Error(name + " fehlt");
   return r;
 }
 async function netz(name) {
   return ort.InferenceSession.create(new Uint8Array(await (await holen(name)).arrayBuffer()), { logSeverityLevel: 3 });
 }
+/* PP-OCR kennt die vietnamesischen Buchstaben nicht, dafuer gibt es ein Netz von
+ * EasyOCR: 64 Punkte hoch, nur Graustufen, Werte noch ohne Softmax. */
+const VIET = "-vietnamesisch";
 /* Je Schrift ein eigenes Lesenetz: "" ist das lateinische, sonst "-thai" usw. */
 const einmal = {};
 const finder = () => einmal.finder ||= netz("finden.onnx");
-const leser = (schrift) => einmal["l" + schrift] ||= netz("lesen" + schrift + ".onnx");
-const zeichensatz = (schrift) => einmal["z" + schrift] ||= holen("zeichen" + schrift + ".json").then((r) => r.json());
+const datei = (art, schrift, endung) => schrift === VIET ? "/glappa-ocr/easyocr-1/" + art + endung : art + schrift + endung;
+const leser = (schrift) => einmal["l" + schrift] ||= netz(datei("lesen", schrift, ".onnx"));
+const zeichensatz = (schrift) => einmal["z" + schrift] ||= holen(datei("zeichen", schrift, ".json")).then((r) => r.json());
 
 /* Zielflaeche zb x zh fuellen: Zielpunkt (x, y) liegt im Bild bei
  * p + x * u + y * v. Bei Verkleinerung mitteln n x n Punkte. */
@@ -138,7 +142,7 @@ async function finden(bild, faktor, nochmal) {
     kasten.p = summe / zahl;
     if (kasten.p >= KASTEN) kaesten.push(kasten);
   }
-  return nochmal ? einmalig(kaesten) : kaesten;
+  return nochmal ? verbinden(einmalig(kaesten)) : kaesten;
 }
 /* Aus benachbarten Flecken kommt dieselbe Zeile mehrfach: die laengste gilt. */
 function einmalig(kaesten) {
@@ -147,9 +151,31 @@ function einmalig(kaesten) {
     const c = Math.cos(k.w), s = Math.sin(k.w);
     const doppelt = aus.some((a) => {
       const dx = a.mx - k.mx, dy = a.my - k.my, laengs = Math.abs(dx * c + dy * s), quer = Math.abs(dy * c - dx * s);
+      if (k.h < 0.4 * a.h && quer < 0.55 * a.h && laengs < a.b / 2) return true;       /* Punkt oder Zeichen der Zeile selbst */
       return quer < 0.45 * Math.max(a.h, k.h) && laengs < a.b / 2 && k.h < 1.6 * a.h;
     });
     if (!doppelt) aus.push(k);
+  }
+  return aus;
+}
+/* Manche Zeilen kommen Wort fuer Wort. Liegt nur ein Wortabstand dazwischen, ist
+ * es eine Zeile: am Stueck liest das Netz kurze Woerter viel sicherer. */
+function verbinden(kaesten) {
+  const aus = kaesten.slice();
+  for (let i = 0; i < aus.length; i++) {
+    for (let j = 0; j < aus.length; j++) {
+      const a = aus[i], b = aus[j];
+      if (i === j || Math.abs(a.w - b.w) > 0.12 || a.b < b.b) continue;
+      const c = Math.cos(a.w), s = Math.sin(a.w), dx = b.mx - a.mx, dy = b.my - a.my, u = dx * c + dy * s, v = dy * c - dx * s;
+      const luecke = Math.abs(u) - (a.b + b.b) / 2, hoch = Math.max(a.h, b.h);
+      if (Math.abs(v) > 0.3 * hoch || Math.min(a.h, b.h) < 0.6 * hoch || luecke > 0.3 * hoch || luecke < -0.7 * hoch) continue;
+      const u0 = Math.min(-a.b / 2, u - b.b / 2), u1 = Math.max(a.b / 2, u + b.b / 2), v0 = Math.min(-a.h / 2, v - b.h / 2), v1 = Math.max(a.h / 2, v + b.h / 2);
+      const mu = (u0 + u1) / 2, mv = (v0 + v1) / 2;
+      aus[i] = { mx: a.mx + mu * c - mv * s, my: a.my + mu * s + mv * c, w: a.w, b: u1 - u0, h: v1 - v0, p: Math.max(a.p, b.p) };
+      aus.splice(j, 1);
+      i = -1;                                                /* die neue Zeile kann weitere Nachbarn haben */
+      break;
+    }
   }
   return aus;
 }
@@ -171,19 +197,21 @@ async function gerade(bild, k) {
 async function lesen(bild, k, schrift) {
   const s = await leser(schrift), satz = await zeichensatz(schrift);
   if (k.h > 1.6 * k.b && k.h > 30) k = { mx: k.mx, my: k.my, b: k.h, h: k.b, w: k.w - Math.PI / 2, p: k.p };    /* hochkant */
-  const zh = 48, zb = Math.max(48, Math.min(3200, Math.ceil(k.b / k.h * zh / 8) * 8)), n = zb * zh, d = new Float32Array(3 * n);
+  const grau = schrift === VIET, zh = grau ? 64 : 48, zb = Math.max(zh, Math.min(3200, Math.ceil(k.b / k.h * zh / 8) * 8)), n = zb * zh, d = new Float32Array(grau ? n : 3 * n);
   const c = Math.cos(k.w), si = Math.sin(k.w), fx = k.b / zb, fy = k.h / zh;
   abtasten(bild, zb, zh, [k.mx - k.b / 2 * c + k.h / 2 * si, k.my - k.b / 2 * si - k.h / 2 * c], [c * fx, si * fx], [-si * fy, c * fy], (i, r, g, b) => {
+    if (grau) { d[i] = (0.299 * r + 0.587 * g + 0.114 * b) / 127.5 - 1; return; }
     d[i] = b / 127.5 - 1;
     d[n + i] = g / 127.5 - 1;
     d[2 * n + i] = r / 127.5 - 1;
   });
-  const a = (await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", d, [1, 3, zh, zb]) }))[s.outputNames[0]];
+  const a = (await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", d, [1, grau ? 1 : 3, zh, zb]) }))[s.outputNames[0]];
   const T = a.dims[1], K = a.dims[2], v = a.data, aus = [];
   let vor = 0;
   for (let t = 0; t < T; t++) {
     let m = 0, mv = -1;
     for (let j = 0; j < K; j++) if (v[t * K + j] > mv) { mv = v[t * K + j]; m = j; }
+    if (grau && m && mv > 0) { let summe = 0; for (let j = 0; j < K; j++) summe += Math.exp(v[t * K + j] - mv); mv = 1 / summe; }
     if (m && m !== vor) aus.push({ z: m > satz.length ? " " : satz[m - 1], t0: t, t1: t, p: mv });
     else if (m) { const l = aus[aus.length - 1]; l.t1 = t; l.p = Math.max(l.p, mv); }
     vor = m;
@@ -191,6 +219,7 @@ async function lesen(bild, k, schrift) {
   /* Den Gedankenstrich kennt das Modell nicht, es laesst an der Stelle eine
    * Luecke ("8:00  18:30"). Ist dort Farbe, war es einer. */
   const zeichen = [];
+  if (grau) return { kasten: k, zeichen: aus.map((x) => [x.z, (x.t0 + x.t1 + 1) / 2 / T, x.p]) };
   aus.forEach((x, i) => {
     zeichen.push([x.z, (x.t0 + x.t1 + 1) / 2 / T, x.p]);
     const y = aus[i + 1];

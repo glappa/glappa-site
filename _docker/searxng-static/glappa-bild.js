@@ -398,21 +398,26 @@
     var sprachen = el("div", "gb-sprachen");
     var sprache = auswahl("Sprache im Bild:", [["", leer ? "Automatisch" : "wird erkannt …"]], "", function (wert) {
       var netz = wert && window.glappaUeb.schrift(wert);
-      if (netz !== text.schrift) { lesen(s, { schrift: netz, von: wert, uebersetzen: !!ueb }); return; }
+      if (wert && text.schriften.indexOf(netz) < 0) { lesen(s, { schrift: netz, von: wert, uebersetzen: !!ueb }); return; }
       von = text.von = wert;
       var gemerkt = erinnern(s.id) || s;
       gemerkt.text = text;
       merken(gemerkt);
       if (ueb) uebersetzen();
     });
-    function erkannt(code) { sprache.querySelector("option").textContent = code ? window.glappaUeb.name(code) + " (erkannt)" : "Automatisch"; }
+    var bekannt = [];
+    function erkannt(codes) {
+      bekannt = codes;
+      var namen = codes.slice(0, 3).map(window.glappaUeb ? window.glappaUeb.name : String), mehr = codes.length - namen.length;
+      sprache.querySelector("option").textContent = codes.length ? namen.join(" + ") + (mehr ? " + " + mehr + " weitere" : "") + " (erkannt)" : "Automatisch";
+    }
     sprachen.appendChild(sprache);
-    uebLaden().then(function () { return Promise.all([window.glappaUeb.sprachen(), leer ? "" : window.glappaUeb.erkennen(text)]); }).then(function (r) {
+    uebLaden().then(function () { return Promise.all([window.glappaUeb.sprachen(), leer ? [] : window.glappaUeb.erkennen(text)]); }).then(function (r) {
       var w = sprache.querySelector("select");
       r[0].von.forEach(function (p) { var o = el("option", "", p[1]); o.value = p[0]; w.appendChild(o); });
       w.value = von;
       erkannt(r[1]);
-    }).catch(function () { erkannt(""); });
+    }).catch(function () { erkannt([]); });
     if (leer) {
       kasten.appendChild(el("p", "", "In diesem Bild ist kein lesbarer Text."));
       kasten.appendChild(sprachen);
@@ -442,8 +447,9 @@
         ueb = r[0];
         zeigtUeb = !ueb.gleich;
         ueKnopf.disabled = false;
-        stand.hidden = !ueb.gleich;
-        stand.textContent = ueb.von === ueb.nach ? "Der Text ist schon auf " + window.glappaUeb.name(ueb.nach) + "." : "Hier gibt es nichts zu übersetzen.";
+        stand.hidden = !ueb.gleich && !ueb.fehlt.length;
+        stand.textContent = ueb.fehlt.length ? "Nicht übersetzt: " + ueb.fehlt.map(window.glappaUeb.name).join(", ") + ". Der Übersetzer dafür fehlt oder ließ sich nicht laden." :
+          ueb.von.length === 1 && ueb.von[0] === ueb.nach ? "Der Text ist schon auf " + window.glappaUeb.name(ueb.nach) + "." : "Hier gibt es nichts zu übersetzen.";
         if (!ziel) sprachen.appendChild(ziel = auswahl("Übersetzen nach:", r[1].nach, nach, function (w) {
           nach = w;
           try { localStorage.setItem("glappa_ziel", w); } catch (e) { /* gesperrt */ }
@@ -457,7 +463,7 @@
       });
     }
     function stelleUebersetzen(t, melden) {
-      return uebLaden().then(function () { return window.glappaUeb.stelle(t, von || (ueb ? ueb.von : ""), nach, melden); });
+      return uebLaden().then(function () { return window.glappaUeb.stelle(t, von, bekannt, nach, melden); });
     }
 
     /* ── Bild mit Text, Original oder Uebersetzung ── */
@@ -526,7 +532,7 @@
   }
   function textKasten(s) {
     if (lesung && lesung.id === s.id) return lesung.kasten;
-    if (!s.text || s.text.v !== 2) return null;       /* v fehlt: noch vom alten Leser */
+    if (!s.text || s.text.v !== 3) return null;       /* noch vom alten Leser, der nur eine Schrift je Bild kannte */
     var kasten = el("section", "gb-abschnitt gb-lesen");
     lesung = { id: s.id, kasten: kasten };
     textLaden().then(function () { textFuellen(kasten, s); }, function (e) { kasten.appendChild(el("p", "", e.message)); });

@@ -27,8 +27,22 @@ Unveraenderte Originale, nur umbenannt:
 `ort.js` heisst nicht `.mjs`, weil nicht jeder Server dafuer den richtigen
 Dateityp schickt und der Browser das Modul dann ablehnt.
 
-Welche Schrift im Bild ist, merkt `../glappa-text.js` selbst: das lateinische
-Netz laesst fremde Schrift fast leer, dann werden die anderen durchprobiert.
+Welche Schrift im Bild ist, merkt `../glappa-text.js` selbst, und zwar fuer jede
+Zeile einzeln: das lateinische Netz laesst fremde Schrift fast leer, solche
+Zeilen gehen an die anderen Netze. Ein Bild kann also mehrere Schriften haben.
+
+Fuer Hebraeisch, Bengalisch, Tamil und andere hier nicht genannte Schriften gibt
+es kein Netz, die bleiben ungelesen.
+
+## `easyocr-1/` Vietnamesisch lesen (`../glappa-text-worker.js`)
+
+Das lateinische Netz kennt die doppelten Akzente nicht ("ẩ", "ữ"). Sieht eine
+Zeile vietnamesisch aus, liest dieses Netz sie noch einmal.
+
+| Datei | Original | Lizenz |
+|---|---|---|
+| `lesen.onnx` | EasyOCR `latin_g2` als ONNX: itextresearch/itext-EasyOCR-latin_g2 (Hugging Face, `59c2a73d6c`) | Apache-2.0 |
+| `zeichen.json` | Zeichenliste zu `latin_g2` aus `easyocr/config.py` | Apache-2.0 |
 
 ## `uebersetzer-1/` uebersetzen (`../glappa-ueb-worker.js`)
 
@@ -46,4 +60,5 @@ prueft sie. Raeumt Mozilla alte Modelle weg, muss die Liste neu erzeugt werden:
 je Richtung der `Release`-Eintrag mit `base-memory`, sonst `tiny`.
 
 Jede Richtung geht von oder nach Englisch, Spanisch -> Deutsch laeuft also ueber
-zwei Modelle.
+zwei Modelle. Jeder Absatz hat seine eigene Sprache, je Sprache kommen
+also ein bis zwei Modelle dazu.

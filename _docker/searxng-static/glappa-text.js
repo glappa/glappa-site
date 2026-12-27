@@ -1,7 +1,7 @@
 /* glappa-text.js — Text im Bild lesen und direkt auf dem Bild markieren.
  *
  * Wird erst geladen, wenn jemand "Text lesen" drueckt (glappa-bild.js).
- *   glappaText.lesen(bild, melden, schrift) -> Promise auf { v, ratio, schrift, stuecke }
+ *   glappaText.lesen(bild, melden, schrift) -> Promise auf { v, ratio, schriften, stuecke }
  *   glappaText.buehne(src, text, uebersetzen) -> Element: Bild mit Text darueber
  *   glappaText.alles(text)                  -> der ganze Text, Spalten per Tabulator
  *
@@ -78,43 +78,88 @@
 
   /* Fremde Schriften, in der Reihenfolge, in der sie probiert werden. */
   var SCHRIFTEN = {
-    griechisch: /[\u0370-\u03ff\u1f00-\u1fff]/,
     kyrillisch: /[\u0400-\u052f]/,
     ostasiatisch: /[\u3040-\u30ff\u3400-\u9fff]/,
     koreanisch: /[\uac00-\ud7af]/,
     arabisch: /[\u0600-\u06ff]/,
     thai: /[\u0e00-\u0e7f]/,
-    indisch: /[\u0900-\u097f]/
+    indisch: /[\u0900-\u097f]/,
+    griechisch: /[\u0370-\u03ff\u1f00-\u1fff]/
   };
+  /* Buchstaben, die lateinisch genauso aussehen: "KACCA" steht auch auf Russisch da. */
+  var GLEICH = {
+    kyrillisch: ["ABCEHKMOPTXYaceopxy", "\u0410\u0412\u0421\u0415\u041d\u041a\u041c\u041e\u0420\u0422\u0425\u0423\u0430\u0441\u0435\u043e\u0440\u0445\u0443"],
+    griechisch: ["ABEHIKMNOPTXYZov", "\u0391\u0392\u0395\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a7\u03a5\u0396\u03bf\u03bd"]
+  };
+  function ohneLuecken(z) { return z.zeichen.filter(function (x) { return x[0] !== " "; }); }
+  /* Wie viel der Zeile blieb leer (in Zeilenhoehen)? Zaehlt nur Stellen, an
+   * denen mehr als ein Buchstabe fehlt. */
+  function loch(z) {
+    var l = z.kasten.b / z.kasten.h, vor = -0.5, summe = 0;
+    ohneLuecken(z).map(function (x) { return x[1] * l; }).sort(function (a, b) { return a - b; }).concat(l + 0.5).forEach(function (m) {
+      if (m - vor > 1.8) summe += m - vor - 1;
+      vor = m;
+    });
+    return summe;
+  }
   /* Wie gut passt das Gelesene zur Zeile? Das falsche Netz laesst die Zeile
    * fast leer oder ist unsicher, das richtige liest ueber 0,9. */
-  function guete(z) {
-    var c = z.zeichen.filter(function (x) { return x[0] !== " "; });
+  function guete(z, schrift) {
+    var c = ohneLuecken(z), l = z.kasten.b / z.kasten.h;
     var sicher = c.reduce(function (s, x) { return s + x[2]; }, 0) / (c.length || 1);
-    return sicher * Math.min(1, c.length / (z.kasten.b / z.kasten.h));
+    return sicher * Math.min(1, c.length / l / (schrift === "arabisch" ? 0.6 : 1), Math.max(0, 1 - loch(z) / l));      /* Arabisch zieht Buchstaben gern lang */
   }
-  function anteil(z, schrift) {
-    var c = z.zeichen.filter(function (x) { return x[0] !== " "; });
-    return c.filter(function (x) { return SCHRIFTEN[schrift].test(x[0]); }).length / (c.length || 1);
+  function treffer(z, schrift) { return z.zeichen.filter(function (x) { return SCHRIFTEN[schrift].test(x[0]); }).length; }
+  function anteil(z, schrift) { return treffer(z, schrift) / (ohneLuecken(z).length || 1); }
+  /* Lateinisch gelesen, aber da steht wohl etwas anderes */
+  function fremd(z) { return guete(z) < 0.75 || loch(z) > 1.5 || anteil(z, "griechisch") > 0.3; }
+  function passt(neu, alt, schrift) {
+    var g = guete(neu, schrift);
+    if (GLEICH[schrift]) return g > 0.8 && g > guete(alt) && anteil(neu, schrift) >= 0.5;       /* findet leicht irgendwo ein paar aehnliche Buchstaben */
+    return g > 0.7 && g > guete(alt) - 0.05 && (anteil(neu, schrift) >= 0.3 || (treffer(neu, schrift) > 1 && loch(neu) < loch(alt)));
+  }
+  /* Einzelne Woerter einer russischen oder griechischen Zeile kommen manchmal
+   * in lateinischen Zeichen: gleich aussehende zurueckverwandeln. */
+  function angleichen(z, schrift) {
+    var g = GLEICH[schrift], wort = [];
+    if (!g || anteil(z, schrift) < 0.5) return z;
+    z.zeichen.concat([[" "]]).forEach(function (c) {
+      if (c[0] !== " ") { if (/\p{L}/u.test(c[0])) wort.push(c); return; }
+      if (wort.every(function (x) { return g[0].indexOf(x[0]) >= 0; })) wort.forEach(function (x) { x[0] = g[1][g[0].indexOf(x[0])]; });
+      wort = [];
+    });
+    return z;
   }
 
-  /* wunsch: "" = selbst erkennen, "latein" oder ein Name aus SCHRIFTEN */
+  /* Vietnamesisch ist lateinisch, aber Buchstaben wie \u1ea5 oder \u1ee3 kennt das
+   * lateinische Netz nicht und laesst sie weg: "KH\u00d4NG PH\u1eacN S\u1ef0" wird zu "KHNG PHN S".
+   * Verdaechtig sind also mehrere Silben ohne Selbstlaut. */
+  var VIET = /[\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]/, SILBE = /^(ngh?|nh|kh|ph|th|tr|ch|gh|[bcd\u0111ghklmnprstvx])(ng|nh|ch|[cmnpt])$/i;
+  function vietVerdacht(zeilen) {
+    var text = zeilen.filter(function (z) { return !z.schrift && !fremd(z); }).map(function (z) { return z.zeichen.map(function (x) { return x[0]; }).join(""); }).join(" ");
+    var worte = text.match(/[\p{L}\d]+/gu) || [], silben = worte.filter(function (w) { return SILBE.test(w); }).length;
+    return VIET.test(text) || (silben > 1 && silben > 0.15 * worte.length);
+  }
+
+  /* wunsch: "" = selbst erkennen, "latein", "vietnamesisch" oder ein Name aus SCHRIFTEN */
   function lesen(bild, melden, wunsch) {
-    var alle = [], daten, schrift = wunsch && wunsch !== "latein" ? wunsch : "";
+    var alle = [], daten;
     function neu() { var a = new Arbeiter(); alle.push(a); return a; }
     function ende() { alle.forEach(function (a) { a.ende(); }); }
 
-    /* Lange Zeilen kosten am meisten: die zuerst, auf mehrere Kerne verteilt. */
+    /* Lange Zeilen kosten am meisten: die zuerst, auf mehrere Kerne verteilt.
+     * Die Antwort hat dieselbe Reihenfolge wie die Kaesten. */
     function laenge(k) { return Math.max(k.b / k.h, k.h / k.b); }
     function zeilenLesen(kaesten, schrift) {
-      kaesten = kaesten.slice().sort(function (a, b) { return laenge(b) - laenge(a); });
+      var folge = kaesten.map(function (k, i) { return i; }).sort(function (a, b) { return laenge(kaesten[b]) - laenge(kaesten[a]); });
       var arbeit = kaesten.reduce(function (s, k) { return s + laenge(k); }, 0);
       var kerne = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1, Math.ceil(arbeit / 150)));
       var fertig = 0, naechster = 0, zeilen = [], laeufe = [];
       function weiter(a) {
-        if (naechster >= kaesten.length) return Promise.resolve();
-        return a.tu({ art: "lesen", kasten: kaesten[naechster++], schrift: schrift }).then(function (z) {
-          zeilen.push(z);
+        if (naechster >= folge.length) return Promise.resolve();
+        var i = folge[naechster++];
+        return a.tu({ art: "lesen", kasten: kaesten[i], schrift: schrift }).then(function (z) {
+          zeilen[i] = angleichen(z, schrift);
           melden("Text wird gelesen … " + Math.round(++fertig / kaesten.length * 100) + " %");
           return weiter(a);
         });
@@ -123,50 +168,102 @@
       return Promise.all(laeufe).then(function () { return zeilen; });
     }
 
-    /* Bleiben viele deutliche Zeilen fast leer, ist es eine andere Schrift:
-     * an den drei laengsten ausprobieren, welches Netz sie lesen kann. */
-    function fremdeSchrift(zeilen) {
-      var klar = zeilen.filter(function (z) { return z.kasten.p >= 0.9 && laenge(z.kasten) >= 2; });
-      function griechisch(z) { return anteil(z, "griechisch") > 0.3; }
-      var fremd = klar.filter(function (z) { return guete(z) < 0.75 || griechisch(z); });
-      function summe(l) { return l.reduce(function (s, z) { return s + laenge(z.kasten); }, 0); }
-      if (!fremd.length || summe(fremd) < 0.25 * summe(klar)) return Promise.resolve("");
-      fremd.sort(function (a, b) { return laenge(b.kasten) - laenge(a.kasten); });
-      var probe = fremd.slice(0, 3), liste = Object.keys(SCHRIFTEN);
-      if (!fremd.some(griechisch)) liste.push(liste.shift());
-      melden("Andere Schrift erkannt, die passende Erkennung wird geladen …");
+    /* Jede Zeile kann eine andere Schrift haben: was lateinisch (fast) leer
+     * bleibt, geht der Reihe nach an die anderen Netze. Kann eines davon eine
+     * der deutlichen Zeilen lesen, bekommt es alle offenen. Danach fangen die
+     * uebrigen Zeilen von vorn an, bis keine mehr zugeordnet werden kann. */
+    function fremdeSchriften(zeilen) {
+      var gefunden = [], liste = wunsch ? [wunsch] : Object.keys(SCHRIFTEN), stelle = 0;
+      var offen = zeilen.filter(wunsch ? function (z) { return guete(z) < 0.9 || fremd(z); } : fremd);
+      if (offen.some(function (z) { return anteil(z, "griechisch") > 0.3; })) liste.sort(function (a, b) { return (b === "griechisch") - (a === "griechisch"); });
+      /* Kurze Flecken sind oft Symbole. Fuer sie allein lohnt das Laden nur, wenn sonst nichts zu lesen ist. */
+      var kurz = wunsch ? 0 : offen.length === zeilen.length && !offen.some(function (z) { return laenge(z.kasten) >= 1.5; }) ? 0.7 : 1.5;
+      function deutlich(z) { return wunsch || (z.kasten.p >= 0.9 && laenge(z.kasten) >= kurz); }
+      function ersetzen(alt, neu, name) {
+        neu.schrift = name;
+        zeilen[zeilen.indexOf(alt)] = neu;
+        offen = offen.filter(function (z) { return z !== alt; });
+      }
       function versuch() {
-        var name = liste.shift();
-        if (!name) return "";
-        return Promise.all(probe.map(function (z) { return alle[0].tu({ art: "lesen", kasten: z.kasten, schrift: name }); })).then(function (l) {
-          var passt = l.filter(function (z) { return guete(z) > 0.75 && anteil(z, name) > 0.5; }).length;
-          return passt * 2 > l.length ? name : versuch();
+        var name = liste[stelle++];
+        if (!name) return zeilen;
+        var probe = offen.filter(function (z) { return deutlich(z) && !(z.probiert && z.probiert[name]); })
+          .sort(function (a, b) { return laenge(b.kasten) - laenge(a.kasten); }).slice(0, 8);
+        if (!probe.length) return versuch();
+        if (!gefunden.length) melden("Andere Schrift erkannt, die passende Erkennung wird geladen …");
+        function lies(name) {
+          return Promise.all(probe.map(function (z) {
+            (z.probiert = z.probiert || {})[name] = true;
+            return alle[0].tu({ art: "lesen", kasten: z.kasten, schrift: name });
+          })).then(function (l) {
+            return l.reduce(function (s, z, i) { return s + (passt(z, probe[i], name) ? guete(z, name) : 0); }, 0);
+          });
+        }
+        return lies(name).then(function (wert) {
+          if (!wert) return versuch();
+          /* Russische und griechische GROSSBUCHSTABEN sehen sich aehnlich, da entscheidet der Vergleich. */
+          var andere = !GLEICH[name] || wunsch || gefunden.length ? "" : name === "griechisch" ? "kyrillisch" : "griechisch";
+          if (!andere || wert > 0.97 * probe.length) return annehmen(name);
+          return lies(andere).then(function (w) { return annehmen(w > wert ? andere : name); });
+        });
+      }
+      function annehmen(name) {
+        gefunden.push(name);
+        stelle = 0;
+        var alt = offen.slice();
+        return zeilenLesen(alt.map(function (z) { return z.kasten; }), name).then(function (neue) {
+          neue.forEach(function (z, i) {
+            (alt[i].probiert = alt[i].probiert || {})[name] = true;
+            if (passt(z, alt[i], name)) ersetzen(alt[i], z, name);
+          });
+          return gleiche(name);
+        }).then(versuch);
+      }
+      /* Zeilen aus (fast) gleich aussehenden Buchstaben klaeren sich erst, wenn die Schrift bekannt ist. */
+      function gleiche(name) {
+        if (!GLEICH[name]) return null;
+        var alt = zeilen.filter(function (z) {
+          var b = z.zeichen.filter(function (x) { return /\p{L}/u.test(x[0]); });
+          return !z.schrift && b.length > 1 && (guete(z) < 0.93 || b.every(function (x) { return GLEICH[name][0].indexOf(x[0]) >= 0; }));
+        });
+        return zeilenLesen(alt.map(function (z) { return z.kasten; }), name).then(function (neue) {
+          neue.forEach(function (z, i) { if (guete(z) > 0.8 && anteil(z, name) > 0.5) ersetzen(alt[i], z, name); });
         });
       }
       return Promise.resolve(versuch());
     }
 
+    /* Nur Zeilen mit solchen Buchstaben uebernehmen: Zahlen liest das andere Netz besser. */
+    function vietnamesisch(zeilen) {
+      var alt = zeilen.filter(function (z) { return !z.schrift && ohneLuecken(z).length > 1; });
+      melden("Vietnamesisch erkannt, die passende Erkennung wird geladen …");
+      return zeilenLesen(alt.map(function (z) { return z.kasten; }), "vietnamesisch").then(function (neue) {
+        neue.forEach(function (z, i) {
+          if (guete(z) < 0.7 || ohneLuecken(z).length < ohneLuecken(alt[i]).length || !z.zeichen.some(function (x) { return VIET.test(x[0]); })) return;
+          z.schrift = "vietnamesisch";
+          zeilen[zeilen.indexOf(alt[i])] = z;
+        });
+        return zeilen;
+      });
+    }
+
     melden("Texterkennung wird geladen …");
     var erster = neu();
-    return Promise.all([pixel(bild), erster.tu({ art: "bereit", schrift: schrift })]).then(function (r) {
+    return Promise.all([pixel(bild), erster.tu({ art: "bereit", schrift: "" })]).then(function (r) {
       daten = r[0];
       melden("Text wird gesucht …");
       return erster.tu({ art: "finden", bild: daten, faktor: Math.min(3, SEITE / Math.max(daten.width, daten.height)) });
     }).then(function (kaesten) {
-      return zeilenLesen(kaesten, schrift);
+      return zeilenLesen(kaesten, "");
     }).then(function (zeilen) {
-      if (wunsch) return zeilen;
-      return fremdeSchrift(zeilen).then(function (name) {
-        if (!name) return zeilen;
-        schrift = name;
-        var gut = zeilen.filter(function (z) { return guete(z) >= 0.9 && !anteil(z, "griechisch"); });
-        var rest = zeilen.filter(function (z) { return gut.indexOf(z) < 0; });
-        return zeilenLesen(rest.map(function (z) { return z.kasten; }), name).then(function (neue) { return gut.concat(neue); });
-      });
+      return SCHRIFTEN[wunsch] || !wunsch ? fremdeSchriften(zeilen) : zeilen;
+    }).then(function (zeilen) {
+      return wunsch === "vietnamesisch" || (!wunsch && vietVerdacht(zeilen)) ? vietnamesisch(zeilen) : zeilen;
     }).then(function (zeilen) {
       ende();
       var text = ordnen(zeilen, daten.width, daten.height);
-      text.schrift = schrift || "latein";
+      text.schriften = zeilen.map(function (z) { return z.schrift || (fremd(z) ? "" : "latein"); }).concat(wunsch || [])
+        .filter(function (s, i, l) { return s && l.indexOf(s) === i; });
       return text;
     }, function (e) { ende(); throw e; });
   }
@@ -204,7 +301,7 @@
     });
     reihen(stuecke);
     stuecke.sort(inReihen);
-    return { v: 2, ratio: breite / hoehe, stuecke: bloecke(stuecke) };
+    return { v: 3, ratio: breite / hoehe, stuecke: bloecke(stuecke) };
   }
   /* reihe: was auf gleicher Hoehe steht (fuer Tabellen). */
   function reihen(stuecke) {

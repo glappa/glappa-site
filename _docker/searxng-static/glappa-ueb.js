@@ -3,12 +3,15 @@
  * Wird geladen, sobald Text gelesen ist: fuer die Sprache darin. Die grossen
  * Modelle kommen erst, wenn jemand "Uebersetzen" drueckt.
  *   glappaUeb.sprachen()                       -> Promise auf { von, nach }: [Kuerzel, Name]
- *   glappaUeb.erkennen(text)                   -> Promise auf das Kuerzel, "" = kein Wort dabei
+ *   glappaUeb.erkennen(text)                   -> Promise auf die Kuerzel, die haeufigste Sprache zuerst
  *   glappaUeb.schrift(kuerzel)                 -> Name des Lesenetzes in glappa-text.js
- *   glappaUeb.stelle(text, von, nach, melden)  -> Promise auf die Uebersetzung
+ *   glappaUeb.stelle(text, von, bekannt, nach, melden) -> Promise auf die Uebersetzung
  *   glappaUeb.bild(src, text, von, nach, melden)
- *        -> Promise auf { von, nach, text }; text passt in glappaText.buehne
- *           und liegt dort, wo im Bild das Original steht.
+ *        -> Promise auf { von, nach, gleich, fehlt, text }; text passt in
+ *           glappaText.buehne und liegt dort, wo im Bild das Original steht.
+ *
+ * Jeder Absatz hat seine eigene Sprache. von: "" = erkennen, sonst gilt das
+ * Kuerzel fuer alles in dieser Schrift. bekannt: die Sprachen im ganzen Bild.
  *
  * Gerechnet wird in glappa-ueb-worker.js, alles auf dem Geraet. Die Modelle
  * (je Richtung rund 25 MB, einmalig) kommen von Mozilla ueber /glappa-ueb/.
@@ -17,34 +20,44 @@
   "use strict";
   if (window.glappaUeb) return;
 
-  var arbeiter = null, nr = 0, offen = {}, ruhe = 0;
+  var arbeiter = null, nr = 0, offen = {}, ruhe = 0, PANNE = "Der Übersetzer konnte nicht geladen werden.";
   function absagen(text) {
     Object.keys(offen).forEach(function (k) { offen[k].fehler(new Error(text)); });
     offen = {};
     if (arbeiter) arbeiter.terminate();
     arbeiter = null;
   }
+  function starten() {
+    arbeiter = new Worker("/glappa-ueb-worker.js");
+    arbeiter.onerror = function () { absagen(PANNE); };
+    arbeiter.onmessage = function (ev) {
+      var d = ev.data, o = offen[d.nr];
+      if (!o) return;
+      if (d.stand) { if (o.melden) o.melden(d.stand); return; }
+      if (d.kaputt && !o.nochmal) { o.nochmal = true; neustart(); return; }
+      delete offen[d.nr];
+      if (d.fehler) {
+        console.warn("Übersetzer:", d.fehler);
+        o.fehler(new Error(/^Diese Sprachen/.test(d.fehler) ? d.fehler : PANNE));
+      } else o.ok(d.wert);
+      if (d.kaputt) neustart();
+      /* Die Modelle belegen einige hundert MB: nach zwei Minuten freigeben. */
+      clearTimeout(ruhe);
+      ruhe = setTimeout(function () { if (!Object.keys(offen).length) absagen(""); }, 120000);
+    };
+  }
+  /* Der Uebersetzer ist abgestuerzt: frisch starten und alles Offene noch einmal
+   * hineingeben. Die Modelle liegen dann schon im Speicher des Browsers. */
+  function neustart() {
+    arbeiter.terminate();
+    starten();
+    Object.keys(offen).forEach(function (k) { arbeiter.postMessage(offen[k].auftrag); });
+  }
   function tu(auftrag, melden) {
-    if (!arbeiter) {
-      arbeiter = new Worker("/glappa-ueb-worker.js");
-      arbeiter.onerror = function () { absagen("Der Übersetzer konnte nicht geladen werden."); };
-      arbeiter.onmessage = function (ev) {
-        var d = ev.data, o = offen[d.nr];
-        if (!o) return;
-        if (d.stand) { if (o.melden) o.melden(d.stand); return; }
-        delete offen[d.nr];
-        if (d.fehler) {
-          console.warn("Übersetzer:", d.fehler);
-          o.fehler(new Error(/^Diese Sprachen/.test(d.fehler) ? d.fehler : "Der Übersetzer konnte nicht geladen werden."));
-        } else o.ok(d.wert);
-        /* Die Modelle belegen einige hundert MB: nach zwei Minuten freigeben. */
-        clearTimeout(ruhe);
-        ruhe = setTimeout(function () { if (!Object.keys(offen).length) absagen(""); }, 120000);
-      };
-    }
+    if (!arbeiter) starten();
     return new Promise(function (ok, fehler) {
       auftrag.nr = ++nr;
-      offen[nr] = { ok: ok, fehler: fehler, melden: melden };
+      offen[nr] = { ok: ok, fehler: fehler, melden: melden, auftrag: auftrag };
       arbeiter.postMessage(auftrag);
     });
   }
@@ -58,6 +71,7 @@
   var LESER = { Latn: "latein", Grek: "griechisch", Cyrl: "kyrillisch", Hans: "ostasiatisch", Hant: "ostasiatisch", Jpan: "ostasiatisch", Kore: "koreanisch", Arab: "arabisch", Thai: "thai", Deva: "indisch" };
   function schrift(code) {
     if (code === "hbs") return "latein";
+    if (code === "vi") return "vietnamesisch";
     try { return LESER[new Intl.Locale(code.replace("_", "-")).maximize().script] || ""; } catch (e) { return "latein"; }
   }
   function erkennen(text) { return tu({ art: "sprache", texte: absatzTexte(absaetze(text)) }); }
@@ -72,11 +86,11 @@
     });
   }
 
-  function stelle(text, von, nach, melden) {
+  function stelle(text, von, bekannt, nach, melden) {
     /* Mit Tabulator ist es eine Tabelle: jedes Feld fuer sich. */
     var trenner = /\t/.test(text) ? /([\t\n])/ : null;
     var teile = trenner ? text.split(trenner) : [text.replace(/(\p{Ll})-\n(?=\p{Ll})/gu, "$1").replace(/\n/g, " ")];
-    return tu({ art: "uebersetzen", texte: teile, von: von, nach: nach }, melden).then(function (r) { return r.texte.join(""); });
+    return tu({ art: "uebersetzen", texte: teile, von: von, bekannt: bekannt, nach: nach }, melden).then(function (r) { return r.texte.join(""); });
   }
 
   /* ── Zeilen zu Absaetzen ─────────────────────────────────────────── */
@@ -84,6 +98,15 @@
   function kleben(a, b) {
     if (/\p{Ll}-$/u.test(a) && /^\p{Ll}/u.test(b)) return a.slice(0, -1) + b;
     return a + (OHNE_LUECKE.test(a.slice(-1)) && OHNE_LUECKE.test(b.charAt(0)) ? "" : " ") + b;
+  }
+  /* Welche Schrift? -1 = nur Zahlen und Zeichen, das passt zu allem. Pinyin
+   * (chinesisch in lateinischen Buchstaben) steht oft zwischen englischen Zeilen. */
+  var ARTEN = [/[\u3040-\u30ff\u3400-\u9fff]/, /[\uac00-\ud7af]/, /[\u0400-\u052f]/, /[\u0370-\u03ff\u1f00-\u1fff]/, /[\u0590-\u05ff]/, /[\u0600-\u06ff]/, /[\u0e00-\u0e7f]/, /[\u0900-\u097f]/, /[ǎǐǒǔǚ]/i, /\p{L}/u];
+  function art(t) { return ARTEN.findIndex(function (re) { return re.test(t); }); }
+  function zweierlei(a, b) {
+    a = art(a);
+    b = art(b);
+    return a >= 0 && b >= 0 && a !== b;
   }
   function absaetze(text) {
     var rand = {}, aus = [];
@@ -97,13 +120,19 @@
       if (Math.abs(w) < 0.035 || (lang[s.block].b < 4 * s.h && Math.abs(w) < 0.09)) w = 0;
       var c = Math.cos(w), i = Math.sin(w), u = s.x * c + s.y * i;
       var p = { s: s, w: w, t: window.glappaText.zeile(s), a: u - s.b / 2, e: u + s.b / 2, v: s.y * c - s.x * i, h: s.h };
-      rand[s.block] = Math.max(rand[s.block] === undefined ? -9 : rand[s.block], p.e);
+      p.rand = s.block + "/" + art(p.t);        /* chinesische Zeilen sind neben englischen nicht "zu kurz" */
+      rand[p.rand] = Math.max(rand[p.rand] === undefined ? -9 : rand[p.rand], p.e);
       return p;
     });
     teile.forEach(function (p) {
+      var weit = 2;
       for (var i = aus.length - 1; i >= 0; i--) {
         var ab = aus[i], z = ab.zeilen[ab.zeilen.length - 1], h = Math.min(z.h, p.h);
         if (ab.block !== p.s.block) continue;
+        if (zweierlei(z.t, p.t)) {       /* zweisprachige Schilder: jede Sprache fuer sich */
+          if (p.v - z.v > 0.5 * h && p.a < z.e && p.e > z.a) weit = 1.5;        /* steht dazwischen */
+          continue;
+        }
         var luecke = p.s.links ? z.a - p.e : p.a - z.e;
         if (Math.abs(p.v - z.v) < 0.4 * h && luecke > -0.6 * h && luecke < (p.s.links ? 0.9 : 0.35) * h) {     /* dieselbe Zeile */
           z.t = kleben(z.t, p.t);
@@ -112,7 +141,8 @@
           ab.stuecke.push(p);
           return;
         }
-        if (p.v > z.v && p.v - z.v < 2 * h && p.a < z.e && p.e > z.a && Math.max(z.h, p.h) < 1.4 * h && geht(z, p, rand[ab.block], deutsch)) {
+        if (p.v > z.v && p.a < z.e && p.e > z.a) {
+          if (p.v - z.v > weit * h || Math.max(z.h, p.h) > (/^\p{Lu}/u.test(p.t) && /\p{Ll}/u.test(z.t + p.t) ? 1.4 : 1.7) * h || !geht(z, p, rand[ab.stuecke[0].rand], deutsch)) break;       /* nicht ueber eine Zeile hinweg */
           ab.zeilen.push({ t: p.t, a: p.a, e: p.e, v: p.v, h: p.h });
           ab.stuecke.push(p);
           return;
@@ -125,17 +155,24 @@
   /* Geht der Satz in der naechsten Zeile weiter? Klein geschrieben: ja. Gross:
    * nein, ausser im Deutschen und auf SCHILDERN, wo das nichts sagt. Dort und
    * in Schriften ohne Grossbuchstaben zaehlt, ob die Zeile wirklich voll war. */
+  var WARNWORT = /^[\s!⚠]*(caution|warning|danger|attention|notice|achtung|vorsicht|warnung|gefahr|hinweis|atenci[oó]n|aviso|peligro|cuidado|attenzione|avviso|pericolo|aten[cç][aã]o|perigo|let op|gevaar|uwaga|pozor|d[iİ]kkat|внимание|осторожно|опасно|увага|обережно|προσοχ[ηή]|κ[ιί]νδυνος|تحذير|انتبه|إنتبه|خطر|危险|危險|警告|注意|当心|위험|경고|주의|do not enter|no entry|keep out|no trespassing|注意安全|小心地滑|小心路滑|小心碰头|当心触电|当心坠落|禁止吸烟|禁止入内|禁止入內|禁止停车|禁止通行|请勿吸烟|请勿入内)[\s!:.]*$/i;
+  var NEUER_SATZ = /^((do not|please|prohibido|vietato|interdit|défense)(?!\p{L})|ممنوع|禁止|请勿|請勿|小心)/iu;
   function geht(z, p, rand, deutsch) {
-    if (/[.!?:。！？।]["”“»)]?$|(ください|です|ます|禁止)$/.test(z.t) || /^([•▪●*–-]\s|\d+[.)]\s)/.test(p.t)) return false;
-    if (/^\S*[\d_-]\S*$/.test(p.t)) return false;            /* Datei, Etikett, Zahl: steht fuer sich */
-    if (/^\p{Ll}/u.test(p.t)) return true;
+    if (/[.!?:。！？।]["”“»)]?$|(ください|下さい|です|ます|ません|でした|ました|禁止)$/.test(z.t) || /^([•▪●*–-]\s|\d+[.)]\s)/.test(p.t)) return false;
+    if (/^\S*[\d_-]\S*$/.test(p.t) && !(/ /.test(z.t) && /^\p{L}+-\p{Ll}+[.,!?]?$/u.test(p.t))) return false;            /* Datei, Etikett, Zahl: steht fuer sich */
+    if ((WARNWORT.test(z.t) && !/^(au|aux|à|al|alla|con|com|of|to|voor|in|on|or|and|the|this|when|without|unless|except|beyond)(?!\p{L})/iu.test(p.t)) || WARNWORT.test(p.t) || NEUER_SATZ.test(p.t)) return false;
+    if (/^\p{Ll}|^I\b/u.test(p.t) || /[,，、]$|[者品人]以外$|[\u3040-\u30ff\u3400-\u9fff][のをはがにへ的]$/.test(z.t)) return true;       /* so hoert im Japanischen und Chinesischen kein Satz auf */
+    if (nurHan(z.t, p.t) && !/^[\u3041-\u3096]/.test(p.t) || nurHan(p.t, z.t)) return false;       /* Japanisch, darunter dasselbe auf Chinesisch */
+    if (/\p{Ll}$/u.test(z.t) && z.t.split(" ").length > 2 && /^\S+( \S+)?[.!?]$/.test(p.t)) return true;       /* "I don't speak" + "Mandarin." */
     var schild = !/\p{Ll}/u.test(z.t + p.t), ohne = !/\p{Lu}|\p{Ll}/u.test(z.t + p.t);
     if (!ohne && !schild && !deutsch) return false;
     if (schild && !ohne && mittig(z, p)) return true;
+    if (ohne && mittig(z, p) && !/ /.test(p.t) && p.e - p.a < 0.55 * (z.e - z.a) && z.e - z.a > 3 * p.h) return true;       /* das letzte Wort eines Satzes */
     if (ohne && z.e - z.a < 6 * p.h) return false;
     var wort = OHNE_LUECKE.test(p.t) ? p.h : (p.e - p.a) * p.t.split(" ")[0].length / p.t.length;
     return rand - z.e < Math.min(wort + 0.5 * p.h, 0.25 * (rand - z.a));
   }
+  function nurHan(a, b) { return !/[\u3041-\u30fa]/.test(a) && (a.match(/[\u3400-\u9fff]/g) || []).length > 3 && /[\u3041-\u30fa]/.test(b); }
   function mittig(z, p) {
     return Math.abs(z.a + z.e - p.a - p.e) / 2 < 0.4 * p.h && Math.abs(z.a - p.a) > 0.4 * p.h;
   }
@@ -276,7 +313,7 @@
   function bild(src, text, von, nach, melden) {
     var liste = absaetze(text), texte = absatzTexte(liste);
     return Promise.all([pixel(src), tu({ art: "uebersetzen", texte: texte, von: von, nach: nach }, melden)]).then(function (r) {
-      var fertig = { von: r[1].von, nach: nach, gleich: r[1].texte.every(function (t, i) { return t === texte[i]; }) };
+      var fertig = { von: r[1].von, nach: nach, fehlt: r[1].fehlt, gleich: r[1].texte.every(function (t, i) { return t === texte[i]; }) };
       fertig.text = setzen(text, r[1].texte, liste, r[0], nach);
       /* Zum Kopieren in der Reihenfolge des Bildes, was nebeneinander steht mit Tabulator */
       var zeilen = [], vor = null;
