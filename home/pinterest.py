@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterator
 from urllib.parse import urlparse
 
@@ -144,6 +144,10 @@ class Pin:
     title: str
     description: str
     media: list[Media]
+    # Karussell: die Seiten zum Durchwischen, je Seite eine Datei, in der
+    # Reihenfolge des Posts. Leer bei allen anderen Pins.
+    slides: list[Media] = field(default_factory=list)
+    cover: int = 0          # die Seite, die Pinterest als Titelbild zeigt
 
     @property
     def best(self) -> Media | None:
@@ -450,6 +454,36 @@ def collect_media(pin: Any, html: str = "") -> list[Media]:
     return rank(found)
 
 
+def collect_slides(pin: Any) -> tuple[list[Media], int]:
+    """Die Seiten eines Karussells und die Nummer der Titelseite.
+
+    ``collect_media`` wirft alles in einen Topf und sortiert nach Qualitaet,
+    dazu kommen noch die Vorschaubilder der Pinnwand. Zum Auswaehlen braucht es
+    aber genau die Seiten des Posts, in ihrer Reihenfolge.
+    """
+    carousel = pin.get("carousel_data") if isinstance(pin, dict) else None
+    slots = carousel.get("carousel_slots") if isinstance(carousel, dict) else None
+    title_image = _best_image(pin.get("images") or {}) if slots else None
+    slides: list[Media] = []
+    cover = 0
+    for slot in slots or []:
+        media = collect_media(slot)
+        if not media:
+            continue
+        best = media[0]
+        images = slot.get("images")
+        images = images if isinstance(images, dict) else {}
+        still = _best_image(images)
+        if title_image and still and content_key(still) == content_key(title_image):
+            cover = len(slides)
+        # Fuer die Auswahl reicht das kleine Bild.
+        small = images.get("236x")
+        small = small.get("url") if isinstance(small, dict) else ""
+        best.thumbnail = small or best.thumbnail or (still.url if still else "")
+        slides.append(best)
+    return (slides, cover) if len(slides) > 1 else ([], 0)
+
+
 def content_key(media: Media) -> tuple[str, str]:
     """Identitaet des Inhalts - dieselbe Datei in anderer Qualitaet faellt zusammen.
 
@@ -564,10 +598,13 @@ def resolve(url: str, session: requests.Session | None = None) -> Pin:
 
     pin = pin if isinstance(pin, dict) else {}
     description = pin.get("description")
+    slides, cover = collect_slides(pin)
     return Pin(
         pin_id=pin_id,
         url=pin_url,
         title=_pin_title(pin),
         description=description.strip() if isinstance(description, str) else "",
         media=media,
+        slides=slides,
+        cover=cover,
     )

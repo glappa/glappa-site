@@ -349,6 +349,20 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
   }}
   .preview-meta {{ font-size: 0.78rem; color: var(--neon-cyan); }}
 
+  /* Mehrere Videos in einem Pinterest-Post */
+  #clipWrap {{ display: none; }}
+  #clipWrap.show {{ display: block; }}
+  .clip-row {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }}
+  .clip-row .clip-btn {{ position: relative; padding: 0; aspect-ratio: 1; overflow: hidden; }}
+  .clip-btn img {{ display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0.6; }}
+  .clip-btn.on img, .clip-btn:hover img, .clip-row.alle img {{ opacity: 1; }}
+  .clip-btn.on {{ box-shadow: 0 0 10px var(--neon-pink); }}
+  .clip-btn span {{
+    position: absolute; left: 0; bottom: 0; padding: 1px 7px;
+    background: #000; color: var(--neon-yellow); text-shadow: none; font-size: 0.85rem;
+  }}
+  .clip-alle {{ width: 100%; margin-top: 8px; }}
+
   /* Format / Quality toggle buttons */
   .fmt-row {{ display: flex; gap: 8px; }}
   .toggle-btn {{
@@ -544,6 +558,12 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
+    <div id="clipWrap">
+      <span class="lbl" id="clipLbl"></span>
+      <div class="clip-row" id="clipRow"></div>
+      <button type="button" class="toggle-btn clip-alle" id="clipAlle" onclick="waehleClip('alle')"></button>
+    </div>
+
     <div id="fmtWrap">
       <span class="lbl">&#9733; FORMAT &#9733;</span>
       <div class="fmt-row">
@@ -655,6 +675,7 @@ function clearInfo() {{
   document.getElementById('thumb').removeAttribute('src');
   document.getElementById('pTitle').textContent = '';
   document.getElementById('pMeta').textContent  = '';
+  zeigeClips([], 0);
   showKind('');
 }}
 
@@ -710,6 +731,7 @@ async function fetchInfo() {{
     if (!r.ok) {{ infoSt(d.error || 'Das hat nicht geklappt.', r.status === 503 ? 'warte' : 'err'); return; }}
     zeigeVorschau(d.title, d.thumb, (d.duration ? fmtDur(d.duration) + ' · ' : '') + (d.channel || ''));
     showKind(d.kind || '');
+    zeigeClips(d.clips || [], d.clip || 0);
     infoSt('', '');
   }} catch(e) {{ if (nr === infoNr) infoSt('Der Server antwortet nicht. Versuch es gleich nochmal.', 'err'); }}
 }}
@@ -719,15 +741,60 @@ function fmtDur(s) {{
   return m + ':' + String(sec).padStart(2,'0');
 }}
 
+// ── Mehrere Videos in einem Pinterest-Post ───────────────────────
+// clip: null = nur eine Datei, sonst die Nummer (ab 0) oder 'alle'.
+let clips = [], clip = null;
+
+function zeigeClips(liste, vorne) {{
+  clips = liste;
+  clip = null;
+  const reihe = document.getElementById('clipRow');
+  reihe.textContent = '';
+  document.getElementById('clipWrap').classList.toggle('show', liste.length > 1);
+  if (liste.length < 2) return;
+  const wort = liste.every(c => c.kind === 'video') ? 'VIDEOS' : 'DATEIEN';
+  document.getElementById('clipLbl').textContent  = '★ ' + liste.length + ' ' + wort + ' IN DIESEM POST ★';
+  document.getElementById('clipAlle').textContent = '★ ALLE ' + liste.length + ' ' + wort + ' (ZIP)';
+  liste.forEach((c, i) => {{
+    const b = document.createElement('button'), bild = document.createElement('img'), nr = document.createElement('span');
+    b.type = 'button';
+    b.className = 'toggle-btn clip-btn';
+    b.setAttribute('aria-label', (c.kind === 'video' ? 'Video ' : 'Bild ') + (i + 1));
+    b.onclick = () => waehleClip(i);
+    bild.src = c.thumb; bild.alt = '';
+    nr.textContent = i + 1;
+    b.append(bild, nr);
+    reihe.append(b);
+  }});
+  waehleClip(vorne);              // das Titelbild des Posts, wie bei Pinterest
+}}
+
+function waehleClip(i) {{
+  clip = i;
+  const alle = document.getElementById('clipAlle');
+  document.getElementById('clipRow').classList.toggle('alle', i === 'alle');
+  [...document.getElementById('clipRow').children, alle].forEach((b, n) => {{
+    const an = b === alle ? i === 'alle' : n === i;
+    b.classList.toggle('on', an);
+    b.setAttribute('aria-pressed', an);
+  }});
+  if (i === 'alle') {{ showKind('zip'); return; }}
+  const c = clips[i];
+  document.getElementById('thumb').src = c.thumb;
+  document.getElementById('pMeta').textContent = (c.duration ? fmtDur(c.duration) + ' · ' : '') + 'Pinterest';
+  showKind(c.kind);
+}}
+
 // Ein Pin ohne Video ist schon eine fertige Datei - da gibt es kein MP3
-// oder MP4 zu waehlen, sie kommt so, wie sie bei Pinterest liegt.
+// oder MP4 zu waehlen, sie kommt so, wie sie bei Pinterest liegt. Genauso
+// die ZIP mit allen Videos eines Posts.
 function showKind(kind) {{
-  const datei = (kind === 'gif' || kind === 'image');
+  const datei = (kind === 'gif' || kind === 'image' || kind === 'zip');
   document.getElementById('fmtWrap').style.display = datei ? 'none' : '';
   document.getElementById('qualWrap').classList.toggle('show', !datei && fmt === 'mp4');
   const note = document.getElementById('fileNote');
   note.textContent = datei
-    ? '★ ' + (kind === 'gif' ? 'GIF' : 'BILD') + ' — KOMMT IM ORIGINAL ★'
+    ? '★ ' + (kind === 'zip' ? 'ALLES IN EINER ZIP-DATEI' : kind === 'gif' ? 'GIF' : 'BILD') + ' — KOMMT IM ORIGINAL ★'
     : '';
   note.style.display = datei ? '' : 'none';
 }}
@@ -801,7 +868,7 @@ function startDownload() {{
   const url = linkImFeld();
   if (!url) {{ setSt('Erst einen Link einfügen.', 'err'); return; }}
   if (url !== infoUrl) clearInfo();
-  stelleAn({{url, fmt, quality, titel: document.getElementById('pTitle').textContent, seit: Date.now()}});
+  stelleAn({{url, fmt, quality, clip, titel: document.getElementById('pTitle').textContent, seit: Date.now()}});
 }}
 
 function nichtWarten() {{
@@ -833,7 +900,7 @@ async function stelleAn(a) {{
     const r = await fetch('/start', {{
       method: 'POST',
       headers: {{'Content-Type':'application/json'}},
-      body: JSON.stringify({{url: a.url, format: a.fmt, quality: a.quality, warten: true, ersetzt: alt || undefined}})
+      body: JSON.stringify({{url: a.url, format: a.fmt, quality: a.quality, clip: a.clip, warten: true, ersetzt: alt || undefined}})
     }});
     const d = await r.json();
     if (!r.ok) {{ merke(lauf = null); setSt(d.error || 'Das hat nicht geklappt.', 'err'); unlock(); return; }}
@@ -1378,9 +1445,45 @@ def _pin_resolve(url: str):
     return pin
 
 
-def _pin_download(media, out_path: str, q: _Meldungen) -> None:
-    """Bild oder GIF laden und dabei denselben Fortschritt melden wie der
-    yt-dlp-Hook, damit die Oberflaeche nichts davon merkt.
+def _pin_wahl(pin, clip):
+    """Welche Datei ist gemeint? Bei einem Karussell die gewaehlte Seite, ohne
+    Wahl die Titelseite. Sonst wie immer die beste Datei."""
+    if not pin.slides:
+        return pin.best
+    if not isinstance(clip, int) or not 0 <= clip < len(pin.slides):
+        clip = pin.cover
+    return pin.slides[clip]
+
+
+def _pin_titel(pin, media=None) -> str:
+    """Kurzer Titel fuer den Dateinamen. Pinterest hat kein Titelfeld wie
+    YouTube: oft steht dort die ganze SEO-Beschreibung. Ungekuerzt wird daraus
+    ein Dateiname von 190 Zeichen, der an Dateisystemgrenzen stoesst. In der
+    Vorschau bleibt der Titel ganz.
+
+    Clips aus einem Karussell bekommen ihre Nummer dazu, sonst hiessen alle
+    Dateien gleich."""
+    titel = safe_title((pin.title or '')[:80]).rstrip(' .') or f'pin-{pin.pin_id}'
+    for nr, seite in enumerate(pin.slides, 1):
+        if seite is media:
+            titel += f' ({nr})'
+    return titel
+
+
+def _pin_endung(media) -> str:
+    """Nur Endungen, die /file auch ausliefern kann - sonst laege die Datei
+    zwar da, waere aber nicht abholbar."""
+    if media.kind == 'video':
+        return 'mp4'
+    if media.ext in ('gif', 'jpg', 'jpeg', 'png', 'webp'):
+        return media.ext
+    return 'gif' if media.kind == 'gif' else 'jpg'
+
+
+def _pin_download(media, out_path: str, q: _Meldungen, nr: int = 0, von: int = 1) -> None:
+    """Eine Datei laden und dabei denselben Fortschritt melden wie der
+    yt-dlp-Hook, damit die Oberflaeche nichts davon merkt. nr/von: die wievielte
+    von mehreren Dateien es ist, damit der Balken nur einmal durchlaeuft.
 
     Die Adresse stammt aus Pinterests JSON und wird trotzdem gegen die
     Host-Liste geprueft: ohne das waere die Stelle hier ein offener Proxy,
@@ -1415,7 +1518,7 @@ def _pin_download(media, out_path: str, q: _Meldungen) -> None:
                 rest  = ((total - done) / speed) if (total and speed) else 0
                 q.put({
                     'type':    'progress',
-                    'percent': round(done / total * 100) if total else 0,
+                    'percent': round((nr + (done / total if total else 0)) / von * 100),
                     'total':   sizeof_fmt(total) if total else '',
                     'speed':   sizeof_fmt(speed) + '/s',
                     'eta':     f'{int(rest)}s' if rest else '',
@@ -1423,50 +1526,85 @@ def _pin_download(media, out_path: str, q: _Meldungen) -> None:
                 })
 
 
-def _pin_ergaenzen(meta: dict, pin) -> None:
+def _pin_alle(pin, file_id: str, job_id: str, q: _Meldungen) -> None:
+    """Alle Seiten eines Karussells laden und als eine ZIP-Datei bereitlegen.
+
+    Eine Datei statt vieler: Browser fragen bei mehreren Downloads auf einmal
+    nach oder lassen nur den ersten durch."""
+    anzahl  = len(pin.slides)
+    zip_weg = os.path.join(DOWNLOAD_DIR, f'{file_id}.zip')
+    q.put({'type': 'progress', 'percent': 0, 'total': '', 'speed': '', 'eta': '',
+           'title': pin.title or f'Pin {pin.pin_id}'})
+    with zipfile.ZipFile(zip_weg, 'w', zipfile.ZIP_STORED) as zf:
+        for i, media in enumerate(pin.slides):
+            endung = _pin_endung(media)
+            teil   = os.path.join(DOWNLOAD_DIR, f'{file_id}.teil{i}.{endung}')
+            try:
+                if media.is_hls:
+                    # Nur als Stream vorhanden: ffmpeg setzt die Stuecke zusammen.
+                    if not pinterest.media_host_allowed(media.url):
+                        raise RuntimeError('Diese Datei liegt nicht auf einem Pinterest-Server.')
+                    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', media.url, '-c', 'copy', teil],
+                                   check=True, stdin=subprocess.DEVNULL, timeout=600)
+                else:
+                    _pin_download(media, teil, q, i, anzahl)
+                zf.write(teil, f'{_pin_titel(pin, media)}.{endung}')
+            finally:
+                try: os.remove(teil)
+                except OSError: pass
+
+    filename = f'{_pin_titel(pin)}.zip'
+    cleanup_later(zip_weg)
+    with JOBS_LOCK:
+        if job_id in JOBS:
+            JOBS[job_id]['filename'] = filename
+    q.put({'type': 'done', 'file_id': file_id, 'filename': filename,
+           'total': sizeof_fmt(os.path.getsize(zip_weg))})
+
+
+def _pin_ergaenzen(meta: dict, pin, media) -> None:
     """In yt-dlps Rohdaten eintragen, was dessen Pinterest-Extraktor uebersieht.
 
     Er sucht Videos nur in 'videos' und 'story_pin_data'. Bei einem Karussell
     (mehrere Bilder oder Clips zum Durchwischen, oft von Instagram uebernommen)
     stecken sie in 'carousel_data', und yt-dlp bricht mit "No video formats
     found" ab. pinterest.py findet sie, also bekommt yt-dlp die Adresse von
-    dort: denselben Clip, den die Vorschau zeigt.
+    dort: den Clip, den der Besucher ausgesucht hat.
     """
-    # Ohne Titel hiesse die Datei sonst wie der Link. Gekuerzt wie in _pin_job.
-    if not meta.get('title'):
-        meta['title'] = (pin.title or '')[:80].rstrip(' .') or f'pin-{pin.pin_id}'
+    # Ohne Titel hiesse die Datei sonst wie der Link.
+    if pin.slides or not meta.get('title'):
+        meta['title'] = _pin_titel(pin, media)
 
     # Ein Verweis auf eine andere Seite (url_transparent) hat nie Formate.
-    if meta.get('formats') or meta.get('_type', 'video') != 'video':
+    if not pin.slides and (meta.get('formats') or meta.get('_type', 'video') != 'video'):
         return
-    best = pin.best
-    if not pinterest.media_host_allowed(best.url):
+    if not pinterest.media_host_allowed(media.url):
         raise RuntimeError('Diese Datei liegt nicht auf einem Pinterest-Server.')
-    fmt = {'url': best.url, 'format_id': 'karussell', 'ext': 'mp4',
-           'width': best.width or None, 'height': best.height or None}
-    if best.is_hls:
+    fmt = {'url': media.url, 'format_id': 'karussell', 'ext': 'mp4',
+           'width': media.width or None, 'height': media.height or None}
+    if media.is_hls:
         fmt['protocol'] = 'm3u8'        # Uebersichtsliste: ffmpeg nimmt die beste Stufe
+    meta['_type']    = 'video'
     meta['formats']  = [fmt]
-    meta['duration'] = best.duration_ms / 1000 or None
+    meta['duration'] = media.duration_ms / 1000 or None
 
 
-def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen):
-    """Einen Bild- oder GIF-Pin komplett abwickeln.
+def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen, clip=None):
+    """Einen Bild- oder GIF-Pin komplett abwickeln, ebenso ein ganzes Karussell.
 
-    None = erledigt, die Datei liegt bereit.
-    Pin  = der Pin ist ein Video; dann uebernimmt der normale yt-dlp-Weg,
-           der dafuer ohnehin fast alles mitbringt (Rest: _pin_ergaenzen).
+    clip: Seite eines Karussells (0 = erste), 'alle' oder None (Titelseite).
+
+    None         = erledigt, die Datei liegt bereit.
+    (Pin, Media) = es ist ein Video; dann uebernimmt der normale yt-dlp-Weg, der
+                   dafuer ohnehin fast alles mitbringt (Rest: _pin_ergaenzen).
     """
-    pin  = _pin_resolve(url)
-    best = pin.best
+    pin = _pin_resolve(url)
+    if clip == 'alle' and pin.slides:
+        return _pin_alle(pin, file_id, job_id, q)
+    best = _pin_wahl(pin, clip)
     if best.kind == 'video':
-        return pin
-
-    # Nur Endungen, die /file auch ausliefern kann - sonst laege die Datei
-    # zwar da, waere aber nicht abholbar.
-    ext = best.ext
-    if ext not in ('gif', 'jpg', 'jpeg', 'png', 'webp'):
-        ext = 'gif' if best.kind == 'gif' else 'jpg'
+        return pin, best
+    ext = _pin_endung(best)
 
     q.put({'type': 'progress', 'percent': 0, 'total': '', 'speed': '', 'eta': '',
            'title': pin.title or f'Pin {pin.pin_id}'})
@@ -1474,11 +1612,7 @@ def _pin_job(url: str, file_id: str, job_id: str, q: _Meldungen):
     out_path = os.path.join(DOWNLOAD_DIR, f'{file_id}.{ext}')
     _pin_download(best, out_path, q)
 
-    # Pinterest hat kein Titelfeld wie YouTube: oft steht dort die ganze
-    # SEO-Beschreibung. Ungekuerzt wird daraus ein Dateiname von 190 Zeichen,
-    # der an Dateisystemgrenzen stoesst. In der Vorschau bleibt der Titel ganz.
-    title    = safe_title((pin.title or '')[:80]).rstrip(' .') or f'pin-{pin.pin_id}'
-    filename = f'{title}.{ext}'
+    filename = f'{_pin_titel(pin, best)}.{ext}'
     cleanup_later(out_path)
     with JOBS_LOCK:
         if job_id in JOBS:
@@ -1594,7 +1728,7 @@ def info():
             pin = _pin_resolve(url)
         except Exception as e:
             return jsonify({'error': str(e)}), 500
-        best  = pin.best
+        best  = _pin_wahl(pin, None)
         thumb = best.thumbnail
         if not thumb:
             # Video ohne eigenes Vorschaubild: das Pin-Bild daneben nehmen.
@@ -1605,6 +1739,10 @@ def info():
             'duration': round(best.duration_ms / 1000) if best.duration_ms else 0,
             'channel':  'Pinterest',
             'kind':     best.kind,
+            # Mehrere Clips in einem Post: die Seite laesst den Besucher waehlen.
+            'clip':     pin.cover,
+            'clips':    [{'kind': m.kind, 'thumb': m.thumbnail or m.url,
+                          'duration': round(m.duration_ms / 1000)} for m in pin.slides],
         })
 
     if yt_dlp is None:
@@ -1655,6 +1793,7 @@ def start():
     fmt     = data.get('format', 'mp3').lower()
     quality = data.get('quality', '1080p')
     warten  = data.get('warten') is True
+    clip    = data.get('clip')          # nur Pinterest-Karussells, siehe _pin_job
     # Neuer Link statt des wartenden: der alte macht Platz.
     if isinstance(data.get('ersetzt'), str):
         _abbrechen(data['ersetzt'])
@@ -1682,11 +1821,12 @@ def start():
         try:
             # Pinterest: Bilder und GIFs holt die App selbst. Ist der Pin ein
             # Video, gibt _pin_job ihn zurueck und es geht mit yt-dlp weiter.
-            pin = None
+            pin = media = None
             if _is_pin_link(url):
-                pin = _pin_job(url, file_id, job_id, q)
-                if pin is None:
+                video = _pin_job(url, file_id, job_id, q, clip)
+                if video is None:
                     return
+                pin, media = video
 
             if yt_dlp is None:
                 raise RuntimeError('yt-dlp nicht installiert')
@@ -1810,7 +1950,7 @@ def start():
                             if pin is None:
                                 _sperre_weg()
                             else:
-                                _pin_ergaenzen(meta, pin)
+                                _pin_ergaenzen(meta, pin, media)
                         if title is None or hinweis_an:
                             raw_title = meta.get('title') or url
                             title     = safe_title(raw_title)
@@ -1955,7 +2095,7 @@ def serve_file(file_id: str):
         'mp4':  'video/mp4',  'webm': 'video/webm',
         'gif':  'image/gif',  'png':  'image/png',
         'jpg':  'image/jpeg', 'jpeg': 'image/jpeg',
-        'webp': 'image/webp',
+        'webp': 'image/webp', 'zip':  'application/zip',
     }
     for ext, mime in mimes.items():
         p = os.path.join(DOWNLOAD_DIR, f'{file_id}.{ext}')
