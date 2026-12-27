@@ -11,6 +11,10 @@
  * derselben Seite. Bild und Treffer liegen im sessionStorage dieses Tabs,
  * damit Neu laden und der Zurueck-Knopf ohne neue Suche funktionieren.
  *
+ * "Text lesen" holt den Text aus dem Bild (glappa-text.js, laeuft ganz im
+ * Browser). Mit dem Haken "Nur Text lesen" entfaellt die Suche, das Bild
+ * verlaesst das Geraet dann gar nicht.
+ *
  * Wird wie glappa-search.js per Apache/nginx vor </body> injiziert, das
  * Aussehen steht in glappa-bild.css. Vanilla-JS, idempotent.
  */
@@ -88,7 +92,7 @@
   /* ── Merken (nur dieser Tab, hoechstens 5 Suchen) ─────────────────── */
   function merken(s) {
     try {
-      var alte = Object.keys(sessionStorage).filter(function (k) { return k.indexOf(SPEICHER) === 0; }).sort();
+      var alte = Object.keys(sessionStorage).filter(function (k) { return k.indexOf(SPEICHER) === 0 && k !== SPEICHER + s.id; }).sort();
       while (alte.length >= 5) sessionStorage.removeItem(alte.shift());
       sessionStorage.setItem(SPEICHER + s.id, JSON.stringify(s));
     } catch (e) { /* voll oder gesperrt: dann eben ohne Merken */ }
@@ -100,15 +104,21 @@
   /* ── Suchen ──────────────────────────────────────────────────────── */
   var laufend = null;               /* AbortController der aktuellen Suche */
 
-  function starten(s) {
+  function starten(s, datei) {
     s.id = Date.now().toString(36);
+    original = datei || null;
+    originalId = s.id;
     feldZu();
     merken(s);
     history.pushState({ glappaBild: s.id }, "", "/?" + PARAM + "=" + s.id);
-    abfragen(s);
+    if (s.nurText) { abbrechen(); zeigen(s); } else abfragen(s);
+  }
+  function abbrechen() {
+    if (laufend) laufend.abort();
+    laufend = null;
   }
   function abfragen(s) {
-    if (laufend) laufend.abort();
+    abbrechen();
     var ab = laufend = new AbortController();
     zeigen(s, "laden");
     var anfrage = s.bild
@@ -132,7 +142,10 @@
     });
   }
   function mitDatei(datei) {
-    verkleinern(datei).then(function (bild) { starten({ bild: bild }); }, function (e) {
+    var nurText = !feld.hidden && haken.checked;
+    verkleinern(datei).then(function (bild) {
+      starten({ bild: bild, nurText: nurText }, datei);
+    }, function (e) {
       feldAuf();
       melden(e.message);
     });
@@ -140,12 +153,17 @@
   function mitLink(link) {
     link = link.trim();
     if (!/^https?:\/\/[^\s.]+\.\S+$/i.test(link)) { melden("Das ist kein Bildlink. Er muss mit https:// anfangen."); return; }
+    if (haken.checked) { melden("Für „Nur Text lesen“ füg das Bild selbst ein, nicht den Link."); return; }
     starten({ link: link });
   }
 
   /* ── Eingabefeld unter der Suchleiste ────────────────────────────── */
   var auf = knopf("", "", function () { if (feld.hidden) feldAuf(); else feldZu(); });
   auf.id = "glappa-bild-knopf";
+  /* Handy (Dunkel/Hell): SearXNG klappt die Suchleiste bei Fokus ueber die
+   * ganze Seite. Kaeme der Fokus schon beim Druecken, spraenge der Knopf
+   * unter dem Finger weg und der Tipp ginge ins Leere. */
+  auf.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
   auf.innerHTML = KAMERA;
   auf.title = "Mit Bild suchen (Screenshot einfach mit " + (MAC ? "⌘V" : "Strg+V") + " einfügen)";
   auf.setAttribute("aria-label", "Mit Bild suchen");
@@ -187,6 +205,12 @@
   reihe.appendChild(knopf("gb-knopf", "Datei auswählen", function () { datei.click(); }));
   ablage.appendChild(reihe);
 
+  var hakenZeile = el("label", "gb-haken");
+  var haken = el("input");
+  haken.type = "checkbox";
+  hakenZeile.appendChild(haken);
+  hakenZeile.appendChild(el("span", "", "Nur Text lesen, nicht suchen (das Bild bleibt auf deinem Gerät)"));
+
   var linkReihe = el("div", "gb-reihe gb-link");
   var linkFeld = el("input");
   linkFeld.type = "url";
@@ -204,7 +228,7 @@
   meldung.setAttribute("role", "alert");
   function melden(t) { meldung.textContent = t || ""; }
 
-  [kopf, ablage, linkReihe, meldung,
+  [kopf, ablage, hakenZeile, linkReihe, meldung,
    el("p", "gb-leise", "Zum Suchen geht das Bild verkleinert an Yandex. Glappa speichert es nicht."),
    datei].forEach(function (x) { feld.appendChild(x); });
   box.appendChild(feld);
@@ -223,6 +247,7 @@
     root.classList.remove("glappa-bild-feld-auf");
     auf.setAttribute("aria-expanded", "false");
     linkFeld.value = "";
+    haken.checked = false;
   }
   document.addEventListener("pointerdown", function (ev) {
     if (!feld.hidden && !feld.contains(ev.target) && !auf.contains(ev.target)) feldZu();
@@ -297,8 +322,120 @@
     return bild ? "https://lens.google.com/uploadbyurl?url=" + encodeURIComponent(bild) : "";
   }
 
+  /* ── Text im Bild ────────────────────────────────────────────────── */
+  var original = null, originalId = "";   /* volle Aufloesung, nur im Speicher */
+  var lesung = null;                      /* { id, kasten } des letzten Lesens */
+
+  function textLaden() {
+    if (window.glappaText) return Promise.resolve();
+    return new Promise(function (ok, fehler) {
+      var s = el("script");
+      s.src = "/glappa-text.js";
+      s.onload = ok;
+      s.onerror = function () { s.remove(); fehler(new Error("Die Texterkennung konnte nicht geladen werden.")); };
+      document.head.appendChild(s);
+    });
+  }
+  function lesen(s) {
+    var kasten = el("section", "gb-abschnitt gb-lesen");
+    lesung = { id: s.id, kasten: kasten };
+    var stand = el("p", "gb-status", "Texterkennung wird geladen …");
+    kasten.appendChild(el("h2", "", "Text im Bild"));
+    kasten.appendChild(stand);
+    if (ansicht && ansichtId === s.id) zeigenOhneNeu(s);
+    var bild = originalId === s.id && original ? original
+      : s.bild ? alsBlob(s.bild)
+      : API + "vorschau?gross=1&cbir=" + encodeURIComponent(s.treffer.cbir);
+    textLaden().then(function () {
+      return window.glappaText(bild, function (t) { stand.textContent = t; });
+    }).then(function (zeilen) {
+      s.text = zeilen;
+      var gemerkt = erinnern(s.id) || s;    /* evtl. sind die Treffer inzwischen da */
+      gemerkt.text = zeilen;
+      merken(gemerkt);
+      textFuellen(kasten, zeilen);
+    }).catch(function (e) {
+      stand.textContent = e.message;
+      kasten.appendChild(knopf("gb-knopf", "Nochmal versuchen", function () { lesen(s); }));
+    });
+  }
+  function alsText(zeilen) {
+    return zeilen.map(function (z) {
+      return z.map(function (w) { return w[0]; }).join(" ").replace(/ ?\t ?/g, "\t");
+    }).join("\n");
+  }
+  function textFuellen(kasten, zeilen) {
+    kasten.textContent = "";
+    var kopf = el("div", "gb-textkopf");
+    kopf.appendChild(el("h2", "", "Text im Bild"));
+    kasten.appendChild(kopf);
+    if (!zeilen.length) {
+      kasten.appendChild(el("p", "", "In diesem Bild ist kein lesbarer Text."));
+      return;
+    }
+    var feld = el("div", "gb-gelesen"), unsicher = false;
+    feld.tabIndex = 0;
+    feld.setAttribute("role", "textbox");
+    feld.setAttribute("aria-readonly", "true");
+    feld.setAttribute("aria-multiline", "true");
+    feld.setAttribute("aria-label", "Text im Bild");
+    zeilen.forEach(function (z, i) {
+      if (i) feld.appendChild(document.createTextNode("\n"));
+      z.forEach(function (w, j) {
+        if (j && w[0] !== "\t" && z[j - 1][0] !== "\t") feld.appendChild(document.createTextNode(" "));
+        if (!w[1]) { feld.appendChild(document.createTextNode(w[0])); return; }
+        unsicher = true;
+        feld.appendChild(el("mark", "gb-unsicher", w[0]));
+      });
+    });
+    /* Markierter Teil: als reiner Text kopieren, ohne Farben und Striche.
+     * Strg+A meint den Text und nicht die ganze Seite. */
+    feld.addEventListener("copy", function (ev) {
+      ev.clipboardData.setData("text/plain", String(getSelection()));
+      ev.preventDefault();
+    });
+    feld.addEventListener("keydown", function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.key.toLowerCase() !== "a") return;
+      ev.preventDefault();
+      getSelection().selectAllChildren(feld);
+    });
+    var kopieren = knopf("gb-knopf gb-haupt-knopf", "Alles kopieren", function () {
+      function fertig(ok) {
+        kopieren.textContent = ok ? "Kopiert" : "Markiert, jetzt " + (MAC ? "⌘C" : "Strg+C");
+        setTimeout(function () { kopieren.textContent = "Alles kopieren"; }, 2500);
+      }
+      function vonHand() { feld.focus(); getSelection().selectAllChildren(feld); fertig(false); }
+      if (!navigator.clipboard) { vonHand(); return; }
+      navigator.clipboard.writeText(alsText(zeilen)).then(function () { fertig(true); }, vonHand);
+    });
+    kopieren.setAttribute("aria-live", "polite");
+    kopf.appendChild(kopieren);
+    kasten.appendChild(feld);
+    if (unsicher) {
+      var hinweis = el("p", "gb-leise");
+      hinweis.appendChild(el("mark", "gb-unsicher", "Unterstrichenes"));
+      hinweis.appendChild(document.createTextNode(" ist unsicher gelesen. Bitte mit dem Bild vergleichen."));
+      kasten.appendChild(hinweis);
+    }
+  }
+  function textKasten(s) {
+    if (lesung && lesung.id === s.id) return lesung.kasten;
+    if (!s.text) return null;
+    lesung = { id: s.id, kasten: el("section", "gb-abschnitt gb-lesen") };
+    textFuellen(lesung.kasten, s.text);
+    return lesung.kasten;
+  }
+  /* Den Textkasten in die offene Ansicht setzen, ohne sie neu zu bauen. */
+  function zeigenOhneNeu(s) {
+    var alt = ansicht.querySelector(".gb-lesen"), k = ansicht.querySelector(".gb-lesen-knopf");
+    if (alt) alt.remove();
+    if (k) k.remove();
+    var haupt = ansicht.querySelector(".gb-haupt");
+    haupt.insertBefore(textKasten(s), haupt.firstChild);
+  }
+
   /* ── Ergebnisansicht ─────────────────────────────────────────────── */
-  var ansicht = null;
+  var ansicht = null, ansichtId = "";
 
   function vorschau(id) { return API + "vorschau?id=" + encodeURIComponent(id); }
   function masse(x) { return x.b && x.h ? x.b + " × " + x.h : ""; }
@@ -342,7 +479,8 @@
 
   function trefferBauen(haupt, t) {
     if (!t.seiten.length && !t.aehnlich.length) {
-      haupt.appendChild(el("p", "gb-status", "Zu diesem Bild gibt es keine Treffer. Versuch einen engeren Ausschnitt oder Google Lens."));
+      haupt.appendChild(el("p", "gb-status", t.cbir ? "Zu diesem Bild gibt es keine Treffer. Versuch einen engeren Ausschnitt oder Google Lens."
+        : "Unter diesem Link ließ sich kein Bild abrufen. Kopier das Bild selbst und füg es ein."));
       return;
     }
     if (t.begriffe.length) {
@@ -380,11 +518,17 @@
     }
   }
 
+  /* Aus demselben Grund: solange die Suchleiste den Fokus hat, verdeckt sie
+   * auf dem Handy die Ansicht. */
+  function fokusWeg() {
+    if (ansicht && feld.hidden && box.contains(document.activeElement)) document.activeElement.blur();
+  }
   function zeigen(s, zustand, text) {
     schliessen();
     root.classList.add("glappa-bild-an");
     ansicht = el("div");
     ansicht.id = "glappa-bild";
+    ansichtId = s.id;
 
     var links = el("aside", "gb-links");
     var quelle = s.bild || (s.treffer && s.treffer.cbir ? API + "vorschau?cbir=" + encodeURIComponent(s.treffer.cbir) : "");
@@ -393,6 +537,7 @@
       gross.alt = "Dein Bild";
       gross.src = quelle;
       links.appendChild(gross);
+      if (!textKasten(s) && !s.nurText) links.appendChild(knopf("gb-knopf gb-haupt-knopf gb-lesen-knopf", "Text lesen", function () { lesen(s); }));
     } else {
       links.appendChild(el("p", "gb-leise gb-linktext", s.link));
     }
@@ -416,7 +561,14 @@
 
     var haupt = el("div", "gb-haupt");
     haupt.setAttribute("aria-live", "polite");
-    if (zustand === "laden") {
+    if (textKasten(s)) haupt.appendChild(textKasten(s));
+    if (s.nurText) {
+      haupt.appendChild(knopf("gb-knopf", "Auch ähnliche Bilder suchen", function () {
+        s.nurText = false;
+        merken(s);
+        abfragen(s);
+      }));
+    } else if (zustand === "laden") {
       ansicht.classList.add("gb-laedt");
       haupt.appendChild(el("p", "gb-status", "Suche läuft …"));
     } else if (zustand === "fehler") {
@@ -432,6 +584,8 @@
     }
     ansicht.appendChild(haupt);
     main.appendChild(ansicht);
+    fokusWeg();
+    if (s.nurText && !textKasten(s)) lesen(s);
   }
   function schliessen() {
     if (ansicht) ansicht.remove();
@@ -443,11 +597,13 @@
   function ausAdresse() {
     var id = new URLSearchParams(location.search).get(PARAM);
     var s = id && erinnern(id);
-    if (s && s.treffer) { if (laufend) { laufend.abort(); laufend = null; } zeigen(s); return; }
-    if (s) { abfragen(s); return; }
-    if (laufend) { laufend.abort(); laufend = null; }
-    schliessen();
+    if (s && !s.treffer && !s.nurText) { abfragen(s); return; }
+    abbrechen();
+    if (s) zeigen(s); else schliessen();
   }
   window.addEventListener("popstate", ausAdresse);
-  if (location.search.indexOf(PARAM + "=") > -1) ausAdresse();
+  if (location.search.indexOf(PARAM + "=") > -1) {
+    ausAdresse();
+    window.addEventListener("load", function () { setTimeout(fokusWeg, 0); });   /* nach dem autofocus von SearXNG */
+  }
 })();

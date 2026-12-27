@@ -8,3 +8,5 @@ term/kern/pakete/** binary
 *.ttf binary
 *.png binary
 *.woff2 binary
+# Texterkennung: fertige Dateien aus npm, Byte fuer Byte so lassen
+_docker/searxng-static/ocr/*/** binary

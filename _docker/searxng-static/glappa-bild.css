@@ -70,7 +70,9 @@ html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #glappa-bild-kn
   right: 0;
   z-index: 5001;
   box-sizing: border-box;
+  max-width: calc(100vw - 16px);     /* SearXNG macht die Leiste am Handy breiter */
   padding: 14px 16px 12px;
+  white-space: normal;
   background: var(--gb-flaeche);
   border: var(--gb-rand);
   border-radius: var(--gb-ecke);
@@ -140,6 +142,27 @@ html.glappa-bild-feld-auf .search_box .autocomplete { display: none !important; 
 #glappa-bild-feld .gb-link input:focus { outline: 2px solid var(--gb-akzent); outline-offset: 0; }
 #glappa-bild-feld .gb-meldung { color: var(--gb-betont); margin: 10px 0; }
 #glappa-bild-feld .gb-meldung:empty { margin: 5px 0; }
+
+.gb-haken { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; cursor: pointer; }
+/* Selbst gezeichnet: SearXNG nimmt am Handy allem in der Leiste Rand und Form. */
+#glappa-bild-feld .gb-haken input {
+  flex: 0 0 auto;
+  display: block !important;
+  width: 20px !important;
+  height: 20px !important;
+  margin: 1px 0 0 !important;
+  padding: 0 !important;
+  appearance: none;
+  background: var(--gb-feld) center / 16px no-repeat !important;
+  border: 2px solid var(--gb-akzent) !important;
+  border-radius: 4px !important;
+  cursor: pointer;
+}
+#glappa-bild-feld .gb-haken input:checked {
+  background-color: var(--gb-akzent) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='4.4'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E") !important;
+}
+#glappa-bild-feld .gb-haken input:focus-visible { outline: 2px solid var(--gb-betont); outline-offset: 2px; }
 
 /* Knoepfe in Feld und Ansicht */
 .gb-knopf, a.gb-knopf:visited {
@@ -228,6 +251,30 @@ html.glappa-bild-an #main_index .index .title { display: none !important; }
 .gb-wege { margin-top: 14px; }
 .gb-laedt .gb-original { animation: gb-puls 0.9s ease-in-out infinite alternate; }
 @keyframes gb-puls { from { opacity: 1; } to { opacity: 0.45; } }
+
+/* Gelesener Text: Zeilen und Spalten wie im Bild, zum Markieren. */
+.gb-textkopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+#glappa-bild .gb-textkopf h2 { margin: 0; }
+.gb-gelesen {
+  box-sizing: border-box;
+  max-height: 440px;
+  overflow: auto;
+  padding: 12px 14px;
+  background: var(--gb-feld);
+  border: 1px solid var(--gb-linie);
+  border-radius: 8px;
+  color: var(--gb-text);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 6;
+  cursor: text;
+  user-select: text;
+}
+.gb-gelesen:focus-visible { outline: 2px solid var(--gb-akzent); outline-offset: 1px; }
+.gb-unsicher { background: none; color: inherit; text-decoration: underline wavy var(--gb-betont) 1px; text-underline-offset: 3px; }
+#glappa-bild .gb-lesen .gb-leise { margin-top: 8px; }
+.gb-lesen > .gb-knopf { margin-top: 12px !important; }
 
 .gb-begriffe { margin-bottom: 20px; }
 .gb-abschnitt { margin-bottom: 36px; }

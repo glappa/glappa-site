@@ -290,12 +290,15 @@ def suche():
 def vorschau():
     """Vorschaubilder ueber den eigenen Server, damit der Browser des
     Besuchers nie selbst bei Yandex anfragt (wie image_proxy in SearXNG).
-    Nimmt nur Kennungen an, keine Adressen: kein offener Proxy."""
+    Nimmt nur Kennungen an, keine Adressen: kein offener Proxy.
+    gross=1 gibt das gesuchte Bild in voller Groesse (fuer "Text lesen",
+    wenn nur ein Bildlink da ist: fremde Bilder darf das JS nicht lesen)."""
     vid, cbir = request.args.get('id', ''), request.args.get('cbir', '')
     if _VORSCHAU_RE.fullmatch(vid):
         ziel = f'{BILDER}/i?id={vid}&n=13'
     elif _CBIR_RE.fullmatch(cbir):
-        ziel = f'{BILDER}/get-images-cbir/{cbir}/preview'
+        gross = request.args.get('gross') == '1'
+        ziel = f'{BILDER}/get-images-cbir/{cbir}/' + ('orig' if gross else 'preview')
     else:
         return _antwort({'error': 'Unbekanntes Bild.'}, 400)
     try:
@@ -303,7 +306,7 @@ def vorschau():
             typ = r.headers.get('Content-Type', '').split(';')[0].strip().lower()
             if r.status_code != 200 or typ not in ('image/jpeg', 'image/png', 'image/webp', 'image/gif'):
                 return _antwort({'error': 'Bild nicht verfuegbar.'}, 404)
-            daten = _lesen(r, MAX_VORSCHAU)
+            daten = _lesen(r, MAX_SEITE if cbir else MAX_VORSCHAU)
     except (requests.RequestException, BildsucheFehler):
         return _antwort({'error': 'Bild nicht verfuegbar.'}, 502)
     antwort = Response(daten, mimetype=typ)
