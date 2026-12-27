@@ -229,6 +229,16 @@ function nummer(z) {
 	const c = z.codePointAt(0), i = z === " " ? -1 : W1252.indexOf(z);
 	return i >= 0 ? 128 + i : c >= 0xA0 && c < 0x100 ? c : 0;
 }
+/* Eine Zahl mit gehaltenem Strg+Alt+Umschalt, A bis J fuer 0 bis 9: so erfaehrt aufl.exe in Windows XP die Groesse des Fensters (vm.js xpfolge).
+ * Keine Ziffern: Strg+Alt+Ziffer nimmt QEMU selbst und zeigt dann seine Konsole statt der VM. Acht Stellen
+ * und eine Pruefziffer, damit es auf nichts Halbes hoert */
+export const pruefziffern = (b, h) => { const t = String(b).padStart(4, "0") + String(h).padStart(4, "0"); return t + [...t].reduce((s, z, i) => s + z * (i + 1), 0) % 10; };
+export async function ziffern(r, text) {
+	const halten = [[0xFFE3, "ControlLeft"], [0xFFE9, "AltLeft"], [0xFFE1, "ShiftLeft"]];
+	for (const [sym, code] of halten) { r.sendKey(sym, code, true); await angekommen(r); }
+	for (const z of text) { const c = "Key" + "ABCDEFGHIJ"[z]; r.sendKey(0x41 + +z, c, true); r.sendKey(0x41 + +z, c, false); await angekommen(r, 20); }
+	for (const [sym, code] of halten.reverse()) { r.sendKey(sym, code, false); await angekommen(r); }
+}
 export async function tippe(r, text, kb = "us", sag = () => {}, { win = false, halt = () => false } = {}) {
 	const druck = (sym, code) => { r.sendKey(sym, code, true); r.sendKey(sym, code, false); };
 	const zeichen = [...text.replace(/\r\n?/g, "\n")];

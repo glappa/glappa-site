@@ -111,7 +111,8 @@ WIN = sys.platform == 'win32'
 # 33 CD-Laufwerk wie in jedem VM-Programm: ISO vor dem Einschalten oder im Betrieb einlegen und auswerfen, bei alten PCs auch Disketten
 #    (/netz/turbo/laufwerk), Startreihenfolge als Liste, einmal von der CD starten (von), ISOs aufzaehlen und loeschen (medium)
 # 34 Schnappschuss einer laufenden VM mit verschluesselter Platte: nur die Platte. Vorher stuerzte QEMU dabei ab und die VM war weg
-WERKZEUGE = 34
+# 35 Windows XP folgt dem Fenster: das BIOS der einfachen Grafikkarte bekommt beim Einschalten die Groessen, die die Seite braucht (vgabios)
+WERKZEUGE = 35
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -2113,6 +2114,37 @@ class Wirt:
 
     def p(self, *teile):
         return os.path.join(self.ordner, *teile)
+
+
+# ── Windows XP: Groessen fuer die einfache Grafikkarte ──
+# XP hat fuer -vga std nur seinen eigenen Treiber, und der kann genau die Groessen, die im BIOS der Karte stehen (Tabelle vbe_modes in SeaBIOS,
+# vgasrc/bochsvga.c: Nummer, Art, Breite, Hoehe, Bit, je Eintrag 14 Bytes). Die mit 15, 16 und 24 Bit ab 1152 Punkten braucht niemand: dort
+# hinein kommen die gewuenschten, etwa genau die des Fensters. Den Rest fuellt ein Raster, damit auch andere Fenster fast ohne Rand aufgehen
+RASTER = [(b, int(b / v)) for v in (1.55, 1.2, 1.9, 1.35, 1.7, 1) for b in (1024, 1184, 1344, 1536, 1728, 1920, 2176) if b / v < 1500]
+def vgabios(rom, wuensche):
+    rom = bytearray(rom)
+    e = lambda i: struct.unpack_from('<HBxHHB', rom, i)
+    gut = lambda i: 0 <= i <= len(rom) - 14 and 320 <= e(i)[2] <= 8192 and 200 <= e(i)[3] <= 4320 and e(i)[4] in (4, 8, 15, 16, 24, 32)
+    i = next(i for i in range(len(rom) - 14) if e(i)[0] == 0x144 and e(i)[2:] == (1024, 768, 32))
+    while gut(i - 14):
+        i -= 14
+    frei, da = [], set()
+    while gut(i):
+        art, b, h, bit = e(i)[1:]
+        if bit == 32:
+            da.add((b, h))
+        elif b >= 1152 and bit > 8:
+            frei.append(i)
+        i += 14
+    art = 6                                     # MM_DIRECT
+    for b, h in [*wuensche, *RASTER]:
+        b &= ~7
+        if frei and (b, h) not in da and 640 <= b <= 4096 and 480 <= h <= 2400 and b * h * 4 <= 16 << 20:
+            struct.pack_into('<BxHHB', rom, frei.pop(0) + 2, art, b, h, 32)
+            da.add((b, h))
+    rom[6] = 0
+    rom[6] = -sum(rom) & 255                    # die Pruefsumme, sonst nimmt SeaBIOS es nicht
+    return bytes(rom)
 
 
 # ── Betriebssysteme: immer die neueste Fassung von der offiziellen Quelle, gegen ihre SHA-256 geprueft ──
@@ -4498,6 +4530,8 @@ class Turbo:
                     (ro if o.get('readonly') == 'on' or o.get('media') == 'cdrom' else rw).append(o['file'].replace(',,', ','))
             elif a in ('-kernel', '-initrd'):
                 ro.append(b)
+            elif a == '-global' and '.romfile=' in b:            # das BIOS der Grafikkarte (vgabios)
+                ro.append(b.split('=', 1)[1].replace(',,', ','))
             elif a in ('-fw_cfg', '-object', '-chardev'):
                 for t in teile(b):
                     if t.startswith(('file=', 'path=')):
@@ -6411,6 +6445,16 @@ class Turbo:
                 geraete += ['-device', 'VGA,xres=1920,yres=1080,vgamem_mb=32']
             else:
                 geraete += ['-vga', 'none' if vga == 'aus' else vga]
+                if vga == 'std' and d.get('modi') and eigen:      # Windows XP: Groessen, die zum Fenster passen
+                    try:
+                        modi = [(int(b), int(h)) for b, h in list(d['modi'])[:12]]
+                        with open(w.p(eigen.replace('\\', '/').rsplit('/', 2)[1], 'bios', 'vgabios-stdvga.bin'), 'rb') as f:
+                            rom = vgabios(f.read(), modi)
+                        with open(w.p(f'.{i}.vga.bin'), 'wb') as f:
+                            f.write(rom)
+                        geraete += ['-global', 'VGA.romfile=' + w.q(f'.{i}.vga.bin').replace(',', ',,')]
+                    except (OSError, ValueError, TypeError, StopIteration, struct.error):
+                        pass                    # dann mit den gewoehnlichen Groessen
             mac = hw.get('mac') if isinstance(hw.get('mac'), str) and re.fullmatch(r'52:54:00(:[0-9a-f]{2}){3}', hw['mac']) else ''
             smb = self.smb_freigabe(i) if hw.get('ordner') and nic != 'aus' and not weg else ''   # gemeinsamer Ordner, als Windows-Freigabe unter 10.0.2.4
             model = {'virtio': 'virtio-net-pci'}.get(nic, nic)
@@ -7435,7 +7479,7 @@ class Turbo:
         shutil.rmtree(self.wirt.p(f'{i}.tpm'), ignore_errors=True)       # ihr TPM-Chip (Windows)
         shutil.rmtree(self.wirt.p(f'.{i}.lauf'), ignore_errors=True)     # ihre Sockets (Kaefig)
         for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.relais', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
-                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn',
+                  f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.vga.bin', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn',
                   f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))

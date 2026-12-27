@@ -157,7 +157,7 @@ const newid = () => Date.now().toString(36);
 const newname = n => { for (let i = 1; ; i++) { const x = i > 1 ? n + " " + i : n; if (!all.some(c => c.name === x)) return x; } };
 /* Das Hilfsprogramm fragen. Liegen auf dem PC VMs, die hier noch fehlen (in einem anderen Browser angelegt oder unter
  * einer anderen Adresse dieser Seite), stehen sie ab dann auch hier. */
-const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "diskette", "xp", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor", "edition", "ablage", "tasten"];
+const KARTE = ["name", "os", "disk", "mem", "cpus", "logo", "iso", "diskette", "xp", "bit", "verschluesselt", "ports", "gpu", "hw", "notiz", "libvirt", "ssh", "internet", "tor", "edition", "ablage", "tasten", "schirm"];
 const lv = c => c.os === "libvirt";           /* aus dem Virtual Machine Manager: libvirt betreibt sie */
 async function pcfrag() {
 	const i = await turbo.frag();
@@ -633,7 +633,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 33;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 35;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -1305,25 +1305,62 @@ async function fotografieren(m) {
 	} catch (e) { note(T("Bildschirmfoto ging nicht: ") + e.message); }
 }
 /* Windows XP und Server 2003 haben keinen Treiber, der dem Fenster folgt. Ihr eigener kann aber jede Groesse, die im BIOS der Grafikkarte steht,
- * bis 2560 x 1600. XP versteckt nur alles ueber 1920 x 1080, weil der Monitor von QEMU sich kleiner beschreibt. aufl.exe (tools/aufl/aufl.c) hebt
- * das auf und stellt die Groesse ein: Es kommt als CD hinein, die Seite oeffnet "Ausfuehren" und tippt den Aufruf */
+ * und das Hilfsprogramm schreibt beim Einschalten die hinein, die hier gebraucht werden (xpmodi, vmturbo.py vgabios). XP versteckt alles ueber
+ * 1920 x 1080, weil der Monitor von QEMU sich kleiner beschreibt. aufl.exe (tools/aufl/aufl.c) hebt das auf und stellt die Groesse ein: Es kommt
+ * einmal als CD hinein, die Seite oeffnet "Ausfuehren" und tippt den Aufruf. Mit "folgen" bleibt es unsichtbar da, und die Seite sagt ihm jede neue
+ * Fenstergroesse mit Strg+Alt+Umschalt und neun Buchstaben (turbo.js ziffern). c.schirm: { folgt, zoom } */
 const xpschirm = c => ["alt", "alt64"].includes(profil(c)) && (!!c.xp || winvm(c) && XPWIN.test(c.iso + " " + c.name)) && (c.hw?.vga || "std") === "std";
-const AUFLEXE = (b, h) => `cmd /c for %d in (D E F G H I J K) do if exist %d:\\aufl.exe start %d:\\aufl.exe ${b} ${h}`;
+const AUFLEXE = was => `cmd /c for %d in (D E F G H I J K) do if exist %d:\\aufl.exe start %d:\\aufl.exe ${was}`;
 const AUFLOESUNGEN = [[2560, 1600], [2560, 1440], [1920, 1200], [1920, 1080], [1680, 1050], [1600, 1200], [1600, 900], [1440, 900], [1280, 1024], [1280, 800], [1024, 768], [800, 600]];
+/* So gross soll XP sein, damit es w x h (Punkte der Seite) fuellt. zoom 125: alles ein Viertel groesser, XP bekommt entsprechend weniger Platz */
+const xpziel = (m, w, h, zoom = m.c.schirm?.zoom || 100) => {
+	const [b, q] = schirmgroesse(m, w, h), f = Math.max(100 / zoom, 640 / b, 480 / q);        /* kleiner als 640 x 480 kann XP nicht: dann lieber etwas verkleinert als mit Rand */
+	return [Math.floor(b * f / 8) * 8, Math.floor(q * f)];
+};
+/* Die Groessen fuer das BIOS: dieses Fenster, das Vollbild und die letzten Fenster, je in jeder Vergroesserung, die infrage kommt */
+function xpmodi(m, w, h) {
+	const z = m.c.schirm?.zoom || 100, l = [xpziel(m, w, h), xpziel(m, screen.width, screen.height), ...(m.c.schirm?.zuletzt || []), ...[100, 125, 150].filter(x => x !== z).map(x => xpziel(m, w, h, x))];
+	return l.filter((a, i) => l.findIndex(b => b[0] === a[0] && b[1] === a[1]) === i).slice(0, 12);
+}
+const xpgenau = (r, [b, h]) => Math.abs(r._fbWidth - b) < 9 && Math.abs(r._fbHeight - h) < 3;
+async function xpfolge(m, w, h, mal = 0) {
+	const r = m.rfb, c = m.c, ziel = r && xpziel(m, w, h), nr = m.xpnr = (m.xpnr || 0) + 1;
+	if (!r || !c.schirm?.folgt || xpgenau(r, ziel)) return;
+	const war = r._fbWidth + "x" + r._fbHeight, wunsch = ziel.join("x");
+	if (m.xpstand === wunsch + "=" + war) return;                                  /* darauf hat es schon die beste gewaehlt */
+	await turbo.ziffern(r, turbo.pruefziffern(...ziel));
+	await new Promise(ok => setTimeout(ok, 3500));
+	if (nr !== m.xpnr || m.rfb !== r) return;
+	if (r._fbWidth + "x" + r._fbHeight !== war || mal > 3) {
+		m.xpstand = wunsch + "=" + r._fbWidth + "x" + r._fbHeight;
+		const l = [ziel, ...(c.schirm.zuletzt || []).filter(a => a.join("x") !== wunsch)].slice(0, 6);
+		c.schirm = { ...c.schirm, zuletzt: l };
+		return keep(c);
+	}
+	setTimeout(() => nr === m.xpnr && m.rfb === r && xpfolge(m, w, h, mal + 1), 20000);   /* Windows faehrt vielleicht noch hoch */
+}
 function aufloesung(m) {
 	const c = m.c, dpr = window.devicePixelRatio || 1, sb = Math.round(screen.width * dpr), sh = Math.round(screen.height * dpr);
-	const passt = AUFLOESUNGEN.filter(([b, h]) => b <= sb && h <= sh), beste = passt.find(([b, h]) => b === sb && h === sh) || passt[0] || AUFLOESUNGEN.at(-1);
-	const wahl = Object.assign(document.createElement("select"), { ariaLabel: T("Auflösung") }), kb = Object.assign(document.createElement("select"), { ariaLabel: T("Tastatur in der VM") });
-	for (const a of AUFLOESUNGEN) wahl.append(Object.assign(document.createElement("option"), { value: a.join("x"), selected: a === beste, textContent: a.join(" × ") + (a[0] === sb && a[1] === sh ? T(" (dein Bildschirm)") : a === beste ? T(" (die größte für deinen Bildschirm)") : a[0] > sb || a[1] > sh ? T(" (größer als dein Bildschirm)") : "") }));
-	for (const [v, t] of [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]]) kb.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: v === vmtasten(c) }));
+	const liste = (name, werte, jetzt) => { const l = Object.assign(document.createElement("select"), { ariaLabel: name }); for (const [v, t] of werte) l.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: String(v) === String(jetzt) })); return l; };
+	const wahl = liste(T("Auflösung"), [["folgt", T("dem Fenster folgen (füllt es ganz)")], ...AUFLOESUNGEN.map(a => [a.join("x"), a.join(" × ") + (a[0] === sb && a[1] === sh ? T(" (dein Bildschirm)") : a[0] > sb || a[1] > sh ? T(" (größer als dein Bildschirm)") : "")])], "folgt");
+	const zoom = liste(T("Vergrößerung"), [[100, "100 %"], [125, "125 %"], [150, "150 %"], [175, "175 %"], [200, "200 %"]], c.schirm?.zoom || 100);
+	const kb = liste(T("Tastatur in der VM"), [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]], vmtasten(c));
 	const los = async () => {
-		const r = m.rfb, [b, h] = wahl.value.split("x").map(Number);
+		const r = m.rfb, folgt = wahl.value === "folgt", schon = c.schirm?.folgt && folgt;
 		if (!r) return;
-		if (kb.value !== vmtasten(c)) { c.tasten = kb.value; keep(c); }
+		if (kb.value !== vmtasten(c)) c.tasten = kb.value;
+		c.schirm = { ...c.schirm, folgt, zoom: +zoom.value };
+		keep(c);
+		m.xpstand = "";
 		show(c.id);
 		if (m.home != null) view(1 << m.home);
 		focus(m.desk || win);
-		status("note", T`„${c.name}“ bekommt ${b} × ${h} …`);
+		await new Promise(ok => setTimeout(ok, 500));
+		const box = m.el.querySelector(".vnc") || m.el, ziel = folgt ? xpziel(m, box.clientWidth, box.clientHeight) : wahl.value.split("x").map(Number), war = r._fbWidth + "x" + r._fbHeight;
+		const anders = () => r._fbWidth + "x" + r._fbHeight !== war || xpgenau(r, ziel), warte = async sek => { for (let i = 0; i < sek * 4 && !anders(); i++) await new Promise(ok => setTimeout(ok, 250)); return anders(); };
+		status("note", T`„${c.name}“ wird umgestellt …`);
+		m.xpnr = (m.xpnr || 0) + 1;
+		if (schon) { await turbo.ziffern(r, turbo.pruefziffern(...ziel)); if (await warte(4)) return fertig(r, ziel); }   /* das Programm laeuft schon */
 		let da = {};
 		try {
 			const f = await fetch("term/aufl.exe");
@@ -1334,14 +1371,21 @@ function aufloesung(m) {
 		turbo.loslassen(r);
 		r.sendKey(0xFFEB, "MetaLeft", true); r.sendKey(0x72, "KeyR"); r.sendKey(0xFFEB, "MetaLeft", false);   /* Ausfuehren */
 		await new Promise(ok => setTimeout(ok, 1200));
-		await turbo.tippe(r, AUFLEXE(b, h) + "\n", kb.value, () => {}, { win: true });
-		for (let i = 0; i < 20 && !(r._fbWidth === b && r._fbHeight === h); i++) await new Promise(ok => setTimeout(ok, 500));
-		if (r._fbWidth === b && r._fbHeight === h) hinweis(T`„${c.name}“ läuft jetzt mit ${b} × ${h}. In voller Größe siehst du das mit „Als PC benutzen (Vollbild)“.`);
-		else hinweis(T`„${c.name}“ steht noch auf ${r._fbWidth} × ${r._fbHeight}. Ist Windows angemeldet und der Desktop zu sehen? Dann bitte noch einmal.`);
+		await turbo.tippe(r, AUFLEXE((folgt ? "folgen " : "") + ziel.join(" ")) + "\n", kb.value, () => {}, { win: true });
+		if (await warte(10)) return fertig(r, ziel);
+		hinweis(T`„${c.name}“ steht noch auf ${r._fbWidth} × ${r._fbHeight}. Ist Windows angemeldet und der Desktop zu sehen? Dann bitte noch einmal.`);
 	};
-	sheet(T("AUFLÖSUNG"), T`Stellt den Bildschirm von „${c.name}“ um, zum Beispiel so groß wie deinen eigenen. Windows merkt sich das. Ist das Fenster hier kleiner, wird das Bild verkleinert gezeigt.`,
-		make("div", "vmdaten", make("dl", "", make("dt", "", T("Auflösung")), make("dd", "", wahl), make("dt", "", T("Tastatur der VM")), make("dd", "", kb)),
-			make("p", "", make("small", "", T("Windows muss angemeldet sein. Die Seite legt eine CD mit einem kleinen Programm ein, öffnet „Ausführen“ und startet es.")))),
+	const fertig = (r, ziel) => {
+		m.xpstand = ziel.join("x") + "=" + r._fbWidth + "x" + r._fbHeight;
+		if (!c.schirm.folgt) return hinweis(T`„${c.name}“ läuft jetzt mit ${r._fbWidth} × ${r._fbHeight}. In voller Größe siehst du das mit „Als PC benutzen (Vollbild)“.`);
+		c.schirm = { ...c.schirm, zuletzt: [ziel, ...(c.schirm.zuletzt || []).filter(a => a.join("x") !== ziel.join("x"))].slice(0, 6) };
+		keep(c);
+		hinweis(xpgenau(r, ziel) ? T`„${c.name}“ folgt jetzt dem Fenster.` : T`„${c.name}“ folgt jetzt dem Fenster, so gut es gerade geht. Ganz ohne Rand passt es, sobald du sie einmal ausschaltest und wieder einschaltest.`);
+	};
+	wahl.onchange = () => { zoom.disabled = wahl.value !== "folgt"; };
+	sheet(T("AUFLÖSUNG"), T`Stellt den Bildschirm von „${c.name}“ ein. Am besten folgt er dem Fenster: ohne schwarze Ränder, auch im Vollbild. Ist die Schrift zu klein, nimm eine Vergrößerung.`,
+		make("div", "vmdaten", make("dl", "", make("dt", "", T("Auflösung")), make("dd", "", wahl), make("dt", "", T("Vergrößerung")), make("dd", "", zoom), make("dt", "", T("Tastatur der VM")), make("dd", "", kb)),
+			make("p", "", make("small", "", T("Windows muss angemeldet sein. Beim ersten Mal legt die Seite eine CD mit einem kleinen Programm ein, öffnet „Ausführen“ und startet es.")))),
 		button(T("Umstellen"), los), button(T("Zurück"), () => show(c.id), "leise"));
 }
 /* Bildschirm mitwachsen lassen: Mint, Ubuntu, Debian bekommen jede neue Fenstergroesse von QEMU als bevorzugte Aufloesung
@@ -3834,7 +3878,7 @@ async function startturbo(m) {
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, T("Startet …")); }
 		r = await turbo.schick("start", { id: c.id, mem: c.mem || turbo.speicher(info), cpus: c.cpus || turbo.kerne(info),
-			platte: (c.disk || 65536) >> 10, iso, diskette: c.diskette, von, profil: profil(c) === "alt64" ? "kompatibel" : profil(c), bild, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
+			platte: (c.disk || 65536) >> 10, iso, diskette: c.diskette, von, profil: profil(c) === "alt64" ? "kompatibel" : profil(c), bild, modi: xpschirm(c) ? xpmodi(m, ...platz) : undefined, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
 			hw: profil(c) === "alt64" ? { ...XPHW, ...c.hw } : c.hw || {}, loadvm: laden.get(c.id), tor: torhelfer(c) && !!c.tor, analyse: !!systems[c.os].analyse, fuer_analyse: analyseauftrag.has(c.id),
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
@@ -4729,7 +4773,7 @@ async function verbinde(m, frisch) {
 			if (einwegan(m.c) && !m.c.einweggesagt) { m.c.einweggesagt = true; keep(m.c); hinweis(T("Neu: Strg+V fügt Text vom PC in diese VM ein. Aus der VM kommt nichts auf den PC.")); } },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
-			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
+			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : xpschirm(m.c) ? { groesse: (w, h) => xpfolge(m, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
 		/* Einbahnstrasse der Zwischenablage (einwegan). Der Text selbst steht nie in einer Meldung, er kann ein Passwort sein */
 		einweg: () => einwegan(m.c) ? { kb: vmtasten(m.c), win: winvm(m.c) } : null,
 		getippt({ prozent, zahl: n, fehlt, abgebrochen, zulang, max }) {

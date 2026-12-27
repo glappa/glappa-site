@@ -517,10 +517,13 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   zuletzt in der VM kopiert (Strg+C, X, Einfg), fuegt Strg+V dort dieses ein, Strg+Umschalt+V nimmt immer den Text vom PC. Esc oder ein
   Klick bricht das Eintippen ab, hoechstens 10000 Zeichen. Die Tastatur der VM muss stimmen (steht daneben, XP mit 64 Bit: US), sonst kommen
   Sonderzeichen verdreht an. Zeichen, die sie nicht hat, gehen bei Windows ueber Alt und den Ziffernblock.
-- Auflösung von Windows XP und Server 2003 (⋮ der VM, Werkzeuge, „Auflösung …“): vorgeschlagen ist die des eigenen Bildschirms, bis
-  2560 x 1600. Der Treiber von XP kann alles, was im BIOS von `-vga std` steht, versteckt aber mehr als 1920 x 1080, weil der Monitor
-  von QEMU sich kleiner beschreibt. `term/aufl.exe` (Quelle und Bau: `tools/aufl/`) hebt das auf (PruningMode 0) und stellt um: Die
-  Seite gibt sie als CD hinein, öffnet „Ausführen“ und tippt den Aufruf. Danach stehen die Größen auch in den Eigenschaften von Anzeige.
+- Auflösung von Windows XP und Server 2003 (⋮ der VM, Werkzeuge, „Auflösung …“): vorgeschlagen ist „dem Fenster folgen“, dazu eine
+  Vergrößerung (100 bis 200 %: XP bekommt entsprechend weniger Platz, die Seite zeigt es größer). XPs eigener Treiber kann genau die
+  Größen, die im BIOS der Grafikkarte stehen. `vmturbo.py` (`vgabios`) schreibt beim Einschalten die gebrauchten hinein (`modi` von der
+  Seite: Fenster, Vollbild, die letzten Fenster) und bindet es mit `-global VGA.romfile=` ein. XP versteckt alles über 1920 x 1080, weil der
+  Monitor von QEMU sich kleiner beschreibt. `term/aufl.exe` (Quelle und Bau: `tools/aufl/`) hebt das auf (PruningMode 0) und stellt um: Die
+  Seite legt es als CD ein, öffnet „Ausführen“ und tippt den Aufruf. Danach bleibt es da und hört auf Strg+Alt+Umschalt+A bis J (Ziffern
+  gehen nicht, Strg+Alt+Ziffer schaltet in QEMU auf dessen Konsole um), so folgt XP jeder neuen Fenstergröße.
 - Eintippen wartet nach jedem Zeichen auf QEMU (`quittungen`): die PS/2-Tastatur puffert nur 16 Bytes und verwirft den Rest. Nur mit
   Pausen fehlten in 1400 Zeichen am Ende viele, sobald die Leitung stockte.
 - Ausschalten ist der Ein-Aus-Knopf (ACPI), die VM faehrt in etwa 4 s sauber herunter. Schaltet man
