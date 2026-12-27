@@ -26,6 +26,23 @@ services:
       - DAC_OVERRIDE
     restart: unless-stopped
 
+  # Bildersuche (home/bildsuche.py). Auf dem VPS steckt sie in der Glappa-App,
+  # lokal reicht ein winziger Flask mit genau diesem einen Modul.
+  bildsuche:
+    image: python:3.12-slim
+    container_name: glappa-bildsuche-local
+    volumes:
+      - ../home/bildsuche.py:/app/bildsuche.py:ro
+    working_dir: /app
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+    command: >
+      sh -c "pip install -q --root-user-action=ignore flask requests &&
+      python -c 'from flask import Flask; from bildsuche import bildsuche;
+      a = Flask(__name__); a.register_blueprint(bildsuche);
+      a.run(host=\"0.0.0.0\", port=8080, threaded=True)'"
+    restart: unless-stopped
+
   # nginx statt Apache: leichter fuer den lokalen Gebrauch, macht aber
   # exakt dieselbe Aufgabe (Style-Injection + Reverse-Proxy), siehe
   # nginx-search-local.conf.
@@ -34,6 +51,7 @@ services:
     container_name: glappa-search-proxy-local
     depends_on:
       - searxng
+      - bildsuche
     ports:
       - "127.0.0.1:8890:80"
     volumes:

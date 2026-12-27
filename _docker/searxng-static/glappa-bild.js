@@ -1,0 +1,450 @@
+/* glappa-bild.js — "Mit Bild suchen" fuer search.glappa.de (wie Google Bilder).
+ *
+ * Kamera-Knopf in der Suchleiste. Ein Bild kommt herein per
+ *   - Strg+V irgendwo auf der Seite (Screenshot aus dem Snipping Tool)
+ *   - Ziehen und Loslassen irgendwo auf der Seite
+ *   - Datei auswaehlen, "Aus Zwischenablage" oder Bildlink im Feld
+ *
+ * Ablauf: Das Bild wird HIER im Browser verkleinert und neu als JPEG
+ * gespeichert (dabei fallen Aufnahmedaten wie GPS weg), dann geht es an
+ * /api/bildsuche/suche (home/bildsuche.py). Die Treffer erscheinen auf
+ * derselben Seite. Bild und Treffer liegen im sessionStorage dieses Tabs,
+ * damit Neu laden und der Zurueck-Knopf ohne neue Suche funktionieren.
+ *
+ * Wird wie glappa-search.js per Apache/nginx vor </body> injiziert, das
+ * Aussehen steht in glappa-bild.css. Vanilla-JS, idempotent.
+ */
+(function () {
+  "use strict";
+
+  var API = "/api/bildsuche/";
+  var PARAM = "bildsuche";
+  var SPEICHER = "glappa_bild_";
+  var KANTE = 1000;          /* laengste Bildkante beim Hochladen */
+  var ERSTE_SEITEN = 8;
+
+  var root = document.documentElement;
+  var box = document.querySelector("#search .search_box");
+  var main = document.querySelector("main");
+  if (!box || !main || document.getElementById("glappa-bild-knopf")) return;
+
+  var KAMERA = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M3 8V6a3 3 0 0 1 3-3h2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2"/><circle cx="12" cy="12" r="4"/></svg>';
+  var MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function knopf(cls, text, fn) {
+    var b = el("button", cls, text);
+    b.type = "button";              /* sitzt teils im Suchformular */
+    b.addEventListener("click", fn);
+    return b;
+  }
+  function aussen(cls, href) {
+    var a = el("a", cls);
+    a.href = /^https?:\/\//i.test(href) ? href : "#";
+    a.rel = "noreferrer noopener";
+    a.target = "_blank";
+    return a;
+  }
+
+  /* ── Bild vorbereiten ────────────────────────────────────────────── */
+  function verkleinern(datei) {
+    return new Promise(function (ok, fehler) {
+      var adresse = URL.createObjectURL(datei);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(adresse);
+        var b = img.naturalWidth || 800, h = img.naturalHeight || 800;
+        var f = Math.min(1, KANTE / Math.max(b, h));
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(b * f));
+        c.height = Math.max(1, Math.round(h * f));
+        var g = c.getContext("2d");
+        g.fillStyle = "#fff";       /* durchsichtige PNGs: Weiss statt Schwarz */
+        g.fillRect(0, 0, c.width, c.height);
+        g.imageSmoothingQuality = "high";
+        g.drawImage(img, 0, 0, c.width, c.height);
+        ok(c.toDataURL("image/jpeg", 0.88));
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(adresse);
+        fehler(new Error("Dieses Bildformat kann dein Browser nicht öffnen. Nimm JPG, PNG oder WebP."));
+      };
+      img.src = adresse;
+    });
+  }
+  function alsBlob(dataUrl) {
+    var roh = atob(dataUrl.split(",")[1]);
+    var bytes = new Uint8Array(roh.length);
+    for (var i = 0; i < roh.length; i++) bytes[i] = roh.charCodeAt(i);
+    return new Blob([bytes], { type: "image/jpeg" });
+  }
+
+  /* ── Merken (nur dieser Tab, hoechstens 5 Suchen) ─────────────────── */
+  function merken(s) {
+    try {
+      var alte = Object.keys(sessionStorage).filter(function (k) { return k.indexOf(SPEICHER) === 0; }).sort();
+      while (alte.length >= 5) sessionStorage.removeItem(alte.shift());
+      sessionStorage.setItem(SPEICHER + s.id, JSON.stringify(s));
+    } catch (e) { /* voll oder gesperrt: dann eben ohne Merken */ }
+  }
+  function erinnern(id) {
+    try { return JSON.parse(sessionStorage.getItem(SPEICHER + id)); } catch (e) { return null; }
+  }
+
+  /* ── Suchen ──────────────────────────────────────────────────────── */
+  var laufend = null;               /* AbortController der aktuellen Suche */
+
+  function starten(s) {
+    s.id = Date.now().toString(36);
+    feldZu();
+    merken(s);
+    history.pushState({ glappaBild: s.id }, "", "/?" + PARAM + "=" + s.id);
+    abfragen(s);
+  }
+  function abfragen(s) {
+    if (laufend) laufend.abort();
+    var ab = laufend = new AbortController();
+    zeigen(s, "laden");
+    var anfrage = s.bild
+      ? { headers: { "Content-Type": "image/jpeg" }, body: alsBlob(s.bild) }
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: s.link }) };
+    anfrage.method = "POST";
+    anfrage.signal = ab.signal;
+    fetch(API + "suche", anfrage).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok || !d.seiten) throw new Error(d.error || "Die Bildersuche antwortet gerade nicht.");
+        return d;
+      });
+    }).then(function (d) {
+      if (ab !== laufend) return;
+      s.treffer = d;
+      merken(s);
+      zeigen(s);
+    }).catch(function (e) {
+      if (ab !== laufend || e.name === "AbortError") return;
+      zeigen(s, "fehler", e instanceof TypeError ? "Keine Verbindung zum Server." : e.message);
+    });
+  }
+  function mitDatei(datei) {
+    verkleinern(datei).then(function (bild) { starten({ bild: bild }); }, function (e) {
+      feldAuf();
+      melden(e.message);
+    });
+  }
+  function mitLink(link) {
+    link = link.trim();
+    if (!/^https?:\/\/[^\s.]+\.\S+$/i.test(link)) { melden("Das ist kein Bildlink. Er muss mit https:// anfangen."); return; }
+    starten({ link: link });
+  }
+
+  /* ── Eingabefeld unter der Suchleiste ────────────────────────────── */
+  var auf = knopf("", "", function () { if (feld.hidden) feldAuf(); else feldZu(); });
+  auf.id = "glappa-bild-knopf";
+  auf.innerHTML = KAMERA;
+  auf.title = "Mit Bild suchen (Screenshot einfach mit " + (MAC ? "⌘V" : "Strg+V") + " einfügen)";
+  auf.setAttribute("aria-label", "Mit Bild suchen");
+  auf.setAttribute("aria-expanded", "false");
+  box.insertBefore(auf, document.getElementById("send_search"));
+
+  /* Eingaben hier haben absichtlich KEIN name-Attribut: das Feld liegt im
+   * Suchformular und darf nichts an SearXNG mitschicken. */
+  var feld = el("div");
+  feld.id = "glappa-bild-feld";
+  feld.hidden = true;
+  feld.setAttribute("role", "group");
+  feld.setAttribute("aria-label", "Mit Bild suchen");
+
+  var datei = el("input");
+  datei.type = "file";
+  datei.accept = "image/*";
+  datei.hidden = true;
+  datei.addEventListener("change", function () {
+    if (datei.files[0]) mitDatei(datei.files[0]);
+    datei.value = "";
+  });
+
+  var kopf = el("div", "gb-kopf");
+  kopf.appendChild(el("strong", "", "Mit Bild suchen"));
+  var zu = knopf("gb-zu", "×", function () { feldZu(); auf.focus(); });
+  zu.setAttribute("aria-label", "Schließen");
+  kopf.appendChild(zu);
+
+  var ablage = el("div", "gb-ablage");
+  var satz = el("p", "gb-satz");
+  satz.innerHTML = MAC ? "Screenshot mit <kbd>⌘</kbd> <kbd>V</kbd> einfügen" : "Screenshot mit <kbd>Strg</kbd> <kbd>V</kbd> einfügen";
+  ablage.appendChild(satz);
+  ablage.appendChild(el("p", "gb-leise", "oder ein Bild hierher ziehen"));
+  var reihe = el("div", "gb-reihe");
+  if (navigator.clipboard && navigator.clipboard.read) {
+    reihe.appendChild(knopf("gb-knopf gb-haupt-knopf", "Aus Zwischenablage", ausZwischenablage));
+  }
+  reihe.appendChild(knopf("gb-knopf", "Datei auswählen", function () { datei.click(); }));
+  ablage.appendChild(reihe);
+
+  var linkReihe = el("div", "gb-reihe gb-link");
+  var linkFeld = el("input");
+  linkFeld.type = "url";
+  linkFeld.placeholder = "Bildlink einfügen";
+  linkFeld.setAttribute("aria-label", "Bildlink");
+  linkFeld.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Enter") return;
+    ev.preventDefault();            /* sonst schickt Enter die Textsuche ab */
+    mitLink(linkFeld.value);
+  });
+  linkReihe.appendChild(linkFeld);
+  linkReihe.appendChild(knopf("gb-knopf", "Suchen", function () { mitLink(linkFeld.value); }));
+
+  var meldung = el("p", "gb-meldung");
+  meldung.setAttribute("role", "alert");
+  function melden(t) { meldung.textContent = t || ""; }
+
+  [kopf, ablage, linkReihe, meldung,
+   el("p", "gb-leise", "Zum Suchen geht das Bild verkleinert an Yandex. Glappa speichert es nicht."),
+   datei].forEach(function (x) { feld.appendChild(x); });
+  box.appendChild(feld);
+
+  function feldAuf() {
+    melden("");
+    feld.hidden = false;
+    root.classList.add("glappa-bild-feld-auf");
+    auf.setAttribute("aria-expanded", "true");
+    /* Fokus aus dem Textfeld nehmen: schliesst die Vorschlagsliste. */
+    var erster = reihe.querySelector("button");
+    if (erster) erster.focus({ preventScroll: true });
+  }
+  function feldZu() {
+    feld.hidden = true;
+    root.classList.remove("glappa-bild-feld-auf");
+    auf.setAttribute("aria-expanded", "false");
+    linkFeld.value = "";
+  }
+  document.addEventListener("pointerdown", function (ev) {
+    if (!feld.hidden && !feld.contains(ev.target) && !auf.contains(ev.target)) feldZu();
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !feld.hidden) { feldZu(); auf.focus(); }
+  });
+
+  function ausZwischenablage() {
+    navigator.clipboard.read().then(function (dinge) {
+      for (var i = 0; i < dinge.length; i++) {
+        var typ = dinge[i].types.filter(function (t) { return /^image\//.test(t); })[0];
+        if (typ) return dinge[i].getType(typ).then(mitDatei);
+      }
+      melden("In der Zwischenablage ist kein Bild.");
+    }).catch(function () {
+      melden("Der Browser gibt die Zwischenablage nicht frei. Drück stattdessen " + (MAC ? "⌘V." : "Strg+V."));
+    });
+  }
+
+  /* ── Einfuegen und Ziehen, ueberall auf der Seite ─────────────────── */
+  function erstesBild(liste) {
+    for (var i = 0; liste && i < liste.length; i++) {
+      if (/^image\//.test(liste[i].type)) return liste[i];
+    }
+    return null;
+  }
+  document.addEventListener("paste", function (ev) {
+    var d = ev.clipboardData;
+    var bild = d && erstesBild(d.files);
+    if (!bild) return;
+    /* Word & Co. legen zu kopiertem TEXT auch ein Bild davon ab. Im
+     * Textfeld ist dann der Text gemeint. */
+    if (/^(INPUT|TEXTAREA)$/.test(ev.target.tagName || "") && d.getData("text/plain")) return;
+    ev.preventDefault();
+    mitDatei(bild);
+  });
+
+  var schleier = el("div", "", "Bild hier loslassen");
+  schleier.id = "glappa-bild-schleier";
+  schleier.hidden = true;
+  document.body.appendChild(schleier);
+  function hatDatei(ev) {
+    return ev.dataTransfer && [].indexOf.call(ev.dataTransfer.types, "Files") > -1;
+  }
+  document.addEventListener("dragover", function (ev) {
+    if (!hatDatei(ev)) return;
+    ev.preventDefault();            /* sonst oeffnet der Browser die Datei */
+    ev.dataTransfer.dropEffect = "copy";
+    schleier.hidden = false;
+  });
+  document.addEventListener("dragleave", function (ev) {
+    if (!ev.relatedTarget) schleier.hidden = true;     /* Fenster verlassen */
+  });
+  document.addEventListener("drop", function (ev) {
+    schleier.hidden = true;
+    if (!hatDatei(ev)) return;
+    ev.preventDefault();
+    var bild = erstesBild(ev.dataTransfer.files);
+    if (bild) { mitDatei(bild); return; }
+    feldAuf();
+    melden("Das ist kein Bild.");
+  });
+
+  /* ── Dasselbe Bild bei Google Lens ───────────────────────────────────
+   * Per Bildlink statt Upload: einen Upload von fremder Seite verknuepft
+   * Google nicht mit dem Besucher ("Bild nicht gefunden"). Der Link zeigt
+   * auf die Fassung, die nach der Suche ohnehin bei Yandex liegt. */
+  function lensLink(s) {
+    var cbir = s.treffer && s.treffer.cbir;
+    var bild = s.link || (cbir && "https://avatars.mds.yandex.net/get-images-cbir/" + cbir + "/orig");
+    return bild ? "https://lens.google.com/uploadbyurl?url=" + encodeURIComponent(bild) : "";
+  }
+
+  /* ── Ergebnisansicht ─────────────────────────────────────────────── */
+  var ansicht = null;
+
+  function vorschau(id) { return API + "vorschau?id=" + encodeURIComponent(id); }
+  function masse(x) { return x.b && x.h ? x.b + " × " + x.h : ""; }
+
+  function bildchen(src, alt) {
+    var i = el("img");
+    i.loading = "lazy";
+    i.decoding = "async";
+    i.alt = alt || "";
+    i.addEventListener("error", function () { i.classList.add("gb-kaputt"); });
+    i.src = src;
+    return i;
+  }
+  function seitenZeile(x) {
+    var a = aussen("gb-seite", x.url);
+    var rahmen = el("span", "gb-seite-bild");
+    if (x.vorschau) rahmen.appendChild(bildchen(vorschau(x.vorschau)));
+    a.appendChild(rahmen);
+    var t = el("span", "gb-seite-text");
+    t.appendChild(el("span", "gb-domain", x.domain + (masse(x) ? " · " + masse(x) : "")));
+    t.appendChild(el("span", "gb-titel", x.titel));
+    if (x.text) t.appendChild(el("span", "gb-text", x.text));
+    a.appendChild(t);
+    return a;
+  }
+  function kachel(x) {
+    var v = Math.max(0.5, Math.min(2.4, x.b && x.h ? x.b / x.h : 1));
+    var a = aussen("gb-kachel", x.url);
+    a.style.setProperty("--v", v);
+    a.title = x.titel;
+    a.appendChild(bildchen(vorschau(x.vorschau), x.titel));
+    a.appendChild(el("span", "gb-domain", x.domain));
+    return a;
+  }
+  function abschnitt(haupt, titel) {
+    var s = el("section", "gb-abschnitt");
+    s.appendChild(el("h2", "", titel));
+    haupt.appendChild(s);
+    return s;
+  }
+
+  function trefferBauen(haupt, t) {
+    if (!t.seiten.length && !t.aehnlich.length) {
+      haupt.appendChild(el("p", "gb-status", "Zu diesem Bild gibt es keine Treffer. Versuch einen engeren Ausschnitt oder Google Lens."));
+      return;
+    }
+    if (t.begriffe.length) {
+      var chips = el("div", "gb-reihe gb-begriffe");
+      t.begriffe.forEach(function (b) {
+        var a = el("a", "gb-knopf", b);
+        a.href = "/search?q=" + encodeURIComponent(b);
+        chips.appendChild(a);
+      });
+      haupt.appendChild(chips);
+    }
+    if (t.seiten.length) {
+      var s = abschnitt(haupt, "Seiten mit diesem Bild");
+      var liste = el("div", "gb-seiten");
+      t.seiten.slice(0, ERSTE_SEITEN).forEach(function (x) { liste.appendChild(seitenZeile(x)); });
+      s.appendChild(liste);
+      var rest = t.seiten.slice(ERSTE_SEITEN);
+      if (rest.length) {
+        var mehr = knopf("gb-knopf gb-mehr", rest.length + " weitere anzeigen", function () {
+          rest.forEach(function (x) { liste.appendChild(seitenZeile(x)); });
+          mehr.remove();
+          liste.children[ERSTE_SEITEN].focus();
+        });
+        s.appendChild(mehr);
+      }
+    }
+    if (t.aehnlich.length) {
+      var ae = abschnitt(haupt, "Ähnliche Bilder");
+      var gitter = el("div", "gb-gitter");
+      t.aehnlich.forEach(function (x) { gitter.appendChild(kachel(x)); });
+      ae.appendChild(gitter);
+    }
+  }
+
+  function zeigen(s, zustand, text) {
+    schliessen();
+    root.classList.add("glappa-bild-an");
+    ansicht = el("div");
+    ansicht.id = "glappa-bild";
+
+    var links = el("aside", "gb-links");
+    var quelle = s.bild || (s.treffer && s.treffer.cbir ? API + "vorschau?cbir=" + encodeURIComponent(s.treffer.cbir) : "");
+    if (quelle) {
+      var gross = el("img", "gb-original");
+      gross.alt = "Dein Bild";
+      gross.src = quelle;
+      links.appendChild(gross);
+    } else {
+      links.appendChild(el("p", "gb-leise gb-linktext", s.link));
+    }
+    links.appendChild(knopf("gb-knopf", "Anderes Bild", function () { window.scrollTo({ top: 0, behavior: "instant" }); feldAuf(); }));
+    if (lensLink(s)) {
+      var lens = aussen("gb-knopf", lensLink(s));
+      lens.textContent = "Bei Google Lens suchen";
+      links.appendChild(lens);
+    }
+    if (s.treffer && s.treffer.groessen.length) {
+      links.appendChild(el("p", "gb-leise", "Andere Größen"));
+      var g = el("div", "gb-groessen");
+      s.treffer.groessen.forEach(function (x) {
+        var a = aussen("", x.url);
+        a.textContent = masse(x);
+        g.appendChild(a);
+      });
+      links.appendChild(g);
+    }
+    ansicht.appendChild(links);
+
+    var haupt = el("div", "gb-haupt");
+    haupt.setAttribute("aria-live", "polite");
+    if (zustand === "laden") {
+      ansicht.classList.add("gb-laedt");
+      haupt.appendChild(el("p", "gb-status", "Suche läuft …"));
+    } else if (zustand === "fehler") {
+      haupt.appendChild(el("p", "gb-status", text));
+      var wege = el("div", "gb-reihe gb-wege");
+      wege.appendChild(knopf("gb-knopf", "Nochmal versuchen", function () { abfragen(s); }));
+      var google = aussen("gb-knopf", "https://images.google.com/");
+      google.textContent = "Google Bilder öffnen";
+      wege.appendChild(google);
+      haupt.appendChild(wege);
+    } else {
+      trefferBauen(haupt, s.treffer);
+    }
+    ansicht.appendChild(haupt);
+    main.appendChild(ansicht);
+  }
+  function schliessen() {
+    if (ansicht) ansicht.remove();
+    ansicht = null;
+    root.classList.remove("glappa-bild-an");
+  }
+
+  /* Adresse -> Ansicht: beim Laden, bei Zurueck und bei Vorwaerts. */
+  function ausAdresse() {
+    var id = new URLSearchParams(location.search).get(PARAM);
+    var s = id && erinnern(id);
+    if (s && s.treffer) { if (laufend) { laufend.abort(); laufend = null; } zeigen(s); return; }
+    if (s) { abfragen(s); return; }
+    if (laufend) { laufend.abort(); laufend = null; }
+    schliessen();
+  }
+  window.addEventListener("popstate", ausAdresse);
+  if (location.search.indexOf(PARAM + "=") > -1) ausAdresse();
+})();

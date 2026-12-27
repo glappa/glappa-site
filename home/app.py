@@ -27,6 +27,12 @@ except ImportError:
     requests = None
     pinterest = None
 
+# Rueckwaerts-Bildersuche von search.glappa.de (home/bildsuche.py).
+try:
+    from bildsuche import bildsuche
+except ImportError:
+    bildsuche = None
+
 # Datei-Konverter: Pillow fuer Bilder, PyMuPDF (fitz) fuer PDF-Seiten <-> Bild.
 # Beides reine Wheels (kein apt-Paket noetig) - Audio/Video laeuft ueber das
 # ffmpeg-Binary, das schon fuer den YouTube-Downloader installiert ist.
@@ -77,6 +83,8 @@ except (OSError, PermissionError):
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 Downloader = Flask(__name__)
+if bildsuche is not None:
+    Downloader.register_blueprint(bildsuche)
 
 class _Meldungen:
     """Der neueste Stand eines Downloads. Frueher lagen die Meldungen in einer

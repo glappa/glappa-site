@@ -226,13 +226,14 @@ sudo chown -R www-data:www-data /var/www/html/.well-known
 #   glappa-clean.css  cleane Themes (Dunkel + Hell)
 #   glappa-theme.js   Design-Umschalter (localStorage) + Panel auf /preferences
 #   glappa-search.js  Dateiformat-Filter fuer die Bilder-Suche
+#   glappa-bild.js    "Mit Bild suchen" (+ glappa-bild.css)
 sudo mkdir -p /var/www/search-static
-for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js; do
+for asset in glappa-style.css glappa-clean.css glappa-theme.js glappa-search.js glappa-bild.js glappa-bild.css; do
     if [ -f "$PROJECT/searxng-static/$asset" ]; then
         sudo cp "$PROJECT/searxng-static/$asset" /var/www/search-static/
         ok "$asset nach /var/www/search-static/ deployed"
     else
-        warn "FEHLT: $PROJECT/searxng-static/$asset — Theme-Umschalter braucht alle 4 Assets"
+        warn "FEHLT: $PROJECT/searxng-static/$asset — die Suche braucht alle 6 Assets"
     fi
 done
 sudo chown -R www-data:www-data /var/www/search-static

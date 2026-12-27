@@ -1,0 +1,307 @@
+/* glappa-bild.css — Aussehen von "Mit Bild suchen" (glappa-bild.js).
+ *
+ * Gilt fuer alle drei Designs: die Farben stehen einmal als Variablen oben
+ * (Retro als Vorgabe, Dunkel/Hell uebernehmen die von SearXNG), darunter
+ * kommt nur noch Aufbau. !important steht dort, wo glappa-style.css bzw.
+ * SearXNG allgemeine Regeln fuer button/input/a mit !important setzen. */
+
+:root {
+  --gb-flaeche: #05050c;
+  --gb-feld:    #000;
+  --gb-linie:   rgba(0, 255, 255, 0.35);
+  --gb-rand:    2px solid #00ffff;
+  --gb-schein:  0 10px 28px rgba(0, 0, 0, 0.85), 0 0 14px rgba(0, 255, 255, 0.45);
+  --gb-ecke:    0;
+  --gb-text:    #dcdce4;
+  --gb-leise:   #a3a3b8;
+  --gb-akzent:  #00ffff;
+  --gb-betont:  #ffff00;
+  --gb-link:    #5cf2ff;
+  --gb-domain:  #f08cf0;
+  --gb-schrift: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+}
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) {
+  --gb-flaeche: var(--color-base-background);
+  --gb-feld:    var(--color-search-background);
+  --gb-linie:   color-mix(in srgb, var(--color-base-font) 22%, transparent);
+  --gb-rand:    1px solid var(--gb-linie);
+  --gb-schein:  0 10px 28px rgba(0, 0, 0, 0.28);
+  --gb-ecke:    10px;
+  --gb-text:    var(--color-base-font);
+  --gb-leise:   color-mix(in srgb, var(--color-base-font) 68%, transparent);
+  --gb-akzent:  var(--color-result-link-font);
+  --gb-betont:  var(--color-result-link-font);
+  --gb-link:    var(--color-result-link-font);
+  --gb-domain:  var(--color-result-url-font);
+  --gb-schrift: inherit;
+}
+
+/* ── Kamera-Knopf in der Suchleiste ────────────────────────────────── */
+.search_box { position: relative; }
+#glappa-bild-knopf {
+  flex: 0 0 auto;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: var(--gb-akzent) !important;
+  cursor: pointer;
+}
+/* Retro vergibt order (Leeren 1, Suchen 2); sonst zaehlt die Lage im HTML. */
+html[data-glappa-theme="retro"] #glappa-bild-knopf { order: 1; }
+#glappa-bild-knopf:hover,
+#glappa-bild-knopf[aria-expanded="true"] { color: var(--gb-betont) !important; }
+#glappa-bild-knopf svg { display: block; width: 24px; height: 24px; }
+html:is([data-glappa-theme="dark"], [data-glappa-theme="light"]) #glappa-bild-knopf {
+  background: var(--color-search-background) !important;
+}
+
+/* ── Feld unter der Suchleiste ─────────────────────────────────────── */
+#glappa-bild-feld {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 5001;
+  box-sizing: border-box;
+  padding: 14px 16px 12px;
+  background: var(--gb-flaeche);
+  border: var(--gb-rand);
+  border-radius: var(--gb-ecke);
+  box-shadow: var(--gb-schein);
+  color: var(--gb-text);
+  font-family: var(--gb-schrift);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-align: left;
+}
+#glappa-bild-feld[hidden], #glappa-bild-schleier[hidden] { display: none !important; }
+html.glappa-bild-feld-auf .search_box .autocomplete { display: none !important; }
+#glappa-bild-feld p { margin: 0; }
+.gb-kopf { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.gb-kopf strong { font-size: 1.05rem; }
+.gb-zu {
+  width: 32px;
+  height: 32px;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--gb-leise) !important;
+  font-size: 1.5rem !important;
+  line-height: 1;
+  cursor: pointer;
+}
+.gb-zu:hover { color: var(--gb-betont) !important; }
+.gb-ablage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 12px;
+  border: 2px dashed var(--gb-linie);
+  border-radius: var(--gb-ecke);
+  text-align: center;
+}
+.gb-satz { font-size: 1.12rem; }
+.gb-satz kbd {
+  padding: 1px 7px;
+  border: 1px solid var(--gb-linie);
+  border-radius: 4px;
+  background: var(--gb-feld);
+  color: var(--gb-betont);
+  font-family: inherit;
+  font-size: 0.95em;
+}
+.gb-leise { color: var(--gb-leise); font-size: 0.86rem; }
+.gb-reihe { display: flex; flex-wrap: wrap; gap: 8px; }
+.gb-ablage .gb-reihe { justify-content: center; margin-top: 6px; }
+.gb-link { margin: 12px 0 0; flex-wrap: nowrap; }
+#glappa-bild-feld .gb-link input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--gb-feld);
+  border: 1px solid var(--gb-linie);
+  border-radius: var(--gb-ecke);
+  color: var(--gb-text);
+  font: inherit;
+}
+#glappa-bild-feld .gb-link input:focus { outline: 2px solid var(--gb-akzent); outline-offset: 0; }
+#glappa-bild-feld .gb-meldung { color: var(--gb-betont); margin: 10px 0; }
+#glappa-bild-feld .gb-meldung:empty { margin: 5px 0; }
+
+/* Knoepfe in Feld und Ansicht */
+.gb-knopf, a.gb-knopf:visited {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 7px 14px !important;
+  background: var(--gb-feld) !important;
+  border: 1px solid var(--gb-linie) !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  color: var(--gb-text) !important;
+  font-family: var(--gb-schrift) !important;
+  font-size: 0.92rem !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  text-decoration: none !important;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gb-knopf:hover { border-color: var(--gb-betont) !important; color: var(--gb-betont) !important; background: var(--gb-feld) !important; }
+.gb-haupt-knopf { border-color: var(--gb-akzent) !important; color: var(--gb-akzent) !important; }
+
+/* ── Ziehen: ganze Seite ist Ablageflaeche ─────────────────────────── */
+#glappa-bild-schleier {
+  position: fixed;
+  inset: 14px;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--gb-flaeche) 88%, transparent);
+  border: 4px dashed var(--gb-akzent);
+  border-radius: var(--gb-ecke);
+  color: var(--gb-text);
+  font-family: var(--gb-schrift);
+  font-size: 1.8rem;
+  pointer-events: none;              /* sonst flackert dragleave */
+}
+
+/* ── Ergebnisansicht ───────────────────────────────────────────────── */
+html.glappa-bild-an #main_results #results,
+html.glappa-bild-an #main_index .index::before,
+html.glappa-bild-an #main_index .index::after { display: none !important; }
+html.glappa-bild-an #main_index { justify-content: flex-start !important; min-height: 0; margin-top: 0 !important; padding-top: 76px !important; }
+/* SearXNG macht die Startseite genau ein Fenster hoch; der Footer laege
+ * sonst mitten auf den Treffern. */
+html.glappa-bild-an body { height: auto !important; }
+html.glappa-bild-an #main_index { flex: 1 0 auto !important; }
+html.glappa-bild-an #main_index .index { margin-top: 0 !important; }
+html.glappa-bild-an #main_index .index .title { display: none !important; }
+
+#glappa-bild {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1240px;
+  margin: 30px auto 0;
+  padding: 0 16px 40px;
+  color: var(--gb-text);
+  font-family: var(--gb-schrift);
+  line-height: 1.45;
+  text-align: left;
+}
+#glappa-bild p { margin: 0; }
+.gb-links { position: sticky; top: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.gb-original {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  border: 1px solid var(--gb-linie);
+  border-radius: 8px;
+}
+.gb-links > .gb-leise { margin-top: 8px !important; }
+.gb-linktext { overflow-wrap: anywhere; }
+.gb-groessen { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.86rem; }
+.gb-groessen a, .gb-groessen a:visited { color: var(--gb-link) !important; }
+
+.gb-status { font-size: 1.1rem; }
+.gb-wege { margin-top: 14px; }
+.gb-laedt .gb-original { animation: gb-puls 0.9s ease-in-out infinite alternate; }
+@keyframes gb-puls { from { opacity: 1; } to { opacity: 0.45; } }
+
+.gb-begriffe { margin-bottom: 20px; }
+.gb-abschnitt { margin-bottom: 36px; }
+#glappa-bild .gb-abschnitt h2 {
+  margin: 0 0 12px;
+  padding: 0;
+  border: none;
+  color: var(--gb-text);
+  font-family: inherit;
+  font-size: 1.25rem;
+  font-weight: 600;
+  text-shadow: none;
+}
+.gb-seiten { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr)); gap: 6px 20px; }
+.gb-seite, .gb-seite:visited {
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 8px;
+  color: var(--gb-text) !important;
+  text-decoration: none !important;
+}
+.gb-seite:hover { background: color-mix(in srgb, var(--gb-akzent) 9%, transparent); }
+.gb-seite-bild {
+  flex: 0 0 104px;
+  height: 78px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gb-text) 9%, transparent);
+}
+.gb-seite-bild img, .gb-kachel img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gb-kaputt { visibility: hidden; }
+.gb-seite-text { display: flex; flex-direction: column; min-width: 0; }
+.gb-domain { overflow: hidden; color: var(--gb-domain); font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
+.gb-titel, .gb-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.gb-titel { color: var(--gb-link); -webkit-line-clamp: 2; line-clamp: 2; }
+.gb-seite:hover .gb-titel { text-decoration: underline; }
+.gb-text { color: var(--gb-leise); font-size: 0.84rem; -webkit-line-clamp: 1; line-clamp: 1; }
+.gb-mehr { margin-top: 12px !important; }
+
+/* Zeilen wie bei Google Bilder: jede Kachel ist so breit wie ihr Seiten-
+ * verhaeltnis (--v), die Reihenfolge der Treffer bleibt erhalten. */
+.gb-gitter { display: flex; flex-wrap: wrap; gap: 14px 10px; }
+.gb-gitter::after { content: ""; flex: 1000 1 0; }     /* letzte Zeile nicht aufblasen */
+.gb-kachel, .gb-kachel:visited {
+  flex: var(--v) 1 calc(var(--v) * 170px);
+  max-width: calc(var(--v) * 260px);
+  min-width: 0;
+  text-decoration: none !important;
+}
+.gb-kachel img {
+  height: auto;
+  aspect-ratio: var(--v);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--gb-text) 9%, transparent);
+}
+.gb-kachel:hover img { outline: 2px solid var(--gb-betont); outline-offset: 1px; }
+.gb-kachel .gb-domain { display: block; margin-top: 4px; }
+
+@media (max-width: 800px) {
+  #glappa-bild { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 18px; padding: 0 12px 32px; }
+  /* Bild links, Knoepfe daneben, damit die Treffer gleich zu sehen sind. */
+  .gb-links { position: static; display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px 14px; justify-items: start; }
+  .gb-links > * { grid-column: 2; }
+  .gb-links > .gb-original { grid-column: 1; grid-row: 1 / span 3; max-height: 130px; }
+  .gb-links > .gb-linktext { grid-column: 1 / -1; }
+  .gb-links > .gb-leise { margin-top: 0 !important; }
+  .gb-links > .gb-groessen, .gb-links > .gb-leise:has(+ .gb-groessen) { display: none; }
+  .gb-kachel, .gb-kachel:visited { flex-basis: calc(var(--v) * 120px); max-width: 100%; }
+}
+@media (max-width: 420px) {
+  #glappa-bild-knopf { width: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gb-laedt .gb-original { animation: none; opacity: 0.6; }
+}

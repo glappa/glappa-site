@@ -145,7 +145,9 @@ _docker/
 │   ├── glappa-style.css       # 90er-Retro-Theme, Default (wird injiziert)
 │   ├── glappa-clean.css       # Cleane Themes: Dunkel + Hell (wird injiziert)
 │   ├── glappa-theme.js        # Design-Umschalter (localStorage) + Panel auf /preferences
-│   └── glappa-search.js       # Dateiformat-Filter fuer Bilder-Suche
+│   ├── glappa-search.js       # Dateiformat-Filter fuer Bilder-Suche
+│   ├── glappa-bild.js         # "Mit Bild suchen" (Strg+V, Ziehen, Datei, Link)
+│   └── glappa-bild.css        # Aussehen dazu (Server-Teil: home/bildsuche.py)
 ├── run-search-local.sh              # LOKALES Testen (kein VPS/Domain/TLS)
 ├── docker-compose.search-local.yml  # searxng + nginx-Proxy nur lokal
 ├── nginx-search-local.conf          # nginx-Pendant zu apache/search.glappa.de.conf
