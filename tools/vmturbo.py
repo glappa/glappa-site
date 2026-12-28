@@ -112,7 +112,8 @@ WIN = sys.platform == 'win32'
 #    (/netz/turbo/laufwerk), Startreihenfolge als Liste, einmal von der CD starten (von), ISOs aufzaehlen und loeschen (medium)
 # 34 Schnappschuss einer laufenden VM mit verschluesselter Platte: nur die Platte. Vorher stuerzte QEMU dabei ab und die VM war weg
 # 35 Windows XP folgt dem Fenster: das BIOS der einfachen Grafikkarte bekommt beim Einschalten die Groessen, die die Seite braucht (vgabios)
-WERKZEUGE = 35
+# 36 Windows XP mit dem Mauszeiger der Seite statt dem gemalten (Zeigerdraht, tools/aufl): er folgt der Hand ohne Umweg
+WERKZEUGE = 36
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -4290,6 +4291,49 @@ class AgentDraht:
         return None
 
 
+class Zeigerdraht:
+    """Der Mauszeiger von Windows XP: aufl.exe (tools/aufl) schreibt an COM1, welcher es gerade waere, QEMU reicht das hierher (Anschluss
+    "analyse", hinter dem Pfoertner). Solange jemand zusieht (zeiger_stand), geht jede Sekunde ein Punkt hinein: nur dann versteckt es den
+    gemalten. Angenommen werden nur Zeilen mit ZEIGER, alles andere aus der VM faellt weg"""
+    def __init__(self, turbo, vm):
+        self.t, self.vm = turbo, vm
+        threading.Thread(target=self.lauf, daemon=True).start()
+
+    def lauf(self):
+        while self.t.lebt(self.vm):
+            try:
+                with self.t.anschluss(self.vm, 5400 + self.vm['n'], 5) as s:
+                    self.lesen(s)
+            except OSError:
+                pass
+            time.sleep(2)
+
+    def lesen(self, s):
+        s.settimeout(0.5)
+        rest, punkt, an = b'', 0, False                # das ? fragt nach dem jetzigen Zeiger, danach meldet XP nur, was sich aendert
+        while self.t.lebt(self.vm):
+            jetzt = time.time()
+            if jetzt - self.vm.get('zeigerblick', 0) < 4:
+                if jetzt - punkt > 1:
+                    s.sendall(b'.' if an else b'?')
+                    punkt, an = jetzt, True
+            elif an:                                  # keiner sieht mehr zu: die Zeiger von Windows zurueck
+                s.sendall(b'x')
+                an = False
+                self.t.zeiger_neu(self.vm, b'ZEIGER fort')
+            try:
+                b = s.recv(4096)
+            except socket.timeout:
+                continue
+            if not b:
+                return
+            *zeilen, rest = (rest + b).split(b'\n')
+            rest = rest[-1000:]
+            for z in zeilen:
+                if an and z.startswith(b'ZEIGER ') and len(z) < 1000:
+                    self.t.zeiger_neu(self.vm, z)
+
+
 class Turbo:
     def eigenes(self, neu=False):
         """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
@@ -4376,7 +4420,7 @@ class Turbo:
                 m = schluessel and ('', k[1], str(n), str(4400 + n))     # wie ein Treffer oben: ID, n, QMP-Port
             if m and m[1] not in self.vms and hier in z.replace('\\', '/'):
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'scheibe': 'if=none,id=post' in z and ('name=glappa.post' in z or 'opt/glappa/alt' in z), 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
-                                       'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'sig': stand_kennung(z), 'wegwerf': 'wegwerf.qcow2' in z,
+                                       'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'xpzeiger': 'chardev:xpzeiger' in z, 'sig': stand_kennung(z), 'wegwerf': 'wegwerf.qcow2' in z,
                                        'vga': 'virtio' if 'virtio-vga' in z else 'std' if ' -device VGA,' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
                                        **({'schluessel': schluessel, 'lauf': True} if k else {})}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
@@ -4579,7 +4623,7 @@ class Turbo:
         os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
         # wie der Zaehler in einer Unter-Shell und mit kurzer Pause, sonst nimmt WSL ihn gleich mit
         r = lauf(w.cmd(['sh', '-c', 'pkill -f "^python3 -c .* [g]lappa-relais $1 "; chmod 600 "$2"; ' +
-                        ('cd "$3" && rm -f vnc qmp draht post zab zauf; ' if neu else '') +
+                        ('cd "$3" && rm -f vnc qmp draht post zab zauf analyse; ' if neu else '') +
                         '(setsid python3 -c "$0" glappa-relais "$@" >/dev/null 2>&1 </dev/null &); sleep 0.3',
                         RELAIS, i, w.q(f'.{i}.relais'), w.q(f'.{i}.lauf'), *[f'{p}:{k}' for p, k in d['kanaele']]]), timeout=15)
         return d['schluessel'] if r.returncode == 0 else None
@@ -5217,16 +5261,18 @@ class Turbo:
         return {'n': k[0], 'text': k[1]} if k and k[0] > n else {'n': k[0] if k else 0}
 
     def zeiger_neu(self, vm, z):
-        """Vom Agent: ZEIGER <Form> (wie in CSS, eigen: ein Programm malt ihn selbst), KLICK <x> <y> <Breite> <Hoehe>. Wer darauf wartet
-        (zeiger_stand), erfaehrt es gleich"""
+        """Vom Agent: ZEIGER <Form> (wie in CSS, eigen: ein Programm malt ihn selbst), KLICK <x> <y> <Breite> <Hoehe>. Windows XP dazu:
+        weg (gerade ausgeblendet), fort (keiner sieht mehr zu) und hinter der Form sein Bild, <Bezugspunkt x> <y> <UND> <ODER>, 32 x 32
+        Punkte. Wer darauf wartet (zeiger_stand), erfaehrt es gleich"""
         was, *t = z.decode('ascii', 'replace').split()
         with self.zeigerneu:
             s = vm.setdefault('zeiger', {'n': 0, 'form': '', 'klicks': []})
             if was == 'ZEIGER':
                 form = t[0] if t and re.fullmatch(r'[a-z-]{3,20}', t[0]) else 'default'
-                if form == s['form']:
+                bild = t[1:] if len(t) == 5 and all(re.fullmatch(r'[0-2]?\d|3[01]', x) for x in t[1:3]) and all(re.fullmatch(r'[0-9a-f]{256}', x) for x in t[3:]) else None
+                if form == s['form'] and bild == s.get('bild'):
                     return
-                s['form'] = form
+                s['form'], s['bild'] = form, bild
             elif len(t) == 4 and all(re.fullmatch(r'-?\d{1,5}', x) for x in t):
                 s['klicks'] = s['klicks'][-19:] + [(s['n'] + 1, [int(x) for x in t])]
             else:
@@ -5242,9 +5288,13 @@ class Turbo:
                 vm = self.vms.get(i)
                 if not vm:
                     return {'n': n, 'aus': True}
+                if vm.get('xpzeiger'):              # Windows XP: solange hier jemand wartet, meldet es seinen Zeiger (Zeigerdraht)
+                    vm['zeigerblick'] = time.time()
+                    if 'zeigerdraht' not in vm:
+                        vm['zeigerdraht'] = Zeigerdraht(self, vm)
                 s = vm.get('zeiger')
                 if s and s['n'] != n:
-                    return {'n': s['n'], 'form': s['form'], 'klicks': [k for m, k in s['klicks'] if m > n] if n else []}
+                    return {'n': s['n'], 'form': s['form'], **({'bild': s['bild']} if s.get('bild') else {}), 'klicks': [k for m, k in s['klicks'] if m > n] if n else []}
                 if (rest := ende - time.time()) <= 0:
                     return {'n': n}
                 self.zeigerneu.wait(min(rest, 2))
@@ -6031,7 +6081,7 @@ class Turbo:
         isos = [f for f in medien if f.lower().endswith(CDS) and f not in disketten]
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
-                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')),
+                               'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')), 'xpzeiger': bool(vm.get('xpzeiger')),
                                **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i), 'wegwerf': bool(vm.get('wegwerf')), 'geladen': vm.get('geladen')} if vm.get('analyse') else {}),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
@@ -6504,6 +6554,10 @@ class Turbo:
             geraete += tpm                      # TPM 2.0 (swtpm): Windows 11 will es, BitLocker und Windows Hello legen ihre Schluessel hinein
             if win:                             # Energiesparen wie bei libvirt fuer Windows: S3/S4 machen mit durchgereichten Karten Aerger
                 geraete += ['-global', 'ICH9-LPC.disable_s3=1', '-global', 'ICH9-LPC.disable_s4=1', *(['-global', 'kvm-pit.lost_tick_policy=delay'] if w.accel == 'kvm' else [])]
+            # Windows XP (d['modi'] schickt die Seite nur dafuer): COM1 fuer den Mauszeiger (Zeigerdraht)
+            xpzeiger = bool(d.get('modi')) and vga == 'std' and not (v or weg or win or hw.get('seriell'))
+            if xpzeiger:
+                geraete += ['-chardev', f'socket,id=xpzeiger,{lauscht("analyse", 5400 + n)},server=on,wait=off', '-serial', 'chardev:xpzeiger']
             if hw.get('seriell') and not weg:
                 geraete += ['-serial', f'file:{w.q(f"{i}.seriell.log")}']
             if karte_durch:                     # eine Karte dieses PCs ganz an die VM (VFIO), mit allem in ihrer IOMMU-Gruppe (ihr Ton).
@@ -6613,7 +6667,7 @@ class Turbo:
             log = subprocess.DEVNULL if weg and not daten else open(w.p(f'{i}.log'), 'w')
             schluessel = kaefig and self.relais(i, n, [(5900 + n, 'vnc'), (4400 + n, 'qmp'), *[(port, k) for port, k in ((4300 + n, 'draht'), (4200 + n, 'post'))
                                                                                                    if f'socket,id={k},path=' in ' '.join(argv)],
-                                                       *([(5400 + n, 'analyse')] if agent and kaefig else [])])
+                                                       *([(5400 + n, 'analyse')] if (agent or xpzeiger) and kaefig else [])])
             if kaefig and not schluessel:
                 return {'fehler': 'Der Pförtner vor der VM startet nicht (python3 in WSL?).'}
             if analyse and not frisch:
@@ -6631,7 +6685,7 @@ class Turbo:
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis in MINIXP or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
-                           'analyse': bool(agent), 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
+                           'analyse': bool(agent), 'xpzeiger': xpzeiger, 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)

@@ -254,7 +254,7 @@ Die Startreihenfolge ist eine Liste mit Haken und Pfeilen (`startliste()`, `hw.b
 `bootindex`; fehlt ein Haken, startet davon nichts, `strict=on`). „Einmal von der CD starten“ gilt nur fuer einen Start (`von: "cd"`).
 Steht bei Mini-XP oder Glappa-Linux die CD vorn, startet die VM ohne `-kernel`, der haette sonst immer Vorrang.
 
-**Windows XP und Server 2003** bekommen einen alten PC (i440FX, IDE, USB 1, AC'97), auch mit 64 Bit (`c.xp`, Profil `alt64`): auf dem Q35
+**Windows XP und Server 2003** bekommen einen alten PC (i440FX, IDE, USB 1, mit 64 Bit USB 2, AC'97), auch mit 64 Bit (`c.xp`, Profil `alt64`): auf dem Q35
 bleibt das Setup der x64 Edition mit STOP 0x000000A5 stehen. Erkannt werden sie am Inhalt der CD (`WIN51…` obenauf, mit 64 Bit dazu
 `AMD64`), beim Aussuchen im Browser (`look()` in `bilder.js`) und im Hilfsprogramm (`xp_bit()`, `info.xp`), nicht nur am Namen. Eine VM,
 auf der noch nichts installiert ist, stellt sich beim Einschalten von selbst um (`xpmerken()`), eine mit Windows darauf nie. Solange nichts
@@ -524,6 +524,15 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Monitor von QEMU sich kleiner beschreibt. `term/aufl.exe` (Quelle und Bau: `tools/aufl/`) hebt das auf (PruningMode 0) und stellt um: Die
   Seite legt es als CD ein, öffnet „Ausführen“ und tippt den Aufruf. Danach bleibt es da und hört auf Strg+Alt+Umschalt+A bis J (Ziffern
   gehen nicht, Strg+Alt+Ziffer schaltet in QEMU auf dessen Konsole um), so folgt XP jeder neuen Fenstergröße.
+- Windows XP flüssiger (gemessen an XP x64, Hilfsprogramm ab 36). **Mauszeiger:** XP malt ihn ohne Grafiktreiber ins Bild, er hinkt der Hand
+  um den ganzen Weg VM, Video, Browser hinterher. `aufl.exe` (ab `AUFLFASSUNG` 2) macht ihn durchsichtig und meldet an COM1, welcher es
+  gerade wäre, mit seinem Bild. Das Hilfsprogramm liest mit (`Zeigerdraht`), die Seite zeichnet ihn selbst (`eigenermaus`, `zeigerbild`). Nur
+  solange jemand zusieht: es schickt jede Sekunde einen Punkt hinein, bleibt der aus, kommt der gemalte zurück. **USB 2:** an USB 1 meldet
+  sich das Tablet 125-mal in der Sekunde, an EHCI bis zu 1000-mal (128 gegen 242 Bilder je Sekunde beim Bewegen). **Prozessoren:** 4 bis 6
+  genügen. Jeder liest bei jedem Takt (1024 je Sekunde) zweimal die ACPI-Uhr, und jeder Blick ist ein Ausflug zu QEMU: 14 Kerne kosten im
+  Leerlauf 125 % eines Kerns. **Platte und Netz als virtio:** die Treiber `viostor` und `NetKVM` aus `2k3/amd64` der virtio-win-CD laufen
+  in XP x64. Erst einrichten (Gerät im Betrieb anstecken), dann unter Bearbeiten umstellen, sonst startet XP nicht mehr. **Schnappschüsse:**
+  nach jedem ist das erste Überschreiben langsam (12 statt 200 MB/s), also nicht unnötig viele behalten.
 - Eintippen wartet nach jedem Zeichen auf QEMU (`quittungen`): die PS/2-Tastatur puffert nur 16 Bytes und verwirft den Rest. Nur mit
   Pausen fehlten in 1400 Zeichen am Ende viele, sobald die Leitung stockte.
 - Ausschalten ist der Ein-Aus-Knopf (ACPI), die VM faehrt in etwa 4 s sauber herunter. Schaltet man

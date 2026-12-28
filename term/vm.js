@@ -212,7 +212,7 @@ const vmtasten = c => c.tasten || (!c.xp && tastatur() === "de" ? "de" : "us");
 /* XP und Server 2003, dem Namen nach. Sicher sagt es das Hilfsprogramm, das in die ISO hineinsieht (info.xp: { Datei: 32 oder 64 }) */
 const XPWIN = /windows.?xp|win.?xp|(^|[^a-z])xp([^a-z]|$)|(^|\D)2003(\D|$)/i;
 /* Was das Hilfsprogramm dem Profil "kompatibel" dafuer anders bauen soll (c.hw geht vor) */
-const XPHW = { chip: "pc", bus: "ide", usb: "uhci", soundkarte: "ac97" };
+const XPHW = { chip: "pc", bus: "ide", usb: "ehci", soundkarte: "ac97" };   /* ehci: USB 2, sonst meldet sich die Maus nur 125-mal je Sekunde */
 /* Eine VM, auf der noch nichts installiert ist und in der eine XP-CD liegt: ab jetzt der passende PC. Ist schon etwas drauf, bleibt ihre Hardware */
 function xpmerken(c, i) {
 	if (c.os !== "iso64" || c.xp || !c.iso || i.laufen?.[c.id] || i.platten?.[c.id] > 64) return;
@@ -633,7 +633,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 35;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 36;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -894,7 +894,7 @@ async function editfast(c, auf = "Allgemein") {
 	const wi = i.windows || {};                   /* was eine Windows-VM auf diesem PC bekommt (vmturbo.py windows) */
 	/* Was ohne Einstellung gilt (dasselbe wie in vmturbo.py) */
 	const STD = { chip: alt ? "pc" : "q35", bus: alt ? "ide" : kompat ? "sata" : "virtio", vga: alt || kompat ? "std" : "virtio", nic: art === "alt" ? "rtl8139" : kompat ? "e1000" : "virtio",
-		usb: alt ? "uhci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat || fenster ? "ort" : "utc", boot: "platte", firmware: fenster ? "uefi" : "bios", cache: "writeback", hz: 0, pin: "", durch: "", tpm: true };
+		usb: art === "alt" ? "uhci" : alt ? "ehci" : "xhci", maus: "tablet", soundkarte: alt ? "ac97" : "hda", uhr: kompat || fenster ? "ort" : "utc", boot: "platte", firmware: fenster ? "uefi" : "bios", cache: "writeback", hz: 0, pin: "", durch: "", tpm: true };
 	const hw = { ...STD, ton: true, ordner: false, seriell: false, mac: "", lan: true, ...(c.hw || {}) };
 	const klein = t => make("small", "", t), sep = i.wsl || /\\/.test(i.ordner) ? "\\" : "/";
 	const nachher = m ? klein(T(" gilt ab dem nächsten Einschalten")) : "";
@@ -1339,6 +1339,24 @@ async function xpfolge(m, w, h, mal = 0) {
 	}
 	setTimeout(() => nr === m.xpnr && m.rfb === r && xpfolge(m, w, h, mal + 1), 20000);   /* Windows faehrt vielleicht noch hoch */
 }
+/* Der Mauszeiger von Windows XP: aufl.exe ab Fassung 2 meldet ihn, die Seite zeichnet ihn selbst (turbo.js eigenermaus). Geht nur, wenn sie mit
+ * Hilfsprogramm 36 eingeschaltet wurde. Laeuft dort noch die alte Fassung, steht einmal da, wie man die neue bekommt */
+const AUFLFASSUNG = 2;
+function xpzeiger(m) {
+	let kann;
+	return async n => {
+		kann ??= turbo.frag().then(i => !!i?.laufen?.[m.c.id]?.xpzeiger);
+		if (!await kann) return { nie: true };
+		const z = await turbo.zeiger(m.c.id, n), s = m.c.schirm;
+		if (z.form && z.form !== "fort") { if (s?.fassung !== AUFLFASSUNG) { m.c.schirm = { ...s, fassung: AUFLFASSUNG }; keep(m.c); } }
+		else if (!n && !z.fehlt && !z.aus && s?.folgt && s.fassung !== AUFLFASSUNG && !s.gesagt) {
+			m.c.schirm = { ...s, gesagt: true };
+			keep(m.c);
+			hinweis(T("Neu: Der Mauszeiger folgt ohne Verzögerung. Einmal ⋮, Werkzeuge, „Auflösung …“, Umstellen, dann ist er da."));
+		}
+		return z;
+	};
+}
 function aufloesung(m) {
 	const c = m.c, dpr = window.devicePixelRatio || 1, sb = Math.round(screen.width * dpr), sh = Math.round(screen.height * dpr);
 	const liste = (name, werte, jetzt) => { const l = Object.assign(document.createElement("select"), { ariaLabel: name }); for (const [v, t] of werte) l.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: String(v) === String(jetzt) })); return l; };
@@ -1346,7 +1364,7 @@ function aufloesung(m) {
 	const zoom = liste(T("Vergrößerung"), [[100, "100 %"], [125, "125 %"], [150, "150 %"], [175, "175 %"], [200, "200 %"]], c.schirm?.zoom || 100);
 	const kb = liste(T("Tastatur in der VM"), [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]], vmtasten(c));
 	const los = async () => {
-		const r = m.rfb, folgt = wahl.value === "folgt", schon = c.schirm?.folgt && folgt;
+		const r = m.rfb, folgt = wahl.value === "folgt", schon = c.schirm?.folgt && folgt && c.schirm.fassung === AUFLFASSUNG;
 		if (!r) return;
 		if (kb.value !== vmtasten(c)) c.tasten = kb.value;
 		c.schirm = { ...c.schirm, folgt, zoom: +zoom.value };
@@ -4773,7 +4791,7 @@ async function verbinde(m, frisch) {
 			if (einwegan(m.c) && !m.c.einweggesagt) { m.c.einweggesagt = true; keep(m.c); hinweis(T("Neu: Strg+V fügt Text vom PC in diese VM ein. Aus der VM kommt nichts auf den PC.")); } },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
-			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : xpschirm(m.c) ? { groesse: (w, h) => xpfolge(m, w, h) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
+			groesse: (w, h) => turbo.bildgroesse(m.c.id, w, h) } : xpschirm(m.c) ? { groesse: (w, h) => xpfolge(m, w, h), xp: true, zeiger: xpzeiger(m) } : {}),   /* und ihre Aufloesung stellt Windows selbst ein, passend zum Fenster */
 		/* Einbahnstrasse der Zwischenablage (einwegan). Der Text selbst steht nie in einer Meldung, er kann ein Passwort sein */
 		einweg: () => einwegan(m.c) ? { kb: vmtasten(m.c), win: winvm(m.c) } : null,
 		getippt({ prozent, zahl: n, fehlt, abgebrochen, zulang, max }) {

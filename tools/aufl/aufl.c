@@ -5,7 +5,11 @@
  *                          Neun Stellen, A bis J fuer 0 bis 9: vier Breite, vier Hoehe, eine Pruefziffer. Mehr nimmt es
  *                          von niemandem an. Keine Ziffern: Strg+Alt+Ziffer nimmt QEMU selbst, es zeigt dann seine Konsole statt Windows
  * XP versteckt alles, was der virtuelle Monitor laut seiner Beschreibung nicht kann. PruningMode 0 ist der Haken "Modi ausblenden, die von diesem
- * Monitor nicht angezeigt werden koennen": danach stehen alle Groessen auch in den Eigenschaften von Anzeige */
+ * Monitor nicht angezeigt werden koennen": danach stehen alle Groessen auch in den Eigenschaften von Anzeige.
+ * Dazu der Mauszeiger, wie ihn die Guest-Tools von VMware oder VirtualBox zeigen: Ohne Grafiktreiber malt XP ihn ins Bild, und er hinkt der Hand
+ * hinterher. Solange die Seite zusieht (sie laesst das Hilfsprogramm jede Sekunde einen Punkt an COM1 schicken, zuerst ein ?), sind die Zeiger von Windows
+ * durchsichtig, und welcher es gerade waere, geht als Zeile an COM1: ZEIGER <Form wie in CSS> [<Bezugspunkt x> <y> <UND-Maske> <ODER-Maske>].
+ * eigen: ein Programm malt sich seinen selbst, der bleibt im Bild. weg: gerade ausgeblendet. Bleibt der Punkt aus, kommen die von Windows zurueck */
 #include <windows.h>
 #define KLASSE L"GlappaAufloesung"
 #define LAUF L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -39,10 +43,87 @@ static int stelle(int b, int h, int passt)
 	best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
 	return ChangeDisplaySettingsW(&best, CDS_TEST) || ChangeDisplaySettingsW(&best, CDS_UPDATEREGISTRY);
 }
+#pragma function(memset)
+void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }        /* ohne C-Bibliothek gebaut, der Compiler setzt es aber ein */
+#define ZEIGER 14
+static const WORD zid[ZEIGER] = { 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651 };
+static const char *const zform[ZEIGER] = { "default", "text", "wait", "crosshair", "default", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize", "move", "not-allowed", "pointer", "progress", "help" };
+static char zbild[ZEIGER][540], zsatz[600];
+static HANDLE com = INVALID_HANDLE_VALUE;
+static int zan;
+/* Unser durchsichtiger Zeiger, erkennbar an seinem Bezugspunkt (13, 11). bild: seine Form dazu holen, nur schwarzweisse mit 32 x 32 (die von XP) */
+static int zeigerart(HCURSOR h, char *bild)
+{
+	static BYTE b[256];
+	ICONINFO i;
+	BITMAP m;
+	int k, unser;
+	if (bild) *bild = 0;
+	if (!h || !GetIconInfo(h, &i)) return 0;
+	unser = i.xHotspot == 13 && i.yHotspot == 11;
+	if (bild && !i.hbmColor && GetObjectW(i.hbmMask, sizeof m, &m) && m.bmWidth == 32 && m.bmHeight == 64 && GetBitmapBits(i.hbmMask, 256, b) == 256) {
+		bild += wsprintfA(bild, " %d %d ", i.xHotspot, i.yHotspot);
+		for (k = 0; k < 256; k++) { if (k == 128) *bild++ = ' '; *bild++ = "0123456789abcdef"[b[k] >> 4], *bild++ = "0123456789abcdef"[b[k] & 15]; }
+		*bild = 0;
+	}
+	if (i.hbmMask) DeleteObject(i.hbmMask);
+	if (i.hbmColor) DeleteObject(i.hbmColor);
+	return unser;
+}
+static void zeiger_zurueck(void) { if (zan) zan = 0, SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0); }
+static void zeiger_weg(void)
+{
+	static BYTE und[128], oder[128];
+	HCURSOR h;
+	int i;
+	SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0);          /* erst die echten, falls unsere noch da sind */
+	for (i = 0; i < 128; i++) und[i] = 255;
+	for (i = 0; i < ZEIGER; i++) zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[i])), zbild[i]);
+	for (i = 0; i < ZEIGER; i++) if ((h = CreateCursor(0, 13, 11, 32, 32, und, oder)) != 0) SetSystemCursor(h, zid[i]);
+	zan = 1;
+}
+static void zeiger_takt(void)
+{
+	static DWORD punkt, gesagt, geprueft, versucht;
+	static int alt = -9, runde;
+	CURSORINFO c;
+	DWORD n, t = GetTickCount();
+	BYTE b[32];
+	int i;
+	if (com == INVALID_HANDLE_VALUE) {
+		COMMTIMEOUTS f = { MAXDWORD, 0, 0, 0, 400 };
+		DCB d;
+		if (versucht && t - versucht < 15000) return;
+		versucht = t | 1;
+		com = CreateFileW(L"COM1", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+		if (com == INVALID_HANDLE_VALUE) return;
+		for (i = 0; i < (int)sizeof d; i++) ((char *)&d)[i] = 0;
+		d.DCBlength = sizeof d, GetCommState(com, &d), d.BaudRate = 115200, d.ByteSize = 8, d.Parity = NOPARITY, d.StopBits = ONESTOPBIT, d.fBinary = 1, d.fOutxCtsFlow = d.fOutxDsrFlow = d.fOutX = d.fInX = 0;
+		SetCommState(com, &d), SetCommTimeouts(com, &f), SetupComm(com, 256, 4096);
+	}
+	if (++runde % 4 == 0 && ReadFile(com, b, 32, &n, 0) && n) {
+		punkt = b[n - 1] == '.' || b[n - 1] == '?' ? t | 1 : 0;
+		for (i = 0; i < (int)n; i++) if (b[i] == '?') alt = -9;
+	}
+	if (!punkt || t - punkt > 4000) { punkt = 0, alt = -9, zeiger_zurueck(); return; }
+	if (!zan || t - geprueft > 1000 && (geprueft = t, !zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[0])), 0))) zeiger_weg(), alt = -9;      /* anderes Design gewaehlt: Windows hat seine neu geladen */
+	c.cbSize = sizeof c;
+	if (!GetCursorInfo(&c)) return;          /* der gesicherte Desktop (Strg+Alt+Entf) */
+	if (!(c.flags & CURSOR_SHOWING)) i = -1;
+	else for (i = 0; i < ZEIGER && LoadCursorW(0, MAKEINTRESOURCEW(zid[i])) != c.hCursor; i++);
+	if (i == alt && t - gesagt < 10000) return;
+	alt = i, gesagt = t;
+	wsprintfA(zsatz, "ZEIGER %s", i < 0 ? "weg" : i < ZEIGER ? zform[i] : "eigen");
+	if (i >= 0 && i < ZEIGER) lstrcatA(zsatz, zbild[i]);
+	lstrcatA(zsatz, "\n");
+	if (!WriteFile(com, zsatz, lstrlenA(zsatz), &n, 0)) CloseHandle(com), com = INVALID_HANDLE_VALUE;
+}
 static LRESULT CALLBACK proc(HWND w, UINT n, WPARAM wp, LPARAM lp)
 {
 	static int z[9], da;
 	static DWORD zuletzt;
+	if (n == WM_TIMER) { zeiger_takt(); return 0; }
+	if (n == WM_ENDSESSION && wp) zeiger_zurueck();
 	if (n == WM_HOTKEY) {
 		if (GetTickCount() - zuletzt > 1500) da = 0;
 		zuletzt = GetTickCount(), z[da++] = (int)wp;
@@ -54,7 +135,7 @@ static LRESULT CALLBACK proc(HWND w, UINT n, WPARAM wp, LPARAM lp)
 		return 0;
 	}
 	if (n == WM_CLOSE) { DestroyWindow(w); return 0; }
-	if (n == WM_DESTROY) { PostQuitMessage(0); return 0; }
+	if (n == WM_DESTROY) { zeiger_zurueck(), PostQuitMessage(0); return 0; }
 	return DefWindowProcW(w, n, wp, lp);
 }
 static void wache_weg(void) { HWND w; int i; for (i = 0; i < 30 && (w = FindWindowW(KLASSE, 0)) != 0; i++) PostMessageW(w, WM_CLOSE, 0, 0), Sleep(100); }
@@ -68,6 +149,7 @@ static void wache(void)
 	k.lpfnWndProc = proc, k.hInstance = GetModuleHandleW(0), k.lpszClassName = KLASSE;
 	if (!RegisterClassW(&k) || !(w = CreateWindowExW(WS_EX_TOOLWINDOW, KLASSE, L"", WS_POPUP, 0, 0, 0, 0, 0, 0, k.hInstance, 0))) return;
 	for (i = 0; i < 10; i++) RegisterHotKey(w, i, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'A' + i);
+	SetTimer(w, 1, 15, 0);
 	SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 	while (GetMessageW(&n, 0, 0, 0) > 0) DispatchMessageW(&n);
 }

@@ -594,9 +594,40 @@ function ablage(box, r, on) {
  * liefe er dem eigenen hinterher). Welche Form er haette (Hand, Textmarke, Sanduhr ...), meldet der Agent, und die bekommt der eigene.
  * eigen: ein Programm malt seinen Zeiger selbst, der steht dann im Bild und unserer geht solange weg. Solange der Agent nichts meldet
  * (Windows richtet sich ein), bleibt es bei dem von Windows. Wo man drueckt, waechst ein Kreis und vergeht; klickt sich die Analyse
- * von selbst durch, kommt dort einer in der anderen Farbe */
+ * von selbst durch, kommt dort einer in der anderen Farbe.
+ * Windows XP genauso (on.xp, tools/aufl/aufl.c), nur ohne Kreise und mit dem Zeiger, wie er dort aussieht (z.bild): so gross, wie das Bild
+ * gerade gezeigt wird. weg: dort ausgeblendet. fort: es meldet nichts mehr, dann gilt wieder der im Bild */
+function zeigerbild([hx, hy, und, oder], form, f) {
+	const dpr = window.devicePixelRatio || 1, g = Math.min(4, Math.max(0.5, f * dpr)), klein = document.createElement("canvas"), gross = document.createElement("canvas");
+	klein.width = klein.height = 32;
+	gross.width = gross.height = Math.round(32 * g);
+	const bit = (s, x, y) => x >= 0 && y >= 0 && x < 32 && y < 32 && parseInt(s[y * 8 + (x >> 2)], 16) >> 3 - (x & 3) & 1;
+	const k = klein.getContext("2d"), d = k.createImageData(32, 32), kehrt = (x, y) => x >= 0 && y >= 0 && x < 32 && y < 32 && bit(und, x, y) && bit(oder, x, y);
+	for (let y = 0, i = 0; y < 32; y++) for (let x = 0; x < 32; x++, i += 4) {
+		const u = bit(und, x, y), o = bit(oder, x, y);
+		/* UND und ODER gesetzt: XP kehrt dort das Bild um (Textmarke). Das kann ein Browser nicht, also schwarz mit hellem Rand */
+		const rand = u && !o && (kehrt(x - 1, y) || kehrt(x + 1, y) || kehrt(x, y - 1) || kehrt(x, y + 1));
+		d.data[i] = d.data[i + 1] = d.data[i + 2] = rand || o && !u ? 255 : 0;
+		d.data[i + 3] = rand ? 150 : u && !o ? 0 : 255;
+	}
+	k.putImageData(d, 0, 0);
+	const c = gross.getContext("2d");
+	c.imageSmoothingEnabled = g % 1 !== 0;
+	c.drawImage(klein, 0, 0, gross.width, gross.height);
+	const url = `url("${gross.toDataURL()}")`, stelle = `${Math.round(hx * g / dpr)} ${Math.round(hy * g / dpr)}, ${form}`, fein = `image-set(${url} ${dpr}x) ${stelle}`;
+	return CSS.supports("cursor", fein) ? fein : `${url} ${stelle}`;
+}
 function eigenermaus(box, r, on) {
 	const bildschirm = box.querySelector("canvas");
+	let zuletzt = null;
+	const zeig = z => {
+		zuletzt = z;
+		box.classList.toggle("eigenermaus", z.form !== "fort");
+		const b = bildschirm.getBoundingClientRect(), form = ["eigen", "weg"].includes(z.form) ? "none" : z.form;
+		box.style.setProperty("--zeiger", z.bild && form !== "none" ? zeigerbild(z.bild, form, b.width / bildschirm.width || 1) : form);
+	};
+	const mitwachsen = new ResizeObserver(() => zuletzt?.bild && zeig(zuletzt));
+	mitwachsen.observe(bildschirm);
 	const kreis = (x, y, cls) => {
 		const k = document.createElement("span");
 		k.className = "klickkreis" + cls;
@@ -607,23 +638,20 @@ function eigenermaus(box, r, on) {
 	};
 	const mass = () => { const b = box.getBoundingClientRect(), c = bildschirm.getBoundingClientRect(), f = b.width / box.offsetWidth || 1; return { b, c, f }; };
 	const gedrueckt = e => {
-		if (e.target !== bildschirm) return;
+		if (on.xp || e.target !== bildschirm) return;
 		const { b, c, f } = mass();
 		if (e.clientX < c.left || e.clientX > c.right || e.clientY < c.top || e.clientY > c.bottom) return;
 		kreis((e.clientX - b.left) / f, (e.clientY - b.top) / f, "");
 	};
 	box.addEventListener("pointerdown", gedrueckt, true);
 	let zu = false;
-	r.addEventListener("disconnect", () => { zu = true; box.removeEventListener("pointerdown", gedrueckt, true); box.classList.remove("eigenermaus"); });
+	r.addEventListener("disconnect", () => { zu = true; mitwachsen.disconnect(); box.removeEventListener("pointerdown", gedrueckt, true); box.classList.remove("eigenermaus"); });
 	(async () => {
 		for (let n = 0; !zu;) {
 			const z = await on.zeiger(n);
-			if (zu) return;
+			if (zu || z.nie) return;
 			if (z.fehlt || z.aus) { await warte(3000); continue; }
-			if (z.form) {
-				box.classList.add("eigenermaus");
-				box.style.setProperty("--zeiger", z.form === "eigen" ? "none" : z.form);
-			}
+			if (z.form) zeig(z);
 			for (const [x, y, w, h] of z.klicks || []) {
 				const { b, c, f } = mass();
 				kreis((c.left - b.left + x / w * c.width) / f, (c.top - b.top + y / h * c.height) / f, " selbst");
@@ -869,7 +897,7 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger) fangen(box, r, RFB, qemu, on, releaseCapture); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); }
 	quittungen(r, RFB);
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
