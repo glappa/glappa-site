@@ -9,7 +9,9 @@
  * Dazu der Mauszeiger, wie ihn die Guest-Tools von VMware oder VirtualBox zeigen: Ohne Grafiktreiber malt XP ihn ins Bild, und er hinkt der Hand
  * hinterher. Solange die Seite zusieht (sie laesst das Hilfsprogramm jede Sekunde einen Punkt an COM1 schicken, zuerst ein ?), sind die Zeiger von Windows
  * durchsichtig, und welcher es gerade waere, geht als Zeile an COM1: ZEIGER <Form wie in CSS> [<Bezugspunkt x> <y> <UND-Maske> <ODER-Maske>].
- * eigen: ein Programm malt sich seinen selbst, der bleibt im Bild. weg: gerade ausgeblendet. Bleibt der Punkt aus, kommen die von Windows zurueck */
+ * eigen: ein Programm malt sich seinen selbst, der bleibt im Bild. weg: gerade ausgeblendet. Bleibt der Punkt aus, kommen die von Windows zurueck,
+ * und damit nie zwei zu sehen sind, sagt es das (fort). Farbige gehen als <Bezugspunkt x> <y> <RRGGBBAA je Punkt>, aber nur an ein Hilfsprogramm,
+ * das sie versteht (es fragt mit ! und ?) */
 #include <windows.h>
 #define KLASSE L"GlappaAufloesung"
 #define LAUF L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -44,13 +46,15 @@ static int stelle(int b, int h, int passt)
 	return ChangeDisplaySettingsW(&best, CDS_TEST) || ChangeDisplaySettingsW(&best, CDS_UPDATEREGISTRY);
 }
 #pragma function(memset)
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }        /* ohne C-Bibliothek gebaut, der Compiler setzt es aber ein */
+#pragma function(memcpy)
+void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }        /* ohne C-Bibliothek gebaut, der Compiler setzt sie aber ein */
+void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
 #define ZEIGER 14
 static const WORD zid[ZEIGER] = { 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651 };
 static const char *const zform[ZEIGER] = { "default", "text", "wait", "crosshair", "default", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize", "move", "not-allowed", "pointer", "progress", "help" };
-static char zbild[ZEIGER][540], zsatz[600];
+static char zbild[ZEIGER][540], zfarbe[ZEIGER][8 * 1024 + 20], zsatz[8 * 1024 + 60];
 static HANDLE com = INVALID_HANDLE_VALUE;
-static int zan;
+static int zan, zbunt;
 /* Unser durchsichtiger Zeiger, erkennbar an seinem Bezugspunkt (13, 11). bild: seine Form dazu holen, nur schwarzweisse mit 32 x 32 (die von XP) */
 static int zeigerart(HCURSOR h, char *bild)
 {
@@ -70,7 +74,53 @@ static int zeigerart(HCURSOR h, char *bild)
 	if (i.hbmColor) DeleteObject(i.hbmColor);
 	return unser;
 }
-static void zeiger_zurueck(void) { if (zan) zan = 0, SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0); }
+/* Farbige, bis 32 x 32, auch mit weichen Raendern: einmal auf Schwarz und einmal auf Weiss gezeichnet, der Unterschied ist die Deckung */
+static void zeigerfarbe(HCURSOR h, char *ziel)
+{
+	static BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), 32, -32, 1, 32 } };
+	static BYTE p[2][4096];
+	BYTE *q = 0;
+	ICONINFO i;
+	BITMAP m;
+	HBITMAP b;
+	HGDIOBJ alt;
+	HDC z;
+	int k, n, ok;
+	*ziel = 0;
+	if (!h || !GetIconInfo(h, &i)) return;
+	ok = i.hbmColor && GetObjectW(i.hbmColor, sizeof m, &m) && m.bmWidth <= 32 && m.bmHeight <= 32 && i.xHotspot < 32 && i.yHotspot < 32;
+	if (i.hbmMask) DeleteObject(i.hbmMask);
+	if (i.hbmColor) DeleteObject(i.hbmColor);
+	if (!ok || !(z = CreateCompatibleDC(0))) return;
+	if ((b = CreateDIBSection(z, &bi, DIB_RGB_COLORS, (void **)&q, 0, 0)) != 0) {
+		alt = SelectObject(z, b);
+		for (k = 0; k < 2; k++) {
+			for (n = 0; n < 4096; n++) q[n] = k ? 255 : 0;
+			ok = ok && DrawIconEx(z, 0, 0, h, 0, 0, 0, 0, DI_NORMAL);
+			GdiFlush();
+			for (n = 0; n < 4096; n++) p[k][n] = q[n];
+		}
+		if (ok) {
+			ziel += wsprintfA(ziel, " %d %d ", i.xHotspot, i.yHotspot);
+			for (n = 0; n < 4096; n += 4) {
+				int a = 255 - (p[1][n + 1] - p[0][n + 1]), c, w;
+				if (a < 0) a = 0;
+				if (a > 255) a = 255;
+				for (k = 2; k >= -1; k--) {
+					if (k < 0) c = a;
+					else c = a ? p[0][n + k] * 255 / a : 0;
+					if (c > 255) c = 255;
+					for (w = 4; w >= 0; w -= 4) *ziel++ = "0123456789abcdef"[c >> w & 15];
+				}
+			}
+			*ziel = 0;
+		}
+		SelectObject(z, alt), DeleteObject(b);
+	}
+	DeleteDC(z);
+}
+static void sagen(void) { DWORD n; if (com != INVALID_HANDLE_VALUE && !WriteFile(com, zsatz, lstrlenA(zsatz), &n, 0)) CloseHandle(com), com = INVALID_HANDLE_VALUE; }
+static void zeiger_zurueck(void) { if (zan) zan = 0, SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0), lstrcpyA(zsatz, "ZEIGER fort\n"), sagen(); }
 static void zeiger_weg(void)
 {
 	static BYTE und[128], oder[128];
@@ -78,14 +128,15 @@ static void zeiger_weg(void)
 	int i;
 	SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0);          /* erst die echten, falls unsere noch da sind */
 	for (i = 0; i < 128; i++) und[i] = 255;
-	for (i = 0; i < ZEIGER; i++) zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[i])), zbild[i]);
+	for (i = 0; i < ZEIGER; i++) zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[i])), zbild[i]), zeigerfarbe(LoadCursorW(0, MAKEINTRESOURCEW(zid[i])), zfarbe[i]);
 	for (i = 0; i < ZEIGER; i++) if ((h = CreateCursor(0, 13, 11, 32, 32, und, oder)) != 0) SetSystemCursor(h, zid[i]);
 	zan = 1;
 }
 static void zeiger_takt(void)
 {
-	static DWORD punkt, gesagt, geprueft, versucht;
-	static int alt = -9, runde;
+	static DWORD punkt, gesagt, geprueft, versucht, frist = 20000;
+	static int alt = -9, runde, unser;
+	static HCURSOR vorher;
 	CURSORINFO c;
 	DWORD n, t = GetTickCount();
 	BYTE b[32];
@@ -102,21 +153,26 @@ static void zeiger_takt(void)
 		SetCommState(com, &d), SetCommTimeouts(com, &f), SetupComm(com, 256, 4096);
 	}
 	if (++runde % 4 == 0 && ReadFile(com, b, 32, &n, 0) && n) {
+		/* Die serielle Schnittstelle von XP gibt erst weiter, wenn 14 Zeichen da sind. Das Hilfsprogramm schickt darum ab Fassung 37 jede Sekunde 16.
+		   Von einem aelteren kommt nur eins: dann so lange warten, bis 14 beisammen sein muessen, sonst kaeme der gemalte zwischendurch zurueck */
+		if (punkt && t - punkt > 300) frist = t - punkt < 3000 ? 4000 : 20000;
 		punkt = b[n - 1] == '.' || b[n - 1] == '?' ? t | 1 : 0;
-		for (i = 0; i < (int)n; i++) if (b[i] == '?') alt = -9;
+		for (i = 0; i < (int)n; i++) if (b[i] == '?') alt = -9; else if (b[i] == '!') zbunt = 1, alt = -9;
 	}
-	if (!punkt || t - punkt > 4000) { punkt = 0, alt = -9, zeiger_zurueck(); return; }
-	if (!zan || t - geprueft > 1000 && (geprueft = t, !zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[0])), 0))) zeiger_weg(), alt = -9;      /* anderes Design gewaehlt: Windows hat seine neu geladen */
+	if (!punkt || t - punkt > frist) { punkt = 0, alt = -9, zeiger_zurueck(); return; }
+	if (!zan || t - geprueft > 1000 && (geprueft = t, vorher = 0, !zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[0])), 0))) zeiger_weg(), alt = -9, vorher = 0;      /* anderes Design gewaehlt: Windows hat seine neu geladen */
 	c.cbSize = sizeof c;
 	if (!GetCursorInfo(&c)) return;          /* der gesicherte Desktop (Strg+Alt+Entf) */
 	if (!(c.flags & CURSOR_SHOWING)) i = -1;
 	else for (i = 0; i < ZEIGER && LoadCursorW(0, MAKEINTRESOURCEW(zid[i])) != c.hCursor; i++);
+	/* bewegte Zeiger (.ani) laesst XP so nicht ersetzen: was es noch selbst malt, zeigt die Seite nicht auch noch */
+	if (c.hCursor != vorher) vorher = c.hCursor, unser = zeigerart(c.hCursor, 0);
+	if (i >= 0 && !unser) i = ZEIGER;
 	if (i == alt && t - gesagt < 10000) return;
 	alt = i, gesagt = t;
 	wsprintfA(zsatz, "ZEIGER %s", i < 0 ? "weg" : i < ZEIGER ? zform[i] : "eigen");
-	if (i >= 0 && i < ZEIGER) lstrcatA(zsatz, zbild[i]);
-	lstrcatA(zsatz, "\n");
-	if (!WriteFile(com, zsatz, lstrlenA(zsatz), &n, 0)) CloseHandle(com), com = INVALID_HANDLE_VALUE;
+	if (i >= 0 && i < ZEIGER) lstrcatA(zsatz, zbunt && zfarbe[i][0] ? zfarbe[i] : zbild[i]);
+	lstrcatA(zsatz, "\n"), sagen();
 }
 static LRESULT CALLBACK proc(HWND w, UINT n, WPARAM wp, LPARAM lp)
 {

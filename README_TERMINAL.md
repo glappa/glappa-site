@@ -527,12 +527,20 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
 - Windows XP flüssiger (gemessen an XP x64, Hilfsprogramm ab 36). **Mauszeiger:** XP malt ihn ohne Grafiktreiber ins Bild, er hinkt der Hand
   um den ganzen Weg VM, Video, Browser hinterher. `aufl.exe` (ab `AUFLFASSUNG` 2) macht ihn durchsichtig und meldet an COM1, welcher es
   gerade wäre, mit seinem Bild. Das Hilfsprogramm liest mit (`Zeigerdraht`), die Seite zeichnet ihn selbst (`eigenermaus`, `zeigerbild`). Nur
-  solange jemand zusieht: es schickt jede Sekunde einen Punkt hinein, bleibt der aus, kommt der gemalte zurück. **Maustaste 4 und 5:** VNC kennt sie nicht, die VM bekommt dafür die Tasten „Zurück“ und „Vor“ (`BrowserBack`, `BrowserForward`). **USB 2:** an USB 1 meldet
+  solange jemand zusieht: es schickt jede Sekunde ein paar Zeichen hinein, bleiben die aus, kommt der gemalte zurück. Es müssen 16 sein: XP reicht von COM1 erst weiter,
+  wenn 14 da sind. Mit einem je Sekunde (bis Fassung 36) kam zwischendurch der gemalte dazu, und man sah zwei. Farbige Zeiger (bis 32 x 32) kommen als
+  RRGGBBAA mit. Bewegte (`.ani`) lässt XP nicht ersetzen, die malt es weiter selbst. **Maustaste 4 und 5:** VNC kennt sie nicht, die VM bekommt dafür die Tasten „Zurück“ und „Vor“ (`BrowserBack`, `BrowserForward`). **USB 2:** an USB 1 meldet
   sich das Tablet 125-mal in der Sekunde, an EHCI bis zu 1000-mal (128 gegen 242 Bilder je Sekunde beim Bewegen). **Prozessoren:** 4 bis 6
   genügen. Jeder liest bei jedem Takt (1024 je Sekunde) zweimal die ACPI-Uhr, und jeder Blick ist ein Ausflug zu QEMU: 14 Kerne kosten im
   Leerlauf 125 % eines Kerns. **Platte und Netz als virtio:** die Treiber `viostor` und `NetKVM` aus `2k3/amd64` der virtio-win-CD laufen
   in XP x64. Erst einrichten (Gerät im Betrieb anstecken), dann unter Bearbeiten umstellen, sonst startet XP nicht mehr. **Schnappschüsse:**
   nach jedem ist das erste Überschreiben langsam (12 statt 200 MB/s), also nicht unnötig viele behalten.
+- 240 Bilder je Sekunde bis in den Browser (gemessen mit einem Bootsektor, der 240-mal je Sekunde malt, Firefox 162 an einem Monitor mit 240 Hz):
+  QEMU liefert bis zu 500, an der Seite kamen 130 an. Drei Bremsen, alle in `turbo.js` gelöst: **Maus:** noVNC meldet sie höchstens alle 17 ms,
+  von 240 Bewegungen kamen 57 an (jetzt alle). **Kleine Änderungen:** QEMU packte sie, noVNC wartete auf jedes Teilbild; auf demselben PC kommen
+  sie jetzt ungepackt (`rohe`, nur wenn der Browser auch das Video kann): 149 bis 232 Bilder statt 130 bis 159. **Video:** nach drei wartenden
+  Bildern war Schluss, und aufgehobene Bestellungen gingen verloren (134 Bilder); jetzt zählt, wie lange das älteste wartet (194 bis 225,
+  Chrome 239). Die Werte schwanken bei gleicher Messung: vermutlich je nachdem, wie der Takt der VM zu dem des Monitors liegt.
 - Eintippen wartet nach jedem Zeichen auf QEMU (`quittungen`): die PS/2-Tastatur puffert nur 16 Bytes und verwirft den Rest. Nur mit
   Pausen fehlten in 1400 Zeichen am Ende viele, sobald die Leitung stockte.
 - Ausschalten ist der Ein-Aus-Knopf (ACPI), die VM faehrt in etwa 4 s sauber herunter. Schaltet man

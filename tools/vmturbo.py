@@ -113,7 +113,9 @@ WIN = sys.platform == 'win32'
 # 34 Schnappschuss einer laufenden VM mit verschluesselter Platte: nur die Platte. Vorher stuerzte QEMU dabei ab und die VM war weg
 # 35 Windows XP folgt dem Fenster: das BIOS der einfachen Grafikkarte bekommt beim Einschalten die Groessen, die die Seite braucht (vgabios)
 # 36 Windows XP mit dem Mauszeiger der Seite statt dem gemalten (Zeigerdraht, tools/aufl): er folgt der Hand ohne Umweg
-WERKZEUGE = 36
+# 37 Windows XP: nie mehr zwei Mauszeiger. XP reicht von COM1 erst weiter, wenn 14 Zeichen da sind, einer je Sekunde kam also nur alle 14 s
+#    an, und dazwischen malte es seinen wieder. Farbige Zeiger bekommt die Seite jetzt auch mit ihrem Bild
+WERKZEUGE = 37
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -4294,7 +4296,8 @@ class AgentDraht:
 class Zeigerdraht:
     """Der Mauszeiger von Windows XP: aufl.exe (tools/aufl) schreibt an COM1, welcher es gerade waere, QEMU reicht das hierher (Anschluss
     "analyse", hinter dem Pfoertner). Solange jemand zusieht (zeiger_stand), geht jede Sekunde ein Punkt hinein: nur dann versteckt es den
-    gemalten. Angenommen werden nur Zeilen mit ZEIGER, alles andere aus der VM faellt weg"""
+    gemalten. Es sind immer 16 Zeichen: XP meldet dem Programm erst welche, wenn 14 da sind. ! heisst: auch farbige mit Bild. Angenommen
+    werden nur Zeilen mit ZEIGER, alles andere aus der VM faellt weg"""
     def __init__(self, turbo, vm):
         self.t, self.vm = turbo, vm
         threading.Thread(target=self.lauf, daemon=True).start()
@@ -4315,10 +4318,10 @@ class Zeigerdraht:
             jetzt = time.time()
             if jetzt - self.vm.get('zeigerblick', 0) < 4:
                 if jetzt - punkt > 1:
-                    s.sendall(b'.' if an else b'?')
+                    s.sendall(b'.' * 16 if an else b'!?' + b'.' * 14)
                     punkt, an = jetzt, True
             elif an:                                  # keiner sieht mehr zu: die Zeiger von Windows zurueck
-                s.sendall(b'x')
+                s.sendall(b'x' * 16)
                 an = False
                 self.t.zeiger_neu(self.vm, b'ZEIGER fort')
             try:
@@ -4328,9 +4331,9 @@ class Zeigerdraht:
             if not b:
                 return
             *zeilen, rest = (rest + b).split(b'\n')
-            rest = rest[-1000:]
+            rest = rest[-9000:]
             for z in zeilen:
-                if an and z.startswith(b'ZEIGER ') and len(z) < 1000:
+                if an and z.startswith(b'ZEIGER ') and len(z) < 9000:
                     self.t.zeiger_neu(self.vm, z)
 
 
@@ -5263,13 +5266,14 @@ class Turbo:
     def zeiger_neu(self, vm, z):
         """Vom Agent: ZEIGER <Form> (wie in CSS, eigen: ein Programm malt ihn selbst), KLICK <x> <y> <Breite> <Hoehe>. Windows XP dazu:
         weg (gerade ausgeblendet), fort (keiner sieht mehr zu) und hinter der Form sein Bild, <Bezugspunkt x> <y> <UND> <ODER>, 32 x 32
-        Punkte. Wer darauf wartet (zeiger_stand), erfaehrt es gleich"""
+        Punkte, bei farbigen <Bezugspunkt x> <y> <RRGGBBAA je Punkt>. Wer darauf wartet (zeiger_stand), erfaehrt es gleich"""
         was, *t = z.decode('ascii', 'replace').split()
         with self.zeigerneu:
             s = vm.setdefault('zeiger', {'n': 0, 'form': '', 'klicks': []})
             if was == 'ZEIGER':
                 form = t[0] if t and re.fullmatch(r'[a-z-]{3,20}', t[0]) else 'default'
-                bild = t[1:] if len(t) == 5 and all(re.fullmatch(r'[0-2]?\d|3[01]', x) for x in t[1:3]) and all(re.fullmatch(r'[0-9a-f]{256}', x) for x in t[3:]) else None
+                bild = t[1:] if len(t) in (4, 5) and all(re.fullmatch(r'[0-2]?\d|3[01]', x) for x in t[1:3]) and \
+                    all(re.fullmatch(r'[0-9a-f]{256}' if len(t) == 5 else r'[0-9a-f]{8192}', x) for x in t[3:]) else None
                 if form == s['form'] and bild == s.get('bild'):
                     return
                 s['form'], s['bild'] = form, bild

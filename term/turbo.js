@@ -334,6 +334,7 @@ function zlib(daten) {
 	out.push(b >> 8, b & 255, a >> 8, a & 255);
 	return out;
 }
+const rohe = new WeakSet();                /* QEMU laeuft auf demselben PC wie der Browser, siehe schirm() */
 const qemus = new WeakSet();              /* nur fuer diese Verbindungen: die Server-VM hat kein QEMU, dort stimmt es so, wie noVNC es macht */
 function richte(RFB) {
 	const m = RFB.messages, alt = m.extendedClipboardProvide;
@@ -347,9 +348,9 @@ function richte(RFB) {
 	};
 	m.extendedClipboardProvide.qemu = true;
 	const kann = m.clientEncodings;
-	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...encs, QEMUTON, ZEIGERART, ...(filme.get(sock)?.geht ? [VIDEO] : [])] : encs);
+	m.clientEncodings = (sock, encs) => kann(sock, qemus.has(sock) ? [...(rohe.has(sock) && filme.get(sock)?.geht ? [0] : []), ...encs, QEMUTON, ZEIGERART, ...(filme.get(sock)?.geht ? [VIDEO] : [])] : encs);
 	const naechstes = m.fbUpdateRequest;
-	m.fbUpdateRequest = (sock, nur, ...a) => { const f = filme.get(sock); if (nur && f?.voll()) f.gestaut = () => naechstes(sock, nur, ...a); else naechstes(sock, nur, ...a); };
+	m.fbUpdateRequest = (sock, nur, ...a) => { const f = filme.get(sock); if (nur && f?.voll()) f.gestaut.push(() => naechstes(sock, nur, ...a)); else naechstes(sock, nur, ...a); };
 }
 /* Video: bewegt sich viel, schickt unser QEMU (_docker/glappa-qemu) das ganze Bild als H.264, statt jedes einzeln und
  * verlustfrei. Das entschluesselt die Grafikkarte (WebCodecs), es kommt auf eine eigene Flaeche genau ueber der von
@@ -358,23 +359,26 @@ function richte(RFB) {
  * nach dem Umstellen der Groesse kommen neue). Bis 2026-12 ging er jedes Mal zu, das zweite Video scheiterte dann, und bis zum
  * Neuladen der Seite kam alles nur noch als einzelne Bilder: halb so viele und ungleichmaessig.
  * Entschluesselt und gezeichnet wird in einem eigenen Faden (video.js), die Seite bleibt dabei frei.
- * voll(): er kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. */
+ * voll(): er kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. Ein paar sind immer unterwegs, auch wenn er
+ * schnell genug ist: bei 240 Bildern je Sekunde und 15 ms je Bild vier. Es zaehlt darum, wie lange das aelteste schon wartet. Bis 2026-12 war bei
+ * dreien Schluss, und von mehreren aufgehobenen Bestellungen blieb nur eine: es kamen 134 statt gut 200 Bilder an. */
 const VIDEO = 50, filme = new WeakMap();
 let h264 = null;
 const kannvideo = () => localStorage.glappaVideo === "0" || !HTMLCanvasElement.prototype.transferControlToOffscreen ? Promise.resolve(false) : h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
 function videoweg(r, RFB, geht, nochmal) {
-	const f = { geht, bilder: 0, voll: () => f.geht && offen > 2 };
+	const f = { geht, bilder: 0, gestaut: [], voll: () => f.geht && offen > 2 && (offen > 8 || performance.now() - seit[0] > 30) };
 	filme.set(r._sock, f);
 	if (!geht) return;
 	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
 	const faden = new Worker(new URL("./video.js", import.meta.url)), ganz = flaeche.transferControlToOffscreen();
 	let lauf = 0, offen = 0, fw = 0, fh = 0, zeigen = false;      /* offen: so viele Bilder sind noch nicht gezeichnet */
+	const seit = [];                                              /* und seit wann jedes davon wartet */
 	faden.postMessage({ flaeche: ganz }, [ganz]);
-	const weiter = () => { const g = f.gestaut; if (g && !f.voll()) { f.gestaut = null; g(); } };
+	const weiter = () => { while (f.gestaut.length && !f.voll()) f.gestaut.shift()(); };
 	const weg = () => { if (!flaeche.hidden) { flaeche.hidden = true; faden.postMessage({ leer: 1 }); } };
 	const aus = () => { weg(); weiter(); };
 	/* Klappt es hier doch nicht, ohne Video weiter */
-	const kaputt = e => { if (!f.geht) return; console.warn("Video:", e); f.geht = false; offen = 0; aus(); r._sendEncodings(); RFB.messages.fbUpdateRequest(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); };
+	const kaputt = e => { if (!f.geht) return; console.warn("Video:", e); f.geht = false; seit.length = offen = 0; aus(); r._sendEncodings(); RFB.messages.fbUpdateRequest(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); };
 	/* genau ueber das Bild von noVNC (das liegt mittig, wenn die Form nicht passt) */
 	const unten = r._canvas;
 	f.lege = () => Object.assign(flaeche.style, { left: unten.offsetLeft + "px", top: unten.offsetTop + "px", width: unten.offsetWidth + "px", height: unten.offsetHeight + "px", clipPath: unten.style.clipPath });
@@ -387,8 +391,9 @@ function videoweg(r, RFB, geht, nochmal) {
 		if (!f.geht) return;
 		if (e.fehler) return kaputt(e.fehler);
 		/* Dem naechsten Video fehlt der Anfang, den gibt es nur mit einer neuen Verbindung: gleich, solange niemand hinsieht */
-		if (e.verloren) { offen = 0; aus(); return nochmal(); }
+		if (e.verloren) { seit.length = offen = 0; aus(); return nochmal(); }
 		offen = Math.max(0, offen - 1);
+		seit.shift();
 		f.bilder++;
 		if (flaeche.hidden && zeigen && unten.width === fw && unten.height === fh) { flaeche.hidden = false; f.lege(); }
 		weiter();
@@ -404,6 +409,7 @@ function videoweg(r, RFB, geht, nochmal) {
 			if (!f.geht) return true;
 			if (neu) { lauf++; fw = unten.width; fh = unten.height; zeigen = true; }
 			offen++;
+			seit.push(performance.now());
 			faden.postMessage({ b, neu, vw: this._FBU.width, vh: this._FBU.height, fw, fh }, [b.buffer]);
 			return true;
 		}
@@ -597,13 +603,14 @@ function ablage(box, r, on) {
  * von selbst durch, kommt dort einer in der anderen Farbe.
  * Windows XP genauso (on.xp, tools/aufl/aufl.c), nur ohne Kreise und mit dem Zeiger, wie er dort aussieht (z.bild): so gross, wie das Bild
  * gerade gezeigt wird. weg: dort ausgeblendet. fort: es meldet nichts mehr, dann gilt wieder der im Bild */
-function zeigerbild([hx, hy, und, oder], form, f) {
+function zeigerbild([hx, hy, und, oder], form, f) {   /* ohne oder: ein farbiger, und ist dann RRGGBBAA je Punkt */
 	const dpr = window.devicePixelRatio || 1, g = Math.min(4, Math.max(0.5, f * dpr)), klein = document.createElement("canvas"), gross = document.createElement("canvas");
 	klein.width = klein.height = 32;
 	gross.width = gross.height = Math.round(32 * g);
 	const bit = (s, x, y) => x >= 0 && y >= 0 && x < 32 && y < 32 && parseInt(s[y * 8 + (x >> 2)], 16) >> 3 - (x & 3) & 1;
 	const k = klein.getContext("2d"), d = k.createImageData(32, 32), kehrt = (x, y) => x >= 0 && y >= 0 && x < 32 && y < 32 && bit(und, x, y) && bit(oder, x, y);
-	for (let y = 0, i = 0; y < 32; y++) for (let x = 0; x < 32; x++, i += 4) {
+	if (!oder) for (let i = 0; i < 4096; i++) d.data[i] = parseInt(und.substr(i * 2, 2), 16);
+	else for (let y = 0, i = 0; y < 32; y++) for (let x = 0; x < 32; x++, i += 4) {
 		const u = bit(und, x, y), o = bit(oder, x, y);
 		/* UND und ODER gesetzt: XP kehrt dort das Bild um (Textmarke). Das kann ein Browser nicht, also schwarz mit hellem Rand */
 		const rand = u && !o && (kehrt(x - 1, y) || kehrt(x + 1, y) || kehrt(x, y - 1) || kehrt(x, y + 1));
@@ -905,7 +912,20 @@ export async function schirm(box, url, on, qemu) {
 		new MutationObserver(bios).observe(schirm, { attributes: true, attributeFilter: ["width", "height"] });
 		bios();
 	}
+	/* Auf demselben PC (nicht ueber einen Tunnel) kostet die Leitung nichts, Packen und Auspacken schon: kleine Aenderungen kommen darum, wie sie sind (grosse als Video, ohne Video bleibt alles gepackt).
+	 * Gepackt musste der Browser auf jedes Teilbild warten, und es kamen rund 130 statt 240 Bilder je Sekunde an. */
+	if (qemu && !fern() && /^wss?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) rohe.add(r._sock);
 	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); }
+	/* noVNC schickt hoechstens alle 17 ms, wo die Maus steht: In der VM lief dann alles, was ihr folgt, mit 59 Bildern je Sekunde, auch an einem
+	 * Monitor mit 240. Der Browser meldet sie ohnehin nur einmal je Bild, also geht jede Meldung gleich hinaus. */
+	if (qemu) {
+		const bewegt = r._handleMouseMove;
+		r._handleMouseMove = function (x, y) {
+			if (this._viewportDragging) return bewegt.call(this, x, y);
+			this._mousePos = { x, y };
+			this._sendMouse(x, y, this._mouseButtonMask);
+		};
+	}
 	quittungen(r, RFB);
 	ablage(box, r, on);
 	if (on.zeiger) eigenermaus(box, r, on);
