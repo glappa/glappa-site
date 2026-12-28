@@ -829,6 +829,14 @@ export const bild = (box, id, on) => schirm(box, base.replace(/^http/, "ws") + "
 export async function schirm(box, url, on, qemu) {
 	const [{ default: RFB }, { releaseCapture }, geht] = await Promise.all([import("../novnc/core/rfb.js"), import("../novnc/core/util/events.js"), qemu && kannvideo()]);
 	const r = new RFB(box, url, { shared: true });
+	/* Maustaste 4 und 5: noVNC schickt dafuer das Mausrad, und der Browser hier wuerde eine Seite zurueckgehen. Die VM bekommt
+	 * die Tasten "Zurueck" und "Vor", wie sie manche Tastaturen haben: Das verstehen Browser, Explorer und Steam in jeder VM. */
+	for (const t of ["mousedown", "mouseup", "auxclick"]) box.addEventListener(t, e => {
+		if (e.button !== 3 && e.button !== 4) return;
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		if (t !== "auxclick") e.button === 3 ? r.sendKey(0x1008FF26, "BrowserBack", t === "mousedown") : r.sendKey(0x1008FF27, "BrowserForward", t === "mousedown");
+	}, true);
 	/* Passt immer ins Fenster, und wird das groesser oder kleiner, bekommt die VM das gesagt. Nur solange
 	 * man sie sieht: auf einem anderen Tag ist der Platz 0 x 0, das merkt sich noVNC sonst als Massstab,
 	 * und das Bild bleibt beim Zurueckkommen schwarz. */
