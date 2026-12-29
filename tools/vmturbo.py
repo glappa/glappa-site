@@ -130,7 +130,8 @@ WIN = sys.platform == 'win32'
 #    keine Webcam, kein Mikrofon, und keine Laufwerke unter /media. laufen nennt je VM ihre Grundplatte (stand)
 # 43 Ton ohne Umrechnen (48000 Hz von der VM bis in den Browser): Musik klang in jeder VM blechern
 # 44 3D fuer Linux-VMs geht auch auf echtem Linux (karte): richtige Erkennung, kein Absturz beim Ausschalten, Vorschau (vncfoto). Die NVIDIA-Karte
-#    wechselt zu der VM, die gerade startet (karte_holen), und eine Platte einer anderen VM laesst sich mitbenutzen (leihe_an)
+#    wechselt zu der VM, die gerade startet (karte_holen), eine Platte einer anderen VM laesst sich mitbenutzen (leihe_an), und jede VM aus dem
+#    Virtual Machine Manager steht von selbst in der Uebersicht (lv_alle)
 WERKZEUGE = 44
 # /dev im Kaefig: das Uebliche (null, urandom ...) und dies. dxg: die Grafik von WSL, bus/usb: durchgereichte USB-Geraete
 KAEFIG_GERAETE = ('/dev/kvm', '/dev/vhost-net', '/dev/net/tun', '/dev/vfio', '/dev/dri', '/dev/dxg', '/dev/bus/usb', '/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-modeset')
@@ -4598,6 +4599,7 @@ class Turbo:
 
     def __init__(self):
         self.wirt, self.vms, self.laden, self.lock, self.torgw, self.analysen = None, {}, {}, threading.Lock(), {}, {}
+        self.lv_lock = threading.Lock()
         self.leihe_lock, self.leihe_grund, self.leihe_seit, self.leihe_laeuft = threading.RLock(), {}, {}, False      # leihe_an
         self.beendet = {}                        # ID -> wann Linux diese VM beendet hat, weil der Arbeitsspeicher voll war (info)
         self.zeigerneu = threading.Condition()   # ein Mauszeiger einer Analyse-VM hat gewechselt (zeiger_neu, zeiger_stand)
@@ -6363,6 +6365,7 @@ class Turbo:
 
     def info(self, neu):
         w = self.w(neu)
+        self.lv_alle()
         self.lv_finden()
         with self.lock:
             tot = [i for i, vm in self.vms.items() if not self.lebt(vm)]
@@ -8077,7 +8080,8 @@ class Turbo:
         if not re.fullmatch(r'[a-z0-9]{1,16}', i):
             return {'fehler': 'Falsche Kennung'}
         self.w()
-        if self.lv_von(i):                   # aus dem Virtual Machine Manager: nur die Karte. Die VM und ihre Platten bleiben dort
+        if u := self.lv_von(i):              # aus dem Virtual Machine Manager: nur die Karte. Die VM und ihre Platten bleiben dort
+            self.lv_weg(u)
             self.vms.pop(i, None)
             os.remove(self.wirt.p(f'{i}.karte'))
             return {'ok': 'weg', 'libvirt': True}
@@ -8454,6 +8458,55 @@ class Turbo:
             if karten[u] not in self.vms:
                 self.lv_aufnehmen(karten[u], u)
 
+    def lv_weg(self, u=None, weg=True):
+        """Die UUIDs der libvirt-VMs, die der Benutzer aus der Uebersicht genommen hat (libvirt.weg): sie kommen nicht von selbst wieder"""
+        p = self.wirt.p('libvirt.weg')
+        try:
+            with open(p, encoding='utf-8') as f:
+                da = {z for z in f.read().split() if LV_UUID.fullmatch(z)}
+        except OSError:
+            da = set()
+        if u and (u in da) != weg:
+            da = da | {u} if weg else da - {u}
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(''.join(z + '\n' for z in sorted(da)))
+        return da
+
+    def lv_karte(self, u, i, k, vorher):
+        """Die Karte i fuer die libvirt-VM u schreiben. k: lv_eine(u), vorher: Name, Bild, Notiz von der Seite"""
+        karte = {'name': str(vorher.get('name') or k['titel'] or k['name'])[:30], 'os': 'libvirt', 'logo': 'windows' if k['os'] == 'windows' else str(vorher.get('logo') or 'tux')[:20],
+                 'mem': k['mem'], 'cpus': k['cpus'], 'disk': sum(p.get('mb', 0) for p in k['platten'] if p['art'] == 'disk'),
+                 'libvirt': {'uuid': u, 'name': k['name'], **({'auto': True} if vorher.get('auto') else {})}, **({'notiz': str(vorher['notiz'])[:500]} if vorher.get('notiz') else {})}
+        with open(self.wirt.p(f'{i}.karte.neu'), 'w', encoding='utf-8') as f:
+            json.dump(karte, f, ensure_ascii=False)
+        os.replace(self.wirt.p(f'{i}.karte.neu'), self.wirt.p(f'{i}.karte'))
+        return karte
+
+    def lv_alle(self):
+        """Jede VM, die libvirt auf diesem PC kennt, steht von selbst in der Uebersicht. Sie bleibt dabei, wo sie ist: es kommt nur eine
+        Karte dazu. Gibt es sie in libvirt nicht mehr, geht eine so entstandene Karte wieder weg. Hoechstens alle 15 s"""
+        if not self.wirt or not self.wirt.qemu or not self.lv_da() or time.time() - self.__dict__.get('_lvalle', 0) < 15 or not self.lv_lock.acquire(blocking=False):
+            return
+        try:
+            self.__dict__['_lvalle'] = time.time()
+            ok, t = virsh('list', '--all', '--uuid', zeit=5)
+            if not ok:
+                return
+            alle, karten = {u for u in t.split() if LV_UUID.fullmatch(u)}, self.lv_karten()
+            for u in sorted(alle - set(karten) - self.lv_weg()):
+                i = hashlib.sha256(u.encode()).hexdigest()[:8]          # immer dieselbe Kennung, auch wenn die Karte einmal verloren geht
+                k = None if os.path.exists(self.wirt.p(f'{i}.karte')) or os.path.exists(self.wirt.p(f'{i}.qcow2')) else self.lv_eine(u, karten)
+                if k:
+                    self.lv_karte(u, i, k, {'auto': True})
+            eigene = self.karten()
+            for u, i in karten.items():
+                if u not in alle and eigene.get(i, {}).get('libvirt', {}).get('auto'):
+                    os.remove(self.wirt.p(f'{i}.karte'))
+        except (OSError, KeyError) as e:
+            print(f'libvirt: {e}', flush=True)
+        finally:
+            self.lv_lock.release()
+
     def lv_qmp(self, vm, befehle):
         """Wie qmp(), fuer eine libvirt-VM: was libvirt selbst kann ueber virsh, alles andere als QMP durch libvirt hindurch"""
         u, out = vm['lv'], None
@@ -8587,11 +8640,8 @@ class Turbo:
             if not k:
                 return {'fehler': 'Diese VM gibt es im Virtual Machine Manager nicht mehr.', 'kennung': 'L3'}
             vorher = d.get('karte') if isinstance(d.get('karte'), dict) else {}
-            karte = {'name': str(vorher.get('name') or k['titel'] or k['name'])[:30], 'os': 'libvirt', 'logo': 'windows' if k['os'] == 'windows' else str(vorher.get('logo') or 'tux')[:20],
-                     'mem': k['mem'], 'cpus': k['cpus'], 'disk': sum(p.get('mb', 0) for p in k['platten'] if p['art'] == 'disk'),
-                     'libvirt': {'uuid': u, 'name': k['name']}, **({'notiz': str(vorher['notiz'])[:500]} if vorher.get('notiz') else {})}
-            with open(w.p(f'{i}.karte'), 'w', encoding='utf-8') as f:
-                json.dump(karte, f, ensure_ascii=False)
+            karte = self.lv_karte(u, i, k, {n: x for n, x in vorher.items() if n != 'auto'})
+            self.lv_weg(u, False)
             if k['zustand'] in LV_AN:
                 self.lv_aufnehmen(i, u)
             return {'ok': i, 'karte': karte}

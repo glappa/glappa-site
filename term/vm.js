@@ -169,6 +169,8 @@ async function pcfrag() {
 		keep({ ...c, name: newname(String(k.name || systems[k.os].name).slice(0, 30)) });
 		neu = true;
 	}
+	/* Von selbst hierher gekommen (lv_alle), und im Virtual Machine Manager gibt es sie nicht mehr */
+	if (i?.karten && i.libvirt) for (const c of all.filter(c => lv(c) && c.libvirt?.auto && !i.karten[c.id] && !on.has(c.id))) { forget(c); neu = true; }
 	if (neu) { draw(); leer.fill(); }
 	neuessystem(i);
 	return i;
