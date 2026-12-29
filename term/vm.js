@@ -496,7 +496,7 @@ function open(c, at) {
 	return m;
 }
 /* Aus dem Menue gerufen, kommt das Fenster dorthin, wo man gerade ist */
-function herholen() { if (win?.offen && !(win.tags & seen())) win.tags = seen(); }
+function herholen() { if (win?.offen && !(win.tags & seen())) { win.tags = seen(); changed(); } }   /* ohne changed bliebe es unsichtbar, bis man die Anordnung wechselt */
 const hier = fn => (...a) => { herholen(); return fn(...a); };
 /* Der Desktop, den man gerade ansieht. Alles, was man startet, VM oder Programm, geht hier auf. */
 const jetzt = () => Math.log2(seen() & -seen());
@@ -633,7 +633,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 38;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 39;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -3892,12 +3892,12 @@ async function startturbo(m) {
 	const hz = m.hz = c.hw?.hz || (c.os === "glappa64" && c.gpu !== false && takt > 180 ? Math.round(takt / 2) : takt);
 	let r;
 	if (hatcd(c) && c.iso && !info.isos.includes(c.iso) && iso === c.iso) { note(T`„${c.iso}“ liegt nicht mehr beim Hilfsprogramm, „${c.name}“ startet ohne CD.`); iso = c.iso = undefined; keep(c); }
-	const von = voncd.delete(c.id) ? "cd" : undefined;
+	const von = voncd.delete(c.id) ? "cd" : undefined, trotzdem = trotzvoll.delete(c.id) || undefined;
 	for (;;) {                                /* verschluesselt: erst das Passwort, ist es falsch, nochmal */
 		if (c.verschluesselt && !info.laufen[c.id] && !geheimnisse.has(c.id)) { await platteauf(m); if (gone()) return; card(m, T("Startet …")); }
 		r = await turbo.schick("start", { id: c.id, mem: c.mem || turbo.speicher(info), cpus: c.cpus || turbo.kerne(info),
 			platte: (c.disk || 65536) >> 10, iso, diskette: c.diskette, von, profil: profil(c) === "alt64" ? "kompatibel" : profil(c), bild, modi: xpschirm(c) ? xpmodi(m, ...platz) : undefined, hz, gpu: c.gpu !== false, basis: sys.basis, fluechtig: !!c.fluechtig && !privat(c), daten: privat(c) && !c.fluechtig,
-			hw: profil(c) === "alt64" ? { ...XPHW, ...c.hw } : c.hw || {}, loadvm: laden.get(c.id), tor: torhelfer(c) && !!c.tor, analyse: !!systems[c.os].analyse, fuer_analyse: analyseauftrag.has(c.id),
+			trotzdem, hw: profil(c) === "alt64" ? { ...XPHW, ...c.hw } : c.hw || {}, loadvm: laden.get(c.id), tor: torhelfer(c) && !!c.tor, analyse: !!systems[c.os].analyse, fuer_analyse: analyseauftrag.has(c.id),
 			geheim: c.verschluesselt ? geheimnisse.get(c.id) : undefined, konto: erstkonto.get(c.id), karte: Object.fromEntries(KARTE.map(n => [n, c[n]])),
 			cmdline: ["glappa.kb=" + (m.kb = tastatur()), ...(privat(c) ? [] : ["glappa.name=" + hostname(c),   /* die private erfaehrt weder Namen noch Zeitzone */
 				"glappa.tz=" + Intl.DateTimeFormat().resolvedOptions().timeZone])].join(" ") });
@@ -3910,6 +3910,7 @@ async function startturbo(m) {
 		keep(c);
 	}
 	m.falsch = false;
+	if (r.kennung === "R1") return speichervoll(m, r);
 	laden.delete(c.id);
 	/* Eine Analyse-VM aus der ersten Fassung (vor der Tarnung): mit diesem Hilfsprogramm redet ihr Agent nicht mehr. Neu einrichten:
 	 * ihr Windows weg, beim Einschalten installiert es sich frisch (das ISO liegt schon da), Netz wieder normal */
@@ -3945,6 +3946,48 @@ async function startturbo(m) {
 		analyseauftrag.delete(c.id);
 		if (a) analyseschicken(m, a);
 		else turbo.analyse(c.id).then(r => r.stand === "laeuft" && on.get(c.id) === m && liveansicht(m, r.name));
+	}
+}
+/* Der Arbeitsspeicher reicht nicht fuer noch eine VM (r: Antwort des Hilfsprogramms, Kennung R1). Liefen sie trotzdem, beendete Linux
+ * irgendwann eine davon, ohne zu fragen. Einer Analyse-VM mit sauberem Stand nicht weniger anbieten: er passte dann nicht mehr. */
+const trotzvoll = new Set();                  /* "Trotzdem starten": so oft fragt sie nicht noch einmal */
+function speichervoll(m, r) {
+	const { c } = m, g = n => zahl(n / 1024, n % 1024 ? 1 : 0), nochmal = async () => { const at = m.home; await halt(m); open(c, at); };
+	const kleiner = !systems[c.os].analyse && turbo.RAM(turbo.jetzt || { ram: 0 }).filter(n => n <= r.passt && n >= (systems[c.os].mem || 1024) / 2).pop();
+	const andere = r.laufende.map(x => T`„${all.find(v => v.id === x.id)?.name || x.id}“ (${g(x.mem)} GB)`).join(", ");
+	card(m, T`Der Arbeitsspeicher reicht gerade nicht: „${c.name}“ braucht ${g(r.mem)} GB, frei sind noch etwa ${g(Math.floor(r.passt / 512) * 512)} GB.` + " " +
+		(andere ? T`Es laufen schon: ${andere}. Schalte davon etwas aus, oder gib ihr weniger.` : T("Schließ andere Programme, oder gib ihr weniger.")) + " " +
+		T("Wird er voll, beendet Linux mitten im Betrieb eine VM."),
+		...(kleiner ? [[T`Mit ${g(kleiner)} GB starten`, () => { c.mem = kleiner; keep(c); nochmal(); }]] : []),
+		[T("Nochmal versuchen"), nochmal], [T("Trotzdem starten"), () => { trotzvoll.add(c.id); nochmal(); }], [T("Schließen"), () => halt(m)]);
+}
+/* Das Bild einer VM auf diesem PC ist weg. Meist laeuft sie weiter (der PC war kurz ueberlastet, das Hilfsprogramm hat neu gestartet):
+ * dann kommt es von selbst wieder, erst nach einer Sekunde, haelt es nicht, in immer groesseren Abstaenden. Ist sie aus, geht ihr Fenster zu. */
+async function zurueckholen(m) {
+	const { c } = m, nr = m.versuch, vorbei = () => on.get(c.id) !== m || m.versuch !== nr;
+	const knoepfe = [[T("Neu verbinden"), () => verbinde(m)], [T("Ausschalten"), () => stop(m)]];
+	const hielt = m.bildda ? Date.now() - m.bildda : 0;
+	m.bildda = 0;
+	m.abriss = hielt > 20000 ? 0 : (m.abriss ?? -1) + 1;
+	card(m, T("Das Bild ist kurz weg, ich hole es zurück …"), ...knoepfe);
+	for (let n = 0, stumm = 0; ; n++) {
+		await new Promise(r => setTimeout(r, Math.min(10000, 600 * 2 ** m.abriss)));
+		if (vorbei()) return;
+		const i = await turbo.frag();
+		if (vorbei()) return;
+		if (!i || i.fehlt) {                  /* laeuft das Hilfsprogramm nicht, kann es auch nicht sagen, ob sie noch da ist */
+			if (++stumm === 4) card(m, T("Das Hilfsprogramm auf deinem PC antwortet gerade nicht. Ich versuche es weiter, die VM läuft vielleicht noch …"), ...knoepfe);
+			continue;
+		}
+		if (c.id in i.laufen) { if (n) return verbinde(m); continue; }     /* einmal mehr nachsehen: beim Ausschalten ist sie gleich weg */
+		if (c.id in (i.beendet || {})) {
+			m.el.classList.remove("eis");
+			return card(m, T`Linux hat „${c.name}“ beendet, weil der Arbeitsspeicher voll war. Für sie war das, als hätte jemand den Stecker gezogen. Lass weniger VMs zugleich laufen, oder gib ihnen unter Bearbeiten weniger Arbeitsspeicher.`,
+				[T("Wieder einschalten"), async () => { const at = m.home; await halt(m); open(c, at); }], [T("Schließen"), () => halt(m)]);
+		}
+		/* In der VM heruntergefahren (poweroff). Privat surfen geht aus, wenn der Tor Browser zu ist, ein Analyse-Lauf nach dem Bericht: das ist gewollt */
+		if (!c.fluechtig && !m.geloescht) note(T`„${c.name}“ hat sich ausgeschaltet.`);
+		return stop(m);
 	}
 }
 /* Eine VM aus dem Virtual Machine Manager: libvirt startet sie, mit allem, was dort eingestellt ist. Hat sie ein Bild fuer diese
@@ -4765,7 +4808,7 @@ addEventListener("wmstil", () => { clearTimeout(stilwarte); stilwarte = setTimeo
 const torzeile = z => z.split(" | ").map(x => { const w = []; return T(x.replace(/\d+|Outlook|YouTube/g, v => `{${w.push(v) - 1}}`), ...w); }).join(" | ");
 function werte() { const l = [...on.values()].filter(m => m.werte); status("werte", (l.find(m => m.desk.tags & seen()) || l[0])?.werte || ""); }
 async function verbinde(m, frisch) {
-	const box = make("div", "vnc");
+	const box = make("div", "vnc"), nr = m.versuch = (m.versuch || 0) + 1;
 	m.el.classList.remove("card");
 	m.desk.durchsichtig = false;              /* wieder verbunden: neues Bild, neue Rahmen (ausschnitt) */
 	if (m.live) m.live.rein(box); else m.el.replaceChildren(box);
@@ -4787,7 +4830,7 @@ async function verbinde(m, frisch) {
 		},
 		/* Das Video hat keinen Anfang mehr (turbo.js, videoweg): neu verbinden, die VM laeuft weiter */
 		nochmal: () => { const r = m.rfb; if (on.get(m.c.id) !== m || !r) return; m.rfb = null; m.ton?.zu(); r.disconnect(); verbinde(m); },
-		an: () => { m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15);
+		an: () => { m.bildda = Date.now(); m.live?.bild(); say(m, ""); queueMicrotask(() => griff(m)); ausschnitt(m); if (fern(m.c)) ton(m, server.ton(), 0.15);
 			if (einwegan(m.c) && !m.c.einweggesagt) { m.c.einweggesagt = true; keep(m.c); hinweis(T("Neu: Strg+V fügt Text vom PC in diese VM ein. Aus der VM kommt nichts auf den PC.")); } },
 		/* Die Analyse-VM hat keinen Gasttreiber fuer die Zwischenablage (er verriete die VM): sie geht ueber ihren Agent */
 		...(systems[m.c.os].analyse ? { ablage: text => turbo.ablagerein(m.c.id, text), kopiert: n => turbo.kopiert(m.c.id, n), zeiger: n => turbo.zeiger(m.c.id, n), fehler: t => hinweis(t),
@@ -4819,18 +4862,11 @@ async function verbinde(m, frisch) {
 				const nochmal = () => { if (on.get(m.c.id) === m && !m.rfb) m.steht ? verbinde(m) : setTimeout(nochmal, 1000); };
 				return setTimeout(nochmal, 2000);
 			}
-			card(m, T("Der Bildschirm ist getrennt. Läuft die VM noch, holt ihn ein Klick zurück."), [T("Neu verbinden"), () => verbinde(m)], [T("Ausschalten"), () => stop(m)]);
-			/* In der VM heruntergefahren (poweroff)? Dann ist sie einfach aus. */
-			for (let n = 0; n < 5; n++) {
-				await new Promise(r => setTimeout(r, 600));
-				const i = await turbo.frag();
-				if (on.get(m.c.id) !== m || m.rfb) return;
-				if (!i || i.fehlt || m.c.id in i.laufen) continue;
-				if (!m.c.fluechtig && !m.geloescht) note(T`„${m.c.name}“ hat sich ausgeschaltet.`);   /* Privat surfen geht aus, wenn der Tor Browser zu ist, ein Analyse-Lauf nach dem Bericht: das ist gewollt */
-				return stop(m);
-			}
+			zurueckholen(m);
 		},
 	});
+	/* Beim Zurueckholen: nimmt die VM die Verbindung an und schickt nichts, nochmal von vorn */
+	if (m.abriss >= 0) { const r = m.rfb; setTimeout(() => { if (m.rfb === r && m.versuch === nr && !m.bildda) r.disconnect(); }, 15000); }
 	if (m.turbo?.ton) m.rfb.addEventListener("ton", () => ton(m, m.rfb.ton, 0.06));
 	m.term = { focus: () => m.rfb?.focus(), close() {}, write() {}, resend() {} };
 	say(m, "");

@@ -374,6 +374,11 @@ mit linger, sonst XDG-Autostart). Laeuft es nicht, oeffnet die Seite beim naechs
 zweites gleich; `POST /netz/turbo/beenden` beendet es (die VMs laufen weiter). `--einrichten` loest ein laufendes
 (aelteres) Hilfsprogramm ab (`abloesen()`: Dienst anhalten oder `beenden`) und startet sich gleich selbst (`loslaufen()`).
 
+**Arbeitsspeicher** (ab Fassung 39): Vor jedem Start rechnet `speicher_frei` nach, ob er für noch eine VM reicht: was frei ist, minus was
+laufende VMs zugesagt bekamen und noch nicht benutzen. Reicht er nicht, kommt Kennung `R1`, und die Seite bietet weniger an oder „Trotzdem
+starten“ (`speichervoll` in `vm.js`). Vorher beendete Linux irgendwann eine der VMs (OOM). Passiert das doch, steht es in `info` (`beendet`).
+Reißt das Bild einer laufenden VM ab, holt die Seite es von selbst zurück (`zurueckholen`), in wachsenden Abständen bis 10 s.
+
 **Haelt sich selbst aktuell** (ab Fassung 7, `WERKZEUGE` in `vmturbo.py` und `vm.js`): Verlangt die Seite mehr, als das
 Hilfsprogramm kann (H3), stoesst sie ohne Klick `POST /netz/turbo/aktualisieren` an (`aktualisiere()` in `vm.js`, hoechstens jede
 Minute, nach einem Fehler erst nach zehn). Es holt `vmnetz.py` und `vmturbo.py` von `https://home.glappa.de/tools/`, sonst von

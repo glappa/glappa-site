@@ -143,6 +143,7 @@ function el(cls, text, parent) {
 export function manage(c, keepfocus) {
 	const r = rules[c.name];
 	c.tags ||= (typeof r === "function" ? r() : r) || tagset[seltags];
+	c.mini = false;                           /* minimiert geschlossen und wieder geoeffnet: man will es sehen */
 	if (!keepfocus && !visible(c)) view(c.tags);
 	c.title = c.title || c.name;
 	c.el.classList.add("win");
@@ -192,7 +193,7 @@ export function klein(c) { c.mini = true; arrange(); focus(null); }
 export function vollbild(c, an) { c.voll = an; c.el.classList.toggle("voll", an); arrange(); if (an && visible(c)) focus(c); }
 /* Hat dieses Fenster die Tasten? tasten: wer sie woanders annimmt als in seinem eigenen Element (kern/fenster.js) */
 export const darin = c => c.el.contains(document.activeElement) || !!c.tasten?.contains(document.activeElement);
-export function raise(c) { auf(c); if (!visible(c)) view(c.tags); focus(c); }
+export function raise(c) { auf(c); if (!visible(c)) view(c.tags); else if (c.el.hidden) arrange(); focus(c); }
 /* Aus dem Menue gerufen und schon offen, aber woanders: es kommt hierher, statt dass man dorthin springt */
 export function hierher(c) { auf(c); if (!visible(c)) { c.tags = tagset[seltags]; arrange(); } focus(c); }
 

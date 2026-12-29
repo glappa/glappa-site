@@ -117,7 +117,9 @@ WIN = sys.platform == 'win32'
 #    an, und dazwischen malte es seinen wieder. Farbige Zeiger bekommt die Seite jetzt auch mit ihrem Bild
 # 38 Windows XP ohne AVX (OHNE_AVX): XP schaltet es nicht frei, manche Programme fragen aber nur den Prozessor und stuerzten dann ab.
 #    Dazu Platten, die nur hier auf dem PC eingetragen sind (ID.platten), auch in WSL
-WERKZEUGE = 38
+# 39 sieht vor jedem Start nach, ob der Arbeitsspeicher reicht (speicher_frei, Kennung R1): wurde er voll, beendete Linux mitten im
+#    Betrieb eine der VMs. Passiert es doch, sagt info es (beendet). Eine VM, die nur kurz haengt, gilt nicht mehr als aus (lebt)
+WERKZEUGE = 39
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -4342,6 +4344,25 @@ class Zeigerdraht:
                     self.t.zeiger_neu(self.vm, z)
 
 
+SPEICHER_REST = 900     # MB: so viel braucht QEMU selbst neben dem Arbeitsspeicher der VM, und das Linux darunter soll Luft haben
+
+
+def speicher_rechnen(text):
+    """Aus /proc/meminfo und den Zeilen "VmRSS: N kB qemu ..." der laufenden VMs: was eine neue noch nehmen kann (speicher_frei)"""
+    m = re.search(r'MemAvailable:\s*(\d+)', text)
+    if not m:
+        return None, []
+    frei, da = (int(m[1]) >> 10) - SPEICHER_REST, []
+    for z in text.splitlines():
+        v = re.match(r'VmRSS:\s*(\d+) kB .*?-name glappa-([a-z0-9-]+) .*?-m (\d+)', z)
+        if v:
+            offen = max(0, int(v[3]) - (int(v[1]) >> 10))
+            frei -= offen if 'base=localtime' in z else offen // 2      # localtime: ein Windows
+            if not v[2].startswith('tor-'):
+                da.append({'id': v[2], 'mem': int(v[3])})
+    return frei, da
+
+
 class Turbo:
     def eigenes(self, neu=False):
         """Unser eigenes QEMU (_docker/glappa-qemu), wie QEMUs Seite es sieht: zeichnet auf der Grafikkarte und schickt bis zu
@@ -4399,6 +4420,7 @@ class Turbo:
 
     def __init__(self):
         self.wirt, self.vms, self.laden, self.lock, self.torgw, self.analysen = None, {}, {}, threading.Lock(), {}, {}
+        self.beendet = {}                        # ID -> wann Linux diese VM beendet hat, weil der Arbeitsspeicher voll war (info)
         self.zeigerneu = threading.Condition()   # ein Mauszeiger einer Analyse-VM hat gewechselt (zeiger_neu, zeiger_stand)
 
     def w(self, neu=False):
@@ -4465,7 +4487,11 @@ class Turbo:
                     f.flush()
                     while 'return' not in (out := json.loads(f.readline())) and 'error' not in out:
                         pass
+                vm['antwort'] = time.time()
                 return out.get('return')
+        except socket.timeout:                # sie ist da, antwortet aber nicht: sie haengt gerade (lebt)
+            vm['haengt'] = time.time()
+            return None
         except (OSError, ValueError):
             return None
 
@@ -6038,7 +6064,23 @@ class Turbo:
         r = self.qmp(vm, 'query-status')
         if r is not None:
             vm['status'] = r.get('status')     # running, paused (eingefroren) ...
+        elif time.time() - vm.get('haengt', 0) < 5 and time.time() - vm.get('antwort', vm['seit']) < 600:
+            return True                       # der PC ist gerade ueberlastet: sie nimmt die Verbindung an und kommt nicht zum Antworten
         return r is not None or time.time() - vm['seit'] < 20
+
+    def speicher_frei(self):
+        """(MB, [{id, mem}]): so viel Arbeitsspeicher kann eine neue VM noch nehmen, ohne dass er voll wird, und welche VMs laufen. Das ist
+        weniger, als gerade frei ist: laufende VMs nehmen sich erst nach und nach, was man ihnen gegeben hat, Windows alles, Linux meist
+        nur einen Teil (gerechnet: die Haelfte). Wird er voll, beendet Linux eine VM, wie Stecker ziehen. None: weiss man hier nicht."""
+        w = self.wirt
+        if not (w.wsl or sys.platform.startswith('linux')):
+            return None, []
+        try:
+            r = lauf(w.cmd(['sh', '-c', 'grep MemAvailable /proc/meminfo; for p in $(pgrep -f "^[^ ]*(qemu-system-x86_64|ld-linux-x86-64.so.2) .*-name glappa-"); do '
+                            'echo "$(grep VmRSS /proc/$p/status) $(tr "\\0" " " < /proc/$p/cmdline)"; done 2>/dev/null']), timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None, []
+        return speicher_rechnen(r.stdout or '')
 
     def last(self):
         """Was jede laufende VM diesen PC gerade kostet: {id: {cpu (Prozent ihrer Kerne), ram (MB), kerne, mem, seit (s)}}. Gemessen von
@@ -6081,7 +6123,9 @@ class Turbo:
         with self.lock:
             tot = [i for i, vm in self.vms.items() if not self.lebt(vm)]
             for i in tot:
-                del self.vms[i]
+                vm = self.vms.pop(i)
+                if not vm.get('geht') and vm.get('proc') and vm['proc'].poll() in (9, 137, -9):   # abgeschossen (wsl.exe: 9, im Kaefig 137): der Speicher war voll
+                    self.beendet[i] = time.time()
         for i in tot:                         # ihr Tor-Router hat nichts mehr zu tun, die Platte eines Analyse-Laufs ist weg
             self.tor_stopp(i)
             self.wegwerf_weg(i)
@@ -6093,6 +6137,7 @@ class Turbo:
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')), 'xpzeiger': bool(vm.get('xpzeiger')),
                                **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i), 'wegwerf': bool(vm.get('wegwerf')), 'geladen': vm.get('geladen')} if vm.get('analyse') else {}),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
+                'beendet': {i: int(time.time() - t) for i, t in self.beendet.items() if i not in self.vms},
                 'uefi': bool(w.qemu and self.uefi()), 'smb': bool(w.qemu and self.smb()), 'durchreichen': self.durchreichbar() if w.qemu else [],
                 'kaefig': bool(w.qemu and self.kaefig_kann()),       # QEMU eingesperrt (bubblewrap), sonst nur seccomp oder gar nichts
                 'sandbox': bool(w.qemu and self.sandbox_kann(self.eigenes() or w.qemu)),
@@ -6358,6 +6403,12 @@ class Turbo:
             cpus = max(1, min(int(d.get('cpus', 2)), w.kerne))
             alt = d.get('profil') == 'alt'          # 32 Bit: mehr als 3 GB sieht so ein System nicht
             mem = max(32 if alt else 512, min(int(d.get('mem', 2048)), 3072 if alt else 1 << 30, w.ram - 1024))
+            # Reicht der Speicher? Sonst beendet Linux spaeter eine der VMs. Wer es besser weiss, startet trotzdem (trotzdem)
+            teil = 1 if d.get('profil') in ('windows', 'alt', 'kompatibel') or d.get('analyse') else 2      # Windows nimmt sich alles
+            platz, da = (None, []) if d.get('trotzdem') else self.speicher_frei()
+            if platz is not None and mem // teil > platz:
+                return {'fehler': f'Der Arbeitsspeicher reicht nicht: Sie braucht {mem} MB, frei sind {max(0, platz * teil)} MB.', 'kennung': 'R1',
+                        'mem': mem, 'passt': max(0, platz * teil), 'laufende': da}
             platte, basis = w.q(f'{i}.qcow2'), d.get('basis')
             v = basis in BASEN and self.fassung(basis, i)
             weg = basis in FLUECHTIG                 # ihr System ist nur lesbar
@@ -6695,6 +6746,7 @@ class Turbo:
             p = subprocess.Popen(w.cmd(self.kaefig(i, argv, exe, smb=bool(smb))), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0)
             self.aufraeumen(i)
+            self.beendet.pop(i, None)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis in MINIXP or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
                            'analyse': bool(agent), 'xpzeiger': xpzeiger, 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
