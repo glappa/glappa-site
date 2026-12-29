@@ -18,7 +18,7 @@ function geraet() {
 	ctx = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
 	haupt = ctx.createGain();
 	haupt.connect(ctx.destination);
-	ctx.onstatechange = sag;
+	ctx.onstatechange = () => { for (const q of quellen.values()) q.stell(); sag(); };
 	worklet = ctx.audioWorklet.addModule("term/ton-worklet.js");
 	const frei = () => ctx.resume().catch(() => {});
 	for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => ctx.state !== "running" && frei(), true);
@@ -36,16 +36,17 @@ function stell() {
 export const laut = { get wert() { return merk.laut; }, set wert(v) { merk.laut = v; merk.stumm = false; stell(); },
 	get stumm() { return merk.stumm; }, set stumm(v) { merk.stumm = v; stell(); } };
 
-/* id, name: die VM. weg: { an(rein), aus() } bestellt ihren Ton ab und an, rein(bytes) nimmt ihn. vorlauf: wie viele
+/* id, name: die VM. weg: { an(rein, spieler, lebt), aus() } bestellt ihren Ton ab und an, rein(bytes) nimmt ihn. Wer die Stuecke selbst zum
+ * spieler (Port von ton-worklet.js) bringt, sagt nur ab und zu lebt(). vorlauf: wie viele
  * Sekunden gepuffert werden, vom Server mehr als vom eigenen PC */
 export function quelle(id, name, weg, vorlauf) {
 	quellen.get(id)?.zu();
 	let node = null, gain = null, rest = null, zuletzt = 0, an = false, spielte = false;
 	const e = merk.vms[id] ||= { laut: 1, stumm: false };
+	const lebt = () => { zuletzt = performance.now(); if (!spielte) { spielte = true; sag(); } };
 	const rein = bytes => {
 		if (!node || ctx.state !== "running") return;
-		zuletzt = performance.now();
-		if (!spielte) { spielte = true; sag(); }
+		lebt();
 		if (rest) { const b = new Uint8Array(rest.length + bytes.length); b.set(rest); b.set(bytes, rest.length); bytes = b; }
 		const n = bytes.length & ~3;              /* ein Stueck kann mitten in einem Ton enden (2 Kanaele x 16 Bit) */
 		rest = n < bytes.length ? bytes.slice(n) : null;
@@ -56,8 +57,8 @@ export function quelle(id, name, weg, vorlauf) {
 		get spielt() { return performance.now() - zuletzt < 600; },
 		stell() {
 			if (gain) gain.gain.setTargetAtTime(kurve(e.laut), ctx.currentTime, 0.02);
-			const soll = !!node && !e.stumm && !merk.stumm;
-			if (soll !== an) { an = soll; rest = null; soll ? weg.an(rein) : weg.aus(); }
+			const soll = !!node && !e.stumm && !merk.stumm && ctx.state === "running";      /* vorher spielt der Browser nichts, es wuerde sich nur stauen */
+			if (soll !== an) { an = soll; rest = null; soll ? weg.an(rein, node.port, lebt) : weg.aus(); }
 		},
 		zu() { if (an) weg.aus(); an = false; node?.disconnect(); node = null; clearInterval(takt); if (quellen.get(id) === q) quellen.delete(id); sag(); } };
 	const takt = setInterval(() => { if (spielte && !q.spielt) { spielte = false; sag(); } }, 400);

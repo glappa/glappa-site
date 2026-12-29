@@ -861,6 +861,15 @@ aus, wird er laenger, und laeuft es ruhig, sinkt er bis auf 30 ms (Toene in Spie
 99,99 % kommen an, kein Loch; mit altem QEMU (95 %) auch keins. Der Regler muss gut gedaempft sein (Faktoren 0,5 und 1,6, Grenze 4 %):
 vorher schaukelte er sich auf, wenn der Browser unter Last stockte, das Tempo pendelte um 4 %, und der Puffer lief davon leer.
 
+**Eigene Leitung fuer den Ton** (2026-12-29): Auf der Leitung des Bildschirms wartete der Ton hinter jedem Bild, in Spielen kam er dann stossweise
+(Pausen bis 80 ms) und knackte. `term/ton-leitung.js` ist ein Worker mit einer zweiten Verbindung zum selben VNC-Anschluss, der nur Ton bestellt und
+ihn an der Seite vorbei an den Spieler gibt. Geht das nicht, nimmt `turbo.js` die Leitung des Bildschirms wie frueher. Nachgestellt (Bild roh, 30 je
+Sekunde, 13,5 s Ton): vorher 16 Knackser und 650 ms Stille, jetzt 1 und hoechstens 6 ms. Tempo ist auch Tonhoehe: Ein reines Piepen schwankte um 3 bis
+5 %. Der Regler zieht darum bis 25 ms Abstand nur noch sacht (0,15 und 0,0056), darueber wie frueher, und das Soll sinkt langsam (0,3 %).
+
+**Standbild im Video** (2026-12-29): Laesst der Entschluessler des Browsers ein Bild aus, zaehlte `turbo.js` es ewig als unterwegs und bestellte nach
+dreien nichts mehr. Jetzt sagt `video.js`, bis zum wievielten Bild es ist. Kommt gar nichts mehr heraus, verbindet sich die Seite neu.
+
 **Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Blendet ein Programm in der VM den Zeiger aus, meldet unser QEMU das
 als leeren Zeiger. Ein Klick ins Bild genuegt, auch ohne Bewegung, dann hat es die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
 Lock), das Hilfsprogramm schaltet vom Tablet auf eine Maus um, die nur Bewegungen meldet (`/netz/turbo/spielmaus`), und QEMU sagt es

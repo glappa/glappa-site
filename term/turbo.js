@@ -361,9 +361,11 @@ function richte(RFB) {
  * Entschluesselt und gezeichnet wird in einem eigenen Faden (video.js), die Seite bleibt dabei frei.
  * voll(): er kommt nicht nach, dann bestellen wir das naechste Bild erst, wenn er wieder Luft hat. Ein paar sind immer unterwegs, auch wenn er
  * schnell genug ist: bei 240 Bildern je Sekunde und 15 ms je Bild vier. Es zaehlt darum, wie lange das aelteste schon wartet. Bis 2026-12 war bei
- * dreien Schluss, und von mehreren aufgehobenen Bestellungen blieb nur eine: es kamen 134 statt gut 200 Bilder an. */
+ * dreien Schluss, und von mehreren aufgehobenen Bestellungen blieb nur eine: es kamen 134 statt gut 200 Bilder an.
+ * Der Entschluessler laesst manchmal Bilder aus. Darum sagt er, bis zu welchem er ist. Frueher zaehlte jedes ausgelassene ewig als unterwegs, und nach
+ * dreien bestellte die Seite nichts mehr: Standbild. Kommt gar nichts mehr heraus, verbindet sie sich neu, beim zweiten Mal ohne Video. */
 const VIDEO = 50, filme = new WeakMap();
-let h264 = null;
+let h264 = null, stand = -1e9;             /* stand: wann zuletzt eins haengen blieb */
 const kannvideo = () => localStorage.glappaVideo === "0" || !HTMLCanvasElement.prototype.transferControlToOffscreen ? Promise.resolve(false) : h264 ??= self.VideoDecoder ? VideoDecoder.isConfigSupported({ codec: "avc1.640034", optimizeForLatency: true }).then(r => r.supported, () => false) : Promise.resolve(false);
 function videoweg(r, RFB, geht, nochmal) {
 	const f = { geht, bilder: 0, gestaut: [], voll: () => f.geht && offen > 2 && (offen > 8 || performance.now() - seit[0] > 30) };
@@ -371,7 +373,7 @@ function videoweg(r, RFB, geht, nochmal) {
 	if (!geht) return;
 	const rechteck = r._handleRect, flaeche = Object.assign(document.createElement("canvas"), { className: "video", hidden: true });
 	const faden = new Worker(new URL("./video.js", import.meta.url)), ganz = flaeche.transferControlToOffscreen();
-	let lauf = 0, offen = 0, fw = 0, fh = 0, zeigen = false;      /* offen: so viele Bilder sind noch nicht gezeichnet */
+	let lauf = 0, offen = 0, fw = 0, fh = 0, zeigen = false, nr = 0, kam = 0;      /* offen: so viele Bilder sind noch nicht gezeichnet, nr: so viele gingen hinein, kam: wann zuletzt eins heraus */
 	const seit = [];                                              /* und seit wann jedes davon wartet */
 	faden.postMessage({ flaeche: ganz }, [ganz]);
 	const weiter = () => { while (f.gestaut.length && !f.voll()) f.gestaut.shift()(); };
@@ -392,8 +394,8 @@ function videoweg(r, RFB, geht, nochmal) {
 		if (e.fehler) return kaputt(e.fehler);
 		/* Dem naechsten Video fehlt der Anfang, den gibt es nur mit einer neuen Verbindung: gleich, solange niemand hinsieht */
 		if (e.verloren) { seit.length = offen = 0; aus(); return nochmal(); }
-		offen = Math.max(0, offen - 1);
-		seit.shift();
+		kam = performance.now();
+		for (const rest = Math.max(0, nr - e.da); offen > rest; offen--) seit.shift();
 		f.bilder++;
 		if (flaeche.hidden && zeigen && unten.width === fw && unten.height === fh) { flaeche.hidden = false; f.lege(); }
 		weiter();
@@ -409,6 +411,7 @@ function videoweg(r, RFB, geht, nochmal) {
 			if (!f.geht) return true;
 			if (neu) { lauf++; fw = unten.width; fh = unten.height; zeigen = true; }
 			offen++;
+			nr++;
 			seit.push(performance.now());
 			faden.postMessage({ b, neu, vw: this._FBU.width, vh: this._FBU.height, fw, fh }, [b.buffer]);
 			return true;
@@ -419,7 +422,19 @@ function videoweg(r, RFB, geht, nochmal) {
 	};
 	/* Ein paar Bilder im Voraus bestellen, sonst wartet QEMU jedes Mal auf den Weg hin und zurueck */
 	r.addEventListener("connect", () => { for (let i = 0; i < 3; i++) RFB.messages.fbUpdateRequest(r._sock, true, 0, 0, r._fbWidth, r._fbHeight); });
-	r.addEventListener("disconnect", () => { lauf++; faden.terminate(); });
+	let steht = 0;                        /* zweimal nachsehen: stockte nur die Seite, sind die Meldungen beim zweiten Mal da */
+	const wache = setInterval(() => {
+		const t = performance.now();
+		if (!f.geht || document.hidden || !offen || t - seit[0] < 1500 || t - kam < 1500) return steht = 0;
+		if (++steht < 2) return;
+		steht = 0;
+		if (t - stand < 30000) return kaputt("bleibt stehen");
+		stand = t;
+		seit.length = offen = 0;
+		aus();
+		nochmal();
+	}, 500);
+	r.addEventListener("disconnect", () => { lauf++; clearInterval(wache); faden.terminate(); });
 	r.video = f;
 }
 /* Wie oft der Monitor sein Bild zeigt: so oft soll es auch aus der VM kommen. Gemessen, der Browser sagt es nicht. */
@@ -433,14 +448,25 @@ export const hertz = () => new Promise(ok => {
  * Audio"). noVNC kennt sie nicht, also lesen wir sie hier, bevor es sie zu sehen bekommt. r.ton = { an(rein), aus() },
  * sobald feststeht, dass diese VM eine Soundkarte hat, dazu das Ereignis "ton". */
 const QEMUTON = -259;
-function tonweg(r) {
+/* Lieber auf einer eigenen Leitung (ton-leitung.js). Geht das nicht, auf der des Bildschirms wie frueher */
+function tonweg(r, url) {
 	const rechteck = r._handleRect, nachricht = r._normalMsg;
 	let rein = null;
 	const sag = (...b) => { if (r._sock.readyState === "open") r._sock.send([255, 1, 0, ...b]); };
 	r._handleRect = function () {
 		if (this._FBU.encoding !== QEMUTON) return rechteck.call(this);
 		if (!r.ton) {
-			r.ton = { an(fn) { rein = fn; sag(2, 3, 2, 0, 0, 0xBB, 0x80); sag(0); }, aus() { rein = null; sag(1); } };   /* s16, 2 Kanaele, 48000 Hz */
+			let faden = null;
+			const hier = fn => { rein = fn; sag(2, 3, 2, 0, 0, 0xBB, 0x80); sag(0); };      /* s16, 2 Kanaele, 48000 Hz */
+			r.ton = { an(fn, spieler, lebt) {
+				if (!spieler) return hier(fn);
+				const f = faden = new Worker(new URL("./ton-leitung.js", import.meta.url)), { port1, port2 } = new MessageChannel();
+				const nicht = () => { if (faden !== f) return; faden = null; f.terminate(); hier(fn); };
+				f.onmessage = ({ data }) => data === "ende" ? nicht() : data === "ton" && faden === f && lebt();
+				f.onerror = nicht;
+				spieler.postMessage({ weg: port1 }, [port1]);
+				f.postMessage({ url, weg: port2 }, [port2]);
+			}, aus() { faden?.terminate(); faden = null; if (rein) { rein = null; sag(1); } } };
 			r.dispatchEvent(new CustomEvent("ton"));
 		}
 		return true;
@@ -945,7 +971,7 @@ export async function schirm(box, url, on, qemu) {
 	/* Auf demselben PC (nicht ueber einen Tunnel) kostet die Leitung nichts, Packen und Auspacken schon: kleine Aenderungen kommen darum, wie sie sind (grosse als Video, ohne Video bleibt alles gepackt).
 	 * Gepackt musste der Browser auf jedes Teilbild warten, und es kamen rund 130 statt 240 Bilder je Sekunde an. */
 	if (qemu && !fern() && /^wss?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) rohe.add(r._sock);
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r, url); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); }
 	/* noVNC schickt hoechstens alle 17 ms, wo die Maus steht: In der VM lief dann alles, was ihr folgt, mit 59 Bildern je Sekunde, auch an einem
 	 * Monitor mit 240. Der Browser meldet sie ohnehin nur einmal je Bild, also geht jede Meldung gleich hinaus. */
 	if (qemu) {

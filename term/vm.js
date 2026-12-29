@@ -4898,7 +4898,7 @@ async function verbinde(m, frisch) {
 	});
 	/* Beim Zurueckholen: nimmt die VM die Verbindung an und schickt nichts, nochmal von vorn */
 	if (m.abriss >= 0) { const r = m.rfb; setTimeout(() => { if (m.rfb === r && m.versuch === nr && !m.bildda) r.disconnect(); }, 15000); }
-	if (m.turbo?.ton) m.rfb.addEventListener("ton", () => ton(m, m.rfb.ton, 0.06));
+	if (m.turbo?.ton) m.rfb.addEventListener("ton", () => ton(m, m.rfb.ton, 0.1));
 	m.term = { focus: () => m.rfb?.focus(), close() {}, write() {}, resend() {} };
 	say(m, "");
 	griff(m);

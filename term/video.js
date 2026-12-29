@@ -6,10 +6,10 @@
  * Herein:  { flaeche }                 die Zeichenflaeche, einmal am Anfang
  *          { b, neu, vw, vh, fw, fh }  ein Bild. neu: hier faengt ein Video an, vw x vh gross, auf einer Flaeche von fw x fh
  *          { leer }                    zu Ende: nichts Altes stehen lassen
- * Heraus:  { da }                      Bild gezeichnet
+ * Heraus:  { da }                      bis zu diesem Bild ist alles gezeichnet oder ausgelassen (das wievielte es war)
  *          { fehler }                  geht hier nicht
  *          { verloren }                der Anfang des Videos fehlt, oder der Browser hat Entschluessler oder Flaeche weggenommen */
-let c, gl, ctx, dec = null, m = {};
+let c, gl, ctx, dec = null, m = {}, nr = 0;
 const zu = () => { if (dec && dec.state !== "closed") dec.close(); dec = null; };
 function anfang(b) {      /* Profil und Stufe stehen im SPS, ganz vorn. Fehlt es, geht das alte Video weiter */
 	const n = Math.min(b.length - 8, 200);
@@ -30,8 +30,9 @@ function male(v) {
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
 		gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 	} else ctx.drawImage(v, 0, 0, w, h, 0, 0, w, h);
+	const da = v.timestamp / 1000;
 	v.close();
-	postMessage({ da: 1 });
+	postMessage({ da });
 }
 const leer = () => gl ? gl.clear(gl.COLOR_BUFFER_BIT) : ctx.clearRect(0, 0, c.width, c.height);
 function flaeche(neu) {
@@ -61,6 +62,7 @@ function flaeche(neu) {
 	c.addEventListener("webglcontextlost", () => { zu(); postMessage({ verloren: 1 }); });
 }
 function bild(e) {
+	nr++;
 	const codec = e.neu && anfang(e.b);
 	if (e.neu) m = e;
 	if (codec) {
@@ -69,7 +71,7 @@ function bild(e) {
 		dec.configure({ codec, codedWidth: e.vw, codedHeight: e.vh, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
 	}
 	if (dec?.state !== "configured") return postMessage({ verloren: 1 });
-	dec.decode(new EncodedVideoChunk({ type: codec ? "key" : "delta", timestamp: performance.now() * 1000, data: e.b }));
+	dec.decode(new EncodedVideoChunk({ type: codec ? "key" : "delta", timestamp: nr * 1000, data: e.b }));
 }
 /* Der Browser nimmt einem Tab im Hintergrund den Entschluessler weg, wenn er lange nichts tut */
 const panne = f => { zu(); postMessage(f.name === "QuotaExceededError" ? { verloren: 1 } : { fehler: String(f) }); };
