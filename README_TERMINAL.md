@@ -533,7 +533,9 @@ Alte Grundplatten darum nicht loeschen, solange eine `ID.basis` sie nennt.
   Seite: Fenster, Vollbild, die letzten Fenster) und bindet es mit `-global VGA.romfile=` ein. XP versteckt alles über 1920 x 1080, weil der
   Monitor von QEMU sich kleiner beschreibt. `term/aufl.exe` (Quelle und Bau: `tools/aufl/`) hebt das auf (PruningMode 0) und stellt um: Die
   Seite legt es als CD ein, öffnet „Ausführen“ und tippt den Aufruf. Danach bleibt es da und hört auf Strg+Alt+Umschalt+A bis J (Ziffern
-  gehen nicht, Strg+Alt+Ziffer schaltet in QEMU auf dessen Konsole um), so folgt XP jeder neuen Fenstergröße.
+  gehen nicht, Strg+Alt+Ziffer schaltet in QEMU auf dessen Konsole um), so folgt XP jeder neuen Fenstergröße. Ist das Bild im Vollbild
+  trotzdem kleiner als der Bildschirm, sagt die Seite das in einfachen Worten, mit einem Knopf, der es richtet (`xpzuklein`, `xpstellen`).
+  Programme, die ihre Liste ohne EDS_RAWMODE holen, sehen in XP auch mit PruningMode 0 nichts über etwa 1920 x 1130.
 - Windows XP flüssiger (gemessen an XP x64, Hilfsprogramm ab 36). **Mauszeiger:** XP malt ihn ohne Grafiktreiber ins Bild, er hinkt der Hand
   um den ganzen Weg VM, Video, Browser hinterher. `aufl.exe` (ab `AUFLFASSUNG` 2) macht ihn durchsichtig und meldet an COM1, welcher es
   gerade wäre, mit seinem Bild. Das Hilfsprogramm liest mit (`Zeigerdraht`), die Seite zeichnet ihn selbst (`eigenermaus`, `zeigerbild`). Nur

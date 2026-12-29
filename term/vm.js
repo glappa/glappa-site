@@ -1359,49 +1359,60 @@ function xpzeiger(m) {
 		return z;
 	};
 }
+/* XP so gross stellen wie das Fenster (es folgt ihm dann) oder fest auf [b, h]. eilig, der Knopf im Vollbild: laeuft aufl.exe dort schon, egal welche
+ * Fassung, genuegt ihm die neue Groesse. Als PC bleibt das Vollbild, wie es ist */
+async function xpstellen(m, { fest = null, zoom = m.c.schirm?.zoom || 100, kb = vmtasten(m.c), eilig = false } = {}) {
+	const c = m.c, r = m.rfb, folgt = !fest, schon = folgt && (eilig ? c.schirm?.folgt || c.schirm?.fassung : c.schirm?.folgt && c.schirm.fassung === AUFLFASSUNG);
+	if (!r) return;
+	if (kb !== vmtasten(c)) c.tasten = kb;
+	c.schirm = { ...c.schirm, folgt, zoom };
+	keep(c);
+	m.xpstand = "";
+	if (!m.pc) { show(c.id); if (m.home != null) view(1 << m.home); }
+	focus(m.desk || win);
+	await new Promise(ok => setTimeout(ok, 500));
+	const box = m.el.querySelector(".vnc") || m.el, ziel = fest || xpziel(m, box.clientWidth, box.clientHeight), war = r._fbWidth + "x" + r._fbHeight;
+	const anders = () => r._fbWidth + "x" + r._fbHeight !== war || xpgenau(r, ziel), warte = async sek => { for (let i = 0; i < sek * 4 && !anders(); i++) await new Promise(ok => setTimeout(ok, 250)); return anders(); };
+	const fertig = () => {
+		m.xpstand = ziel.join("x") + "=" + r._fbWidth + "x" + r._fbHeight;
+		if (!folgt) return hinweis(T`„${c.name}“ läuft jetzt mit ${r._fbWidth} × ${r._fbHeight}. In voller Größe siehst du das mit „Als PC benutzen (Vollbild)“.`);
+		c.schirm = { ...c.schirm, zuletzt: [ziel, ...(c.schirm.zuletzt || []).filter(a => a.join("x") !== ziel.join("x"))].slice(0, 6) };
+		keep(c);
+		hinweis(!xpgenau(r, ziel) ? T`„${c.name}“ folgt jetzt dem Fenster, so gut es gerade geht. Ganz ohne Rand passt es, sobald du sie einmal ausschaltest und wieder einschaltest.`
+			: m.pc ? T`Fertig. Das Bild ist jetzt so groß wie dein Bildschirm: ${r._fbWidth} × ${r._fbHeight}.` : T`„${c.name}“ folgt jetzt dem Fenster.`);
+	};
+	m.pc ? hinweis(T("Einen Moment, das Bild wird angepasst …")) : status("note", T`„${c.name}“ wird umgestellt …`);
+	m.xpnr = (m.xpnr || 0) + 1;
+	if (schon) { await turbo.ziffern(r, turbo.pruefziffern(...ziel)); if (await warte(4)) return fertig(); }   /* das Programm laeuft schon */
+	let da = {};
+	try {
+		const f = await fetch("term/aufl.exe");
+		if (f.ok) da = await wirt(c).gib(c.id, new File([await f.blob()], "aufl.exe"), 0, 1, () => {});
+	} catch { /* unten */ }
+	if (!da.ok) return hinweis(da.fehler || T("Das kleine Programm zum Umstellen ließ sich nicht in die VM geben."));
+	await new Promise(ok => setTimeout(ok, 4000));                          /* bis Windows die CD bemerkt */
+	turbo.loslassen(r);
+	r.sendKey(0xFFEB, "MetaLeft", true); r.sendKey(0x72, "KeyR"); r.sendKey(0xFFEB, "MetaLeft", false);   /* Ausfuehren */
+	await new Promise(ok => setTimeout(ok, 1200));
+	await turbo.tippe(r, AUFLEXE((folgt ? "folgen " : "") + ziel.join(" ")) + "\n", kb, () => {}, { win: true });
+	if (await warte(10)) return fertig();
+	hinweis(T`„${c.name}“ steht noch auf ${r._fbWidth} × ${r._fbHeight}. Ist Windows angemeldet und der Desktop zu sehen? Dann bitte noch einmal.`);
+}
+/* Im Vollbild ist das Bild von XP kleiner als der Bildschirm: sagen, was los ist, und ein Knopf, der es richtet. Folgt es sonst dem Fenster und tut es
+ * gerade nicht, bestimmt ein Spiel die Groesse */
+function xpzuklein(m, ist, [w, h]) {
+	const passend = () => xpstellen(m, { eilig: true });
+	if (m.gefangen || m.c.schirm?.folgt) return hinweis(T`Das Bild ist nur ${ist}, dein Bildschirm kann ${w} × ${h}. Läuft gerade ein Spiel? Dann stell es im Spiel ein: Einstellungen, Video oder Grafik, Auflösung ${w} × ${h}.`,
+		...(m.gefangen ? [] : [[T("Kein Spiel: Bild passend machen"), passend]]));
+	hinweis(T`Das Bild ist kleiner als dein Bildschirm: Windows zeigt ${ist}, dein Bildschirm kann ${w} × ${h}. Ein Klick, und es passt.`, [T("Bild passend machen"), passend], [T("So lassen"), () => focus(m.desk || win)]);
+}
 function aufloesung(m) {
 	const c = m.c, dpr = window.devicePixelRatio || 1, sb = Math.round(screen.width * dpr), sh = Math.round(screen.height * dpr);
 	const liste = (name, werte, jetzt) => { const l = Object.assign(document.createElement("select"), { ariaLabel: name }); for (const [v, t] of werte) l.append(Object.assign(document.createElement("option"), { value: v, textContent: t, selected: String(v) === String(jetzt) })); return l; };
 	const wahl = liste(T("Auflösung"), [["folgt", T("dem Fenster folgen (füllt es ganz)")], ...AUFLOESUNGEN.map(a => [a.join("x"), a.join(" × ") + (a[0] === sb && a[1] === sh ? T(" (dein Bildschirm)") : a[0] > sb || a[1] > sh ? T(" (größer als dein Bildschirm)") : "")])], "folgt");
 	const zoom = liste(T("Vergrößerung"), [[100, "100 %"], [125, "125 %"], [150, "150 %"], [175, "175 %"], [200, "200 %"]], c.schirm?.zoom || 100);
 	const kb = liste(T("Tastatur in der VM"), [["de", T("Deutsch (QWERTZ)")], ["us", "US (QWERTY)"]], vmtasten(c));
-	const los = async () => {
-		const r = m.rfb, folgt = wahl.value === "folgt", schon = c.schirm?.folgt && folgt && c.schirm.fassung === AUFLFASSUNG;
-		if (!r) return;
-		if (kb.value !== vmtasten(c)) c.tasten = kb.value;
-		c.schirm = { ...c.schirm, folgt, zoom: +zoom.value };
-		keep(c);
-		m.xpstand = "";
-		show(c.id);
-		if (m.home != null) view(1 << m.home);
-		focus(m.desk || win);
-		await new Promise(ok => setTimeout(ok, 500));
-		const box = m.el.querySelector(".vnc") || m.el, ziel = folgt ? xpziel(m, box.clientWidth, box.clientHeight) : wahl.value.split("x").map(Number), war = r._fbWidth + "x" + r._fbHeight;
-		const anders = () => r._fbWidth + "x" + r._fbHeight !== war || xpgenau(r, ziel), warte = async sek => { for (let i = 0; i < sek * 4 && !anders(); i++) await new Promise(ok => setTimeout(ok, 250)); return anders(); };
-		status("note", T`„${c.name}“ wird umgestellt …`);
-		m.xpnr = (m.xpnr || 0) + 1;
-		if (schon) { await turbo.ziffern(r, turbo.pruefziffern(...ziel)); if (await warte(4)) return fertig(r, ziel); }   /* das Programm laeuft schon */
-		let da = {};
-		try {
-			const f = await fetch("term/aufl.exe");
-			if (f.ok) da = await wirt(c).gib(c.id, new File([await f.blob()], "aufl.exe"), 0, 1, () => {});
-		} catch { /* unten */ }
-		if (!da.ok) return hinweis(da.fehler || T("Das kleine Programm zum Umstellen ließ sich nicht in die VM geben."));
-		await new Promise(ok => setTimeout(ok, 4000));                          /* bis Windows die CD bemerkt */
-		turbo.loslassen(r);
-		r.sendKey(0xFFEB, "MetaLeft", true); r.sendKey(0x72, "KeyR"); r.sendKey(0xFFEB, "MetaLeft", false);   /* Ausfuehren */
-		await new Promise(ok => setTimeout(ok, 1200));
-		await turbo.tippe(r, AUFLEXE((folgt ? "folgen " : "") + ziel.join(" ")) + "\n", kb.value, () => {}, { win: true });
-		if (await warte(10)) return fertig(r, ziel);
-		hinweis(T`„${c.name}“ steht noch auf ${r._fbWidth} × ${r._fbHeight}. Ist Windows angemeldet und der Desktop zu sehen? Dann bitte noch einmal.`);
-	};
-	const fertig = (r, ziel) => {
-		m.xpstand = ziel.join("x") + "=" + r._fbWidth + "x" + r._fbHeight;
-		if (!c.schirm.folgt) return hinweis(T`„${c.name}“ läuft jetzt mit ${r._fbWidth} × ${r._fbHeight}. In voller Größe siehst du das mit „Als PC benutzen (Vollbild)“.`);
-		c.schirm = { ...c.schirm, zuletzt: [ziel, ...(c.schirm.zuletzt || []).filter(a => a.join("x") !== ziel.join("x"))].slice(0, 6) };
-		keep(c);
-		hinweis(xpgenau(r, ziel) ? T`„${c.name}“ folgt jetzt dem Fenster.` : T`„${c.name}“ folgt jetzt dem Fenster, so gut es gerade geht. Ganz ohne Rand passt es, sobald du sie einmal ausschaltest und wieder einschaltest.`);
-	};
+	const los = () => xpstellen(m, { fest: wahl.value === "folgt" ? null : wahl.value.split("x").map(Number), zoom: +zoom.value, kb: kb.value });
 	wahl.onchange = () => { zoom.disabled = wahl.value !== "folgt"; };
 	sheet(T("AUFLÖSUNG"), T`Stellt den Bildschirm von „${c.name}“ ein. Am besten folgt er dem Fenster: ohne schwarze Ränder, auch im Vollbild. Ist die Schrift zu klein, nimm eine Vergrößerung.`,
 		make("div", "vmdaten", make("dl", "", make("dt", "", T("Auflösung")), make("dd", "", wahl), make("dt", "", T("Vergrößerung")), make("dd", "", zoom), make("dt", "", T("Tastatur der VM")), make("dd", "", kb)),
@@ -4396,16 +4407,16 @@ function pcmodus(c) {
 	/* Manche Desktops (Xfce) stellen sich nicht auf eine neue Groesse um, waehrend sie laufen. Beim Einschalten nimmt sie jeder.
 	 * Windows nicht: es braucht virtio-vga und den Grafiktreiber (mitwachsenwin), im Setup kommt er von selbst. */
 	if (m.rfb && eigen) setTimeout(() => {
-		const r = m.rfb, [w, h] = schirmgroesse(m, m.el.clientWidth, m.el.clientHeight);
-		if (!m.pc || !r || Math.abs(r._fbWidth - w) <= 16) return;
-		const bleibt = T`„${c.name}“ bleibt bei ${r._fbWidth} × ${r._fbHeight}.`, { soll, ist } = winvga(c);
-		if (xpschirm(c)) return hinweis(T`${bleibt} Größer geht es über ⋮, Werkzeuge, „Auflösung …“.`);
-		if (profil(c) !== "windows") return hinweis(T`${bleibt} Schalte sie aus und mit „Als PC starten“ wieder ein, dann nimmt sie ${w} × ${h}.`);
+		const r = m.rfb, xp = xpschirm(c), [w, h] = (xp ? xpziel : schirmgroesse)(m, m.el.clientWidth, m.el.clientHeight);
+		if (!m.pc || !r || (xp ? xpgenau(r, [w, h]) : Math.abs(r._fbWidth - w) <= 16)) return;
+		const ist = `${r._fbWidth} × ${r._fbHeight}`, { soll, ist: karte } = winvga(c), klein = T`Das Bild ist kleiner als dein Bildschirm: „${c.name}“ zeigt ${ist}, dein Bildschirm kann ${w} × ${h}.`;
+		if (xp) return xpzuklein(m, ist, [w, h]);
+		if (profil(c) !== "windows") return hinweis(T`${klein} So passt es: einmal ausschalten und mit „Als PC starten“ wieder einschalten.`);
 		if (soll === "aus") return;
-		hinweis(soll !== "virtio" ? T`${bleibt} Mit dieser Grafikkarte bleibt Windows so. Unter Bearbeiten, Anzeige, virtio-vga wählen, dann folgt es dem Fenster.`
-			: ist && ist !== "virtio" ? T`${bleibt} Sie läuft noch mit VGA: schalte sie aus und wieder ein, dann bekommt sie virtio-vga. Fehlt in Windows der Treiber: ⋮, Werkzeuge, „Bildschirm mitwachsen lassen“.`
-			: m.setup ? T`${bleibt} Windows richtet sich noch ein: am Ende des Setups kommt der Grafiktreiber von selbst, danach nimmt sie ${w} × ${h}.`
-			: T`${bleibt} In Windows fehlt noch der Grafiktreiber: ⋮, Werkzeuge, „Bildschirm mitwachsen lassen“ installiert ihn.`);
+		if (soll !== "virtio") return hinweis(T`${klein} So passt es: „Anzeige einstellen“ drücken und die Grafikkarte virtio-vga wählen.`, [T("Anzeige einstellen"), () => { raus(); editfast(c, "Anzeige"); }]);
+		if (karte && karte !== "virtio") return hinweis(T`${klein} So passt es: einmal ausschalten und wieder einschalten.`);
+		if (m.setup) return hinweis(T`Windows richtet sich noch ein. Danach wird das Bild von selbst so groß wie dein Bildschirm (${w} × ${h}). Du musst nichts tun.`);
+		hinweis(T`${klein} Windows fehlt dafür noch ein Treiber.`, [T("Treiber installieren"), () => { raus(); mitwachsen(m); }]);
 	}, 5000);
 }
 apps["vm-als-pc"] = () => { const c = cur(); if (c) pcmodus(c); else show(null); };

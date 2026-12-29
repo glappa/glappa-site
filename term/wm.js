@@ -703,7 +703,7 @@ export function hinweis(text, ...knoepfe) {
 	for (const [t, fn] of knoepfe) { const b = document.createElement("button"); b.textContent = t; b.onclick = () => { m.remove(); fn(); }; m.append(b); }
 	m.onclick = e => { if (e.target === m || e.target.tagName === "SPAN") m.remove(); };
 	wm.append(m);
-	setTimeout(() => m.remove(), 7000);
+	setTimeout(() => m.remove(), knoepfe.length ? 20000 : 7000);   /* mit Knopf laenger: erst lesen, dann druecken */
 }
 /* Menue mit Eintraegen [Text, Funktion], aufgeklappt an der Maus. Ohne Funktion: Zwischenueberschrift. */
 export function popmenu(head, items, e) {
