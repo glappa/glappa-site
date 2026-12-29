@@ -6588,7 +6588,8 @@ class Turbo:
             elif win and w.accel == 'whpx':        # Windows 11 (24H2) startet nicht ohne SSE4.2 und POPCNT, das Grundmodell hat beides nicht
                 hw_beschl = ['-accel', 'whpx', '-cpu', 'qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt']
             elif w.accel in ('kvm', 'hvf') and isinstance(d.get('karte'), dict) and d['karte'].get('xp') and not v and not weg:
-                hw_beschl = hw_beschl[:-1] + [hw_beschl[-1] + OHNE_AVX]
+                # Mit eigener Grafikkarte (VFIO) dazu ohne KVM-Kennung: die Treiber von NVIDIA fuer XP verweigern sich sonst (Code 43)
+                hw_beschl = hw_beschl[:-1] + [hw_beschl[-1] + OHNE_AVX + (',kvm=off' if durch and w.accel == 'kvm' else '')]
             frisch = not os.path.exists(w.p(f'{i}.qcow2')) or os.path.getsize(w.p(f'{i}.qcow2')) < 64 << 20   # noch nichts installiert
             treiber = win and not analyse and self.treiber()
             if analyse and not frisch and not os.path.exists(w.p(f'.{i}.tarn')):   # eingerichtet vor Hilfsprogramm 15 (tarn_merken)
