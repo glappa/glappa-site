@@ -101,8 +101,8 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 }
 #bar span { flex: none; padding: 0 9px; }
 #bar .tag { position: relative; cursor: pointer; touch-action: none; }
-#bar .tag.on, #bar .name.on, #bar .item.on { color: #000; background: var(--neon-green); }
-#bar .tag:hover:not(.on), #bar .layout:hover, #bar .menu:hover, #bar .full:hover, #bar .item:hover:not(.on) { background: var(--g5); }
+#bar .tag.on, #bar .name.on, #bar .item.on, #bar .full.on { color: #000; background: var(--neon-green); }
+#bar .tag:hover:not(.on), #bar .layout:hover, #bar .menu:hover, #bar .full:hover:not(.on), #bar .item:hover:not(.on) { background: var(--g5); }
 /* Quadrat oben links: leer = belegt, voll = hier liegt das aktive Fenster */
 #bar .some::before, #bar .full.tag::before {
 	content: '';
@@ -256,7 +256,7 @@ nav.nav, .term-wrap { position: relative; z-index: 1; }
 .helfer form input::placeholder { color: #888; }
 .helfer form button { padding: 0 20px; font: inherit; font-weight: bold; color: #000; background: var(--neon-green); border: 0; cursor: pointer; }
 
-/* ── Vollbild: alles zwischen den Laufschriften ── */
+/* ── Terminal so gross wie die Seite, oder Vollbild (wm.js stelle): alles zwischen den Laufschriften ── */
 body.wmfull { overflow: hidden; }
 body.wmfull .term-wrap { position: static; }
 body.wmfull #wm { position: fixed; inset: 32px 0; z-index: 800; height: auto; border-radius: 0; }

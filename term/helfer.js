@@ -54,7 +54,7 @@ const wissenDE = bereite([
 	["fokus; maus drüber|drueber; fenster spring|kommt nach vorn|ausgewählt; ausgewählt",
 		"Beim Kacheln wählt die Maus das Fenster, über dem sie steht. Schweben die Fenster, wählt erst ein Klick eins aus und holt es nach vorn, wie bei Windows."],
 	["vollbild; fullscreen; ganze bildschirm",
-		"Klick ganz rechts oben auf ⛶ oder drück Alt+Umschalt+F."],
+		"Klick ganz rechts oben auf ⛶ oder drück Alt+Umschalt+F: Einmal, und das Terminal füllt die Seite, der Browser bleibt ein Fenster. Nochmal, und es füllt den ganzen Bildschirm. Beim dritten Mal ist es wieder normal groß."],
 	["schrift; schrift groß|größ|klein|änder; lesbar",
 		"Strg und Mausrad vergrößert das Fenster unter der Maus, auch Programme aus der VM. Alt und + oder - ändert die Schrift überall."],
 	["zoom; vergrößer; verkleiner; heranzoom",

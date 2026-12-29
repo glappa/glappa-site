@@ -417,7 +417,8 @@ function drawbar() {
 	if (oben) bar.append(uhrteile.datum, uhrteile.zeit);
 	anzeigezeile();
 	el("menu", t("Menü"), bar).title = t("Programme (Alt+P)");
-	el("full", "⛶", bar).title = t("Vollbild (Alt+Umschalt+F)");
+	el(groesse ? "full on" : "full", "⛶", bar).title = groesse === "schirm" ? t("Zurück zur normalen Größe (Alt+Umschalt+F)")
+		: groesse ? t("Jetzt der ganze Bildschirm (Alt+Umschalt+F), nochmal: normale Größe") : t("Terminal so groß wie die Seite (Alt+Umschalt+F), nochmal: ganzer Bildschirm");
 }
 
 /* Die Namen davor kommen aus der VM, auf Deutsch ("Platte 3G/10G"): hier uebersetzt */
@@ -539,18 +540,24 @@ export function raus() {
 document.addEventListener("fullscreenchange", () => {
 	if (document.fullscreenElement) return;
 	raus();
-	if (document.body.classList.contains("wmfull")) fullscreen();   /* mit Esc hinaus */
+	if (groesse === "schirm") stelle("");   /* mit Esc hinaus */
 });
 function togglebar() { bar.hidden = !bar.hidden; arrange(); }
-/* Vollbild: das echte, und darin gehoeren alle Tasten der VM, auch Strg+W, Strg+T, Alt+Tab und die Windows-Taste (Chrome
- * und Edge, navigator.keyboard.lock). Esc gedrueckt halten geht immer hinaus. */
-function fullscreen() {
-	if (pc) return raus();
-	const an = document.body.classList.toggle("wmfull");
-	if (an) document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => navigator.keyboard?.lock?.()).catch(() => {});   /* sonst wenigstens das ganze Browserfenster */
-	else { navigator.keyboard?.unlock?.(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+/* Zwei Groessen ueber die normale hinaus, der Knopf ⛶ geht reihum:
+ *  seite   das Terminal fuellt die Seite, der Browser bleibt ein Fenster
+ *  schirm  das echte Vollbild, und darin gehoeren alle Tasten der VM, auch Strg+W, Strg+T, Alt+Tab und die Windows-Taste
+ *          (Chrome und Edge, navigator.keyboard.lock). Esc gedrueckt halten geht immer hinaus. */
+let groesse = "";
+function stelle(neu) {
+	if (pc) raus();
+	const vorher = groesse;
+	groesse = neu;
+	document.body.classList.toggle("wmfull", !!neu);
+	if (neu === "schirm") document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => navigator.keyboard?.lock?.()).catch(() => {});   /* sonst wenigstens die ganze Seite */
+	else if (vorher === "schirm") { navigator.keyboard?.unlock?.(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 	arrange();
 }
+function fullscreen() { if (pc) raus(); else stelle(groesse === "schirm" ? "" : groesse ? "schirm" : "seite"); }
 /* ── Strg+W ──
  * In einem gewoehnlichen Tab gehoert es dem Browser, die Seite bekommt das Druecken nie zu sehen. Damit es nicht aus
  * Versehen alles schliesst, waehrend man in einer VM tippt, fragt der Browser dann nach. Bleibt man, bekommt die VM ihr
@@ -582,7 +589,7 @@ addEventListener("beforeunload", e => {
 		strgw(c);
 		if (firefox) hinweis(t("Strg+W gehört in Firefox dem Browser, keine Webseite kommt daran. Unter Windows fängt es das Hilfsprogramm für die VM ab, "
 			+ "dazu Strg+T und Strg+N, im Vollbild auch Alt+Tab und die Windows-Taste."), [t("Hilfsprogramm einrichten"), () => spawn("vm-neu")]);
-		else hinweis(t("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM."), [t("Vollbild"), () => document.body.classList.contains("wmfull") || fullscreen()], ...(app ? [[t("Als App"), installieren]] : []));
+		else hinweis(t("Strg+W gehört hier eigentlich dem Browser. Im Vollbild oder als App geht es ohne Nachfrage an die VM."), [t("Vollbild"), () => groesse === "schirm" || stelle("schirm")], ...(app ? [[t("Als App"), installieren]] : []));
 	}, 400);
 });
 function togglemax() { if (sel) { sel.max = !sel.max; arrange(); focus(sel); gemerkt(sel); } }
@@ -932,7 +939,10 @@ function deskmenu(e) {
 		[t("Schrift größer (Alt++)"), () => setfont(+1)],
 		[t("Schrift kleiner (Alt+-)"), () => setfont(-1)],
 		[bar.hidden ? t("Leiste zeigen (Alt+B)") : t("Leiste ausblenden (Alt+B)"), togglebar],
-		[pc || document.body.classList.contains("wmfull") ? t("Vollbild beenden") : t("Vollbild (alle Tasten an die VM)"), fullscreen],
+		...(pc ? [[t("Vollbild beenden"), fullscreen]] : [
+			[mark(groesse === "seite") + t("Terminal so groß wie die Seite"), () => stelle(groesse === "seite" ? "" : "seite")],
+			[mark(groesse === "schirm") + t("Vollbild (alle Tasten an die VM)"), () => stelle(groesse === "schirm" ? "" : "schirm")],
+		]),
 		...(app ? [[t("Als App installieren (Strg+W geht dann an die VM)"), installieren]] : []),
 	], e);
 }

@@ -29,7 +29,7 @@ export const wissen = [
 	["focus; mouse over|hover; window jump|front|selected; selected",
 		"When tiling, the mouse picks the window it is over. When windows float, a click picks one and brings it to the front, like on Windows."],
 	["fullscreen; full screen; whole screen",
-		"Click ⛶ at the very top right or press Alt+Shift+F."],
+		"Click ⛶ at the very top right or press Alt+Shift+F: once, and the terminal fills the page while the browser stays a window. Again, and it fills the whole screen. The third time it is back to its normal size."],
 	["font; text big|bigger|small|smaller|size|change; readable",
 		"Ctrl and the mouse wheel enlarges the window under the mouse, programs from the VM too. Alt and + or - changes the font everywhere."],
 	["zoom; enlarg; magnif; zoom in|out",

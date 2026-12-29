@@ -18,7 +18,10 @@ export default {
 	/* ── wm.js: Leiste, Menues, Fenster ── */
 	"Menü": "Menu",
 	"Programme (Alt+P)": "Programs (Alt+P)",
-	"Vollbild (Alt+Umschalt+F)": "Fullscreen (Alt+Shift+F)",
+	"Terminal so groß wie die Seite (Alt+Umschalt+F), nochmal: ganzer Bildschirm": "Terminal as big as the page (Alt+Shift+F), again: whole screen",
+	"Jetzt der ganze Bildschirm (Alt+Umschalt+F), nochmal: normale Größe": "Now the whole screen (Alt+Shift+F), again: normal size",
+	"Zurück zur normalen Größe (Alt+Umschalt+F)": "Back to normal size (Alt+Shift+F)",
+	"Terminal so groß wie die Seite": "Terminal as big as the page",
 	"Zurück ins Fenster": "Back to the window",
 	"Neue Fassung: F5": "New version: F5",
 	"Auf dem Server liegt eine neue Fassung dieser Seite, hier läuft noch die alte. Neu laden holt sie. Schnelle VMs und die Server-VM laufen dabei weiter, Privat surfen und VMs im Browser gehen aus.":
