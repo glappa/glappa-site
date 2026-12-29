@@ -115,7 +115,9 @@ WIN = sys.platform == 'win32'
 # 36 Windows XP mit dem Mauszeiger der Seite statt dem gemalten (Zeigerdraht, tools/aufl): er folgt der Hand ohne Umweg
 # 37 Windows XP: nie mehr zwei Mauszeiger. XP reicht von COM1 erst weiter, wenn 14 Zeichen da sind, einer je Sekunde kam also nur alle 14 s
 #    an, und dazwischen malte es seinen wieder. Farbige Zeiger bekommt die Seite jetzt auch mit ihrem Bild
-WERKZEUGE = 37
+# 38 Windows XP ohne AVX (OHNE_AVX): XP schaltet es nicht frei, manche Programme fragen aber nur den Prozessor und stuerzten dann ab.
+#    Dazu Platten, die nur hier auf dem PC eingetragen sind (ID.platten), auch in WSL
+WERKZEUGE = 38
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -146,6 +148,9 @@ TREIBER = ('virtio-win-0.1.302.iso', '303f7ae40dad495d6ae474fdc571df58958a4dbc5c
            'https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso')
 # Windows-VMs mit KVM: Hyper-V-Optimierungen (wie <hyperv> im Virtual Machine Manager), dazu sieht Windows kein KVM (kvm=off, eigener
 # Hersteller): manche Treiber (aeltere von NVIDIA) und Anti-Cheat-Programme verweigern sich sonst in einer VM.
+# Windows XP sichert die breiten Register von AVX nicht und gibt sie darum nicht frei: jeder solche Befehl ist dort ein ungueltiger. Ein
+# Programm, das nur den Prozessor fragt und nicht auch das System, stuerzt ab. Also bietet der Prozessor es XP gar nicht erst an.
+OHNE_AVX = ',-xsave,-avx,-avx2,-fma,-f16c,-avx-vnni,-vaes,-vpclmulqdq,-avx512f'
 HYPERV = ('hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-synic,hv-stimer,hv-frequencies,hv-time,hv-reset,hv-tlbflush,hv-ipi,'
           'hv-vendor-id=GlappaKVM,kvm=off')
 # Die Antwortdatei fuer das Windows-Setup (Antwort-CD, antwort_cd()). Sie beantwortet nichts, was man sehen will (Sprache, Edition,
@@ -6450,6 +6455,8 @@ class Turbo:
                              + (',host-cache-info=on,l3-cache=off' if plan and threads > 1 else '')]
             elif win and w.accel == 'whpx':        # Windows 11 (24H2) startet nicht ohne SSE4.2 und POPCNT, das Grundmodell hat beides nicht
                 hw_beschl = ['-accel', 'whpx', '-cpu', 'qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt']
+            elif w.accel in ('kvm', 'hvf') and isinstance(d.get('karte'), dict) and d['karte'].get('xp') and not v and not weg:
+                hw_beschl = hw_beschl[:-1] + [hw_beschl[-1] + OHNE_AVX]
             frisch = not os.path.exists(w.p(f'{i}.qcow2')) or os.path.getsize(w.p(f'{i}.qcow2')) < 64 << 20   # noch nichts installiert
             treiber = win and not analyse and self.treiber()
             if analyse and not frisch and not os.path.exists(w.p(f'.{i}.tarn')):   # eingerichtet vor Hilfsprogramm 15 (tarn_merken)
@@ -6736,16 +6743,39 @@ class Turbo:
                               'übernimm dort die ganze VM: Neue VM, „Aus dem Virtual Machine Manager“.', 'kennung': 'P1'}
         return {'format': bild_art(pfad)}
 
+    def hiesige_platten(self, i):
+        """Platten, die nur hier auf dem PC eingetragen sind, in ID.platten neben ID.qcow2: [{"pfad": "/mnt/n/spiele.img", "format": "raw",
+        "bus": "virtio", "platz": 7}]. Die Seite sieht und aendert sie nicht. So haengt auch in WSL eine Platte von einem anderen Laufwerk
+        an der VM. platz: der Steckplatz (PCI), damit Windows sie immer am selben findet und den anderen Geraeten ihrer bleibt. Fehlt die
+        Datei (Laufwerk nicht da), startet die VM ohne sie."""
+        w, out = self.wirt, []
+        try:
+            with open(w.p(f'{i}.platten'), encoding='utf-8') as f:
+                liste = json.load(f)
+        except (OSError, ValueError):
+            return out
+        for p in liste if isinstance(liste, list) else []:
+            pfad = p.get('pfad') if isinstance(p, dict) else None
+            if not isinstance(pfad, str) or not pfad.startswith('/') or '..' in pfad.split('/') or len(out) >= 4:
+                continue
+            if lauf(w.cmd(['sh', '-c', 'test -f "$1" && test -w "$1"', 'sh', pfad]), timeout=20).returncode:
+                print(f'VM {i}: die Platte {pfad} ist gerade nicht da, sie startet ohne sie.', flush=True)
+                continue
+            out.append({'hier': pfad, 'format': 'qcow2' if p.get('format') == 'qcow2' else 'raw', 'bus': p.get('bus'),
+                        'platz': p['platz'] if isinstance(p.get('platz'), int) and 1 < p['platz'] < 32 else 0})
+        return out
+
     def weitere_platten(self, i, hw, geheim, cache, aio):
         """QEMUs Argumente fuer die weiteren Platten (hw.platten: [{pfad} oder {name, gb}, mit bus]) oder eine Antwort mit Fehler. Neue
         legt es beim ersten Start in platten/ID-NAME.qcow2 an, mit Passwort, wenn die VM eins hat. virtio braucht in Windows den
         Treiber von der Treiber-CD, SATA geht ueberall (ein eigener Controller, am ersten haengen die Laufwerke)."""
         w, out, sata = self.wirt, [], 0
-        for k, p in enumerate(hw.get('platten') or [] if isinstance(hw.get('platten'), list) else []):
-            if not isinstance(p, dict) or k >= 6:
-                continue
-            bus = p.get('bus') if p.get('bus') in ('virtio', 'sata') else 'virtio'
-            if p.get('pfad'):
+        seite = [p for p in hw.get('platten') or [] if isinstance(p, dict)][:6] if isinstance(hw.get('platten'), list) else []
+        for k, p in enumerate([{n: x for n, x in p.items() if n != 'hier'} for p in seite] + self.hiesige_platten(i)):
+            bus, platz = p.get('bus') if p.get('bus') in ('virtio', 'sata') else 'virtio', ''
+            if p.get('hier'):
+                datei, fmt, zu, platz = p['hier'].replace(',', ',,'), p['format'], False, f",addr={p['platz']:#x}" if p['platz'] else ''
+            elif p.get('pfad'):
                 pr = self.platte_pruefen(p['pfad'])
                 if pr.get('fehler'):
                     return {**pr, 'fehler': f'Platte {k + 2}: ' + pr['fehler']}
@@ -6769,7 +6799,7 @@ class Turbo:
                     return {'fehler': 'Die Platte ist verschlüsselt.', 'passwort': True}
             o = f'file={datei},if=none,id=zusatz{k},format={fmt},discard=unmap,cache={cache}{aio}' + (',encrypt.key-secret=geheim' if zu else '')
             if bus == 'virtio':
-                out += ['-drive', o, '-device', f'virtio-blk-pci,drive=zusatz{k}']
+                out += ['-drive', o, '-device', f'virtio-blk-pci,drive=zusatz{k}{platz}']
             else:
                 out += [*(['-device', 'ich9-ahci,id=zsata'] if not sata else []), '-drive', o, '-device', f'ide-hd,drive=zusatz{k},bus=zsata.{sata}']
                 sata += 1
@@ -7538,7 +7568,7 @@ class Turbo:
         shutil.rmtree(self.wirt.p(f'.{i}.lauf'), ignore_errors=True)     # ihre Sockets (Kaefig)
         for f in (f'.{i}.netz', f'.{i}.sperre', f'.{i}.relais', f'.{i}.ab', f'.{i}.ein', f'{i}.qcow2', f'{i}.log', f'{i}.basis', f'{i}.stand', f'.{i}.geheim', f'.{i}.konto',
                   f'{i}.efivars', f'.{i}.antwort.iso', f'.{i}.vga.bin', f'.{i}.tpm.sock', f'.{i}.pro', f'.{i}.sauber', f'.{i}.zustand', f'.{i}.tarn',
-                  f'{i}.karte', f'{i}.fluechtig'):   # das Merkmal zuletzt
+                  f'{i}.karte', f'{i}.platten', f'{i}.fluechtig'):   # das Merkmal zuletzt
             try:
                 os.remove(self.wirt.p(f))
             except OSError:

@@ -259,6 +259,8 @@ bleibt das Setup der x64 Edition mit STOP 0x000000A5 stehen. Erkannt werden sie 
 `AMD64`), beim Aussuchen im Browser (`look()` in `bilder.js`) und im Hilfsprogramm (`xp_bit()`, `info.xp`), nicht nur am Namen. Eine VM,
 auf der noch nichts installiert ist, stellt sich beim Einschalten von selbst um (`xpmerken()`), eine mit Windows darauf nie. Solange nichts
 installiert ist, startet zuerst die CD: ein abgebrochenes Setup hinterlaesst Startsektoren, an denen der PC sonst schwarz haengt.
+Ab Hilfsprogramm 38 zeigt der Prozessor XP kein AVX (`OHNE_AVX`): XP gibt die breiten Register nicht frei, jeder solche Befehl ist dort ungültig.
+Programme, die nur den Prozessor fragen und nicht auch das System, stürzten damit ab.
 
 **Werkzeuge** im Menue ⋮ einer laufenden schnellen VM (`werkzeug()` in `vmturbo.py`): Einfrieren/Auftauen (QMP
 `stop`/`cont`, die Karte zeigt „eingefroren“), Text eintippen (Taste fuer Taste als Scancodes, deutsche oder US-Belegung,
@@ -329,6 +331,9 @@ qcow2, raw, vdi, vmdk, vhdx oder vhd, `bild_art()`): `ID.qcow2` wird nur ein Ver
 und Firmware stellt man so ein, wie Windows installiert wurde; der TPM-Chip ist neu (BitLocker fragt dann einmal nach dem
 Wiederherstellungsschluessel). Welche es gibt, sucht `platten()` (`POST platten`): in den Speicher-Pools von libvirt und im eigenen
 Ordner, drei Ebenen tief. Eine eigene VM nimmt nur, was QEMU als dieser Benutzer lesen und schreiben darf (sonst P1).
+In WSL gibt es die Auswahl „Vorhandene dazu“ nicht. Dort (und überall) nimmt das Hilfsprogramm ab 38 auch eine Datei `~/glappa-vms/ID.platten`:
+`[{"pfad": "/mnt/n/spiele.img", "format": "raw", "bus": "virtio", "platz": 7}]`. `platz` ist der Steckplatz (PCI): bleibt er gleich, sucht Windows
+keinen neuen Treiber. Die Seite kennt diese Platten nicht; fehlt die Datei, startet die VM ohne sie.
 
 **Aus dem Virtual Machine Manager** (Karte bei Neue VM, wenn libvirt da ist, `uebernehmen()` und `editlibvirt()` in `vm.js`, `lv_*` in
 `vmturbo.py`): Eine VM, die schon im Virtual Machine Manager steht, nimmt die Seite so, wie sie ist, samt durchgereichter Grafikkarte,
