@@ -549,7 +549,6 @@ export default {
 	" (landen in ~/Downloads, heraus mit: runterladen DATEI)": " (they land in ~/Downloads, out with: runterladen FILE)",
 	" (liegen dann auf einer CD im Laufwerk der VM)": " (they're then on a CD in the VM's drive)",
 	"keiner": "none",
-	"je weniger Hardware, desto weniger verrät sie": "the less hardware, the less it gives away",
 	"Soundkarte einbauen": "Add a sound card",
 	"Soundkarte": "Sound card",
 	"Intel HD Audio: modern": "Intel HD Audio: modern",

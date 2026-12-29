@@ -35,8 +35,10 @@ RUN set -e; cd /tmp; \
     ! grep -q 'file://' $p/chrome/userChrome.css; ls -la $p $p/chrome; chown -R 1000:1000 /tb
 
 # ── Was er an Bibliotheken braucht (er ist fuer glibc gebaut, Alpine hat musl) ──
+# libavcodec: H.264 und AAC, das nehmen die meisten Videoseiten. Er bringt es selbst nicht mit, ohne sagen sie "No valid sources" oder
+# aehnlich. libpulse: der Weg zum Ton (root/etc/glappa/ton). Beides ist auf den meisten Linux-Rechnern da, ohne faellt man eher auf.
 FROM debian:stable-slim AS unterbau
-RUN set -e; apt-get update -qq; apt-get upgrade -y -qq >/dev/null 2>&1; apt-get install -y -qq --no-install-recommends libgtk-3-0t64 libdbus-1-3 libasound2t64 libx11-xcb1 libxrandr2 libxtst6 >/dev/null 2>&1; \
+RUN set -e; apt-get update -qq; apt-get upgrade -y -qq >/dev/null 2>&1; apt-get install -y -qq --no-install-recommends libgtk-3-0t64 libdbus-1-3 libasound2t64 libx11-xcb1 libxrandr2 libxtst6 libavcodec61 libpulse0 >/dev/null 2>&1; \
     echo 'user:x:1000:1000::/home/user:/bin/bash' >> /etc/passwd; echo 'user:x:1000:' >> /etc/group; mkdir -p /home/user /opt/tor-browser; \
     rm -rf /var/lib/apt /var/cache /var/log/* /usr/share/doc /usr/share/man /usr/share/locale /usr/share/info /etc/machine-id; du -xsh /
 
@@ -51,7 +53,7 @@ FROM amd64/alpine:3.25 AS root
 RUN apk upgrade -q -U && apk add -q alpine-base openrc linux-virt mkinitfs eudev udev-init-scripts udev-init-scripts-openrc \
         xorg-server xf86-input-libinput xinit xsetroot xrandr setxkbmap xkbcomp xkeyboard-config dbus dbus-x11 \
         libx11 libxft libxinerama fontconfig font-dejavu tor nftables bubblewrap bash spice-vdagent spice-vdagent-openrc \
-        e2fsprogs nnn nano less curl gpg gpg-agent exiv2 coreutils
+        e2fsprogs nnn nano less curl gpg gpg-agent exiv2 coreutils pulseaudio
 COPY --from=glappa-suckless /out/usr /usr
 COPY glappa-linux/root/etc/glappa/stars.xbm glappa-linux/root/etc/glappa/Xresources /etc/glappa/
 COPY glappa-turbo/root/etc/glappa/anpassen glappa-turbo/root/etc/glappa/draht glappa-turbo/root/etc/glappa/umgebung glappa-turbo/root/etc/glappa/stil glappa-turbo/root/etc/glappa/farben /etc/glappa/
@@ -63,8 +65,8 @@ COPY --from=durchlass /durchlass /usr/local/bin/
 COPY --from=unterbau / /kaefig
 COPY --from=browser /tb /kaefig/opt/tor-browser
 RUN set -e; \
-    chmod 755 / /etc /etc/glappa /etc/glappa/* /etc/acpi/PWRF/* /usr/local/bin/*; chmod 644 /etc/inittab /etc/nftables.nft /etc/tor/torrc /etc/glappa/umgebung /etc/glappa/stars.xbm /etc/glappa/Xresources; \
-    adduser -D -s /bin/bash user; for g in video input; do adduser user $g; done; rm -f /home/user/.xsession; echo '. /etc/glappa/bashrc' > /home/user/.bashrc; echo '. ~/.bashrc' > /home/user/.bash_profile; chown user:user /home/user/.bashrc /home/user/.bash_profile; mkdir -p /daten; passwd -l root >/dev/null; \
+    chmod 755 / /etc /etc/glappa /etc/glappa/* /etc/acpi/PWRF/* /usr/local/bin/*; chmod 644 /etc/inittab /etc/nftables.nft /etc/tor/torrc /etc/glappa/umgebung /etc/glappa/ton.pa /etc/glappa/stars.xbm /etc/glappa/Xresources; \
+    adduser -D -s /bin/bash user; for g in video input audio; do adduser user $g; done; rm -f /home/user/.xsession; echo '. /etc/glappa/bashrc' > /home/user/.bashrc; echo '. ~/.bashrc' > /home/user/.bash_profile; chown user:user /home/user/.bashrc /home/user/.bash_profile; mkdir -p /daten; passwd -l root >/dev/null; \
     addgroup -S durchlass; adduser -S -D -H -h /dev/null -s /sbin/nologin -G durchlass durchlass; \
     for s in devfs dmesg udev udev-trigger udev-settle; do rc-update add $s sysinit; done; \
     for s in modules sysctl hostname bootmisc nftables networking; do rc-update add $s boot; done; \

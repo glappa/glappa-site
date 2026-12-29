@@ -29,7 +29,7 @@ import * as ssh from "./ssh.js";
 import * as server from "./server.js";
 import { fremd, quelle } from "./ton.js";
 import { oeffnen as schluessel } from "./schluessel.js";
-import "./fang.js";                       /* Strg+W, Strg+T ... und im Vollbild Alt+Tab an die VM (Hilfsprogramm, Windows) */
+import "./fang.js";                       /* Strg+W, Strg+T ... und im Vollbild Alt+Tab an die VM (Hilfsprogramm) */
 import { t as T, wort, ort } from "./sprache.js";   /* T: hier heissen viele lokale Werte t */
 
 const systems = {
@@ -633,7 +633,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 40;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 41;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -1102,9 +1102,9 @@ async function editfast(c, auf = "Allgemein") {
 			disklw && [T("Diskettenlaufwerk"), disklw.box, make("br"), klein(T("Laufwerk A:, schreibgeschützt. Etwa für Treiber beim Setup von Windows XP (F6) oder Startdisketten."))],
 			[T("Dateien vom PC"), anon ? T("nimmt sie nicht an, damit nichts darin auf dich zeigt") : T("ins Fenster ziehen"), anon ? "" : klein(xp ? T(" (landen in Eigene Dateien)") : basis ? T(" (landen in ~/Downloads, heraus mit: runterladen DATEI)") : T(" (liegen dann auf einer CD im Laufwerk der VM)"))]),
 		Audio: teil("Audio",
-			[T("Ton"), ...(anon ? fest(T("keiner"), T("je weniger Hardware, desto weniger verrät sie")) : [haken("ton", T("Soundkarte einbauen")), nachher])],
+			[T("Ton"), haken("ton", T("Soundkarte einbauen")), nachher],
 			anon ? null : [T("Soundkarte"), auswahl("soundkarte", [["hda", T("Intel HD Audio: modern")], ["ac97", T("AC'97: Windows XP und älter")], ["sb16", T("Sound Blaster 16: DOS, nur mit i440FX")]], T("Soundkarte")), nachher],
-			anon ? null : [T("Ausgabe"), T("über diese Seite"), klein(T(" (der Ton kommt mit dem Bild, am PC selbst bleibt QEMU still)"))]),
+			[T("Ausgabe"), T("über diese Seite"), klein(T(" (der Ton kommt mit dem Bild, am PC selbst bleibt QEMU still)"))]),
 		Netzwerk: teil(T("Netzwerk"),
 			[T("Netzwerkkarte"), ...(anon ? fest("virtio-net", T("nur über Tor")) : [nicwahl, nachher])],
 			anon ? null : [T("MAC-Adresse"), mac, " ", button(T("Neu"), () => { mac.value = zufallsmac(); }, "leise"), nachher],

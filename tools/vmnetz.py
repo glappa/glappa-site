@@ -19,7 +19,7 @@ lokalen Netz, nicht im VPN. GLAPPA_LAN_IP=... legt sie fest, falls die falsche e
 
 Das Gegenstueck im Browser ist term/netz.js, dort steht auch der Aufbau der Rahmen.
 Beim lokalen Testen steckt das hier schon in terminal-lokal.py."""
-import atexit, base64, hashlib, http.client, http.server, ipaddress, json, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
+import atexit, base64, hashlib, http.client, http.server, ipaddress, json, os, queue, re, select, shutil, socket, struct, subprocess, sys, threading, time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -760,7 +760,7 @@ router = Router()
 atexit.register(router.alle_zu)
 
 
-# ── Tasten, die der Browser fuer sich behaelt, gehoeren der VM (nur unter Windows) ──
+# ── Tasten, die der Browser fuer sich behaelt, gehoeren der VM (Windows, und Linux mit X11: TastenfangX) ──
 # Firefox laesst Strg+W, Strg+T, Strg+N, Strg+Tab ... keiner Seite (reserved="true"), auch nicht im Vollbild, Chrome und Edge nur
 # im Vollbild (Keyboard Lock). Eine echte VM-Software faengt sie mit einem Tastatur-Haken von Windows ab, das macht dieses Programm
 # fuer terminal.html (term/fang.js). Die Seite meldet ueber /netz/tasten alle paar hundert Millisekunden, ob bei ihr eine VM den
@@ -790,7 +790,7 @@ class Tastenfang:
         self.geschluckt = {}         # vk -> (Seite, Keysym): ihr Druck gehoert der VM, also auch das Loslassen
         self.esc = 0.0               # seit wann Esc (geschluckt) gehalten wird
         self.esc_frei = False        # Esc wurde lange genug gehalten: bis zum Loslassen gehoert es wieder dem Browser
-        self.faden, self.tid, self.u32 = None, 0, None
+        self.faden, self.tid, self.u32, self.wach = None, 0, None, None
         self.test = os.environ.get('GLAPPA_TASTEN_TEST') == '1'     # auch eingespielte Tasten (SendInput): nur fuer Tests
 
     def seite(self, ws):
@@ -798,16 +798,16 @@ class Tastenfang:
         if not self.starten():
             return
         with self.lock:
-            self.seiten[ws] = {'art': 'aus', 'titel': '', 'zeit': 0.0}
+            self.seiten[ws] = {'art': 'aus', 'titel': '', 'zeit': 0.0, 'maus': False}
         try:
             while True:
                 d = json.loads(ws.recv() or b'{}')
                 art, titel = d.get('art'), str(d.get('titel') or '')[:200]
-                neu = {'art': art if art in ('fenster', 'voll') else 'aus', 'titel': titel if len(titel) >= 3 else '', 'zeit': time.monotonic()}
+                neu = {'art': art if art in ('fenster', 'voll') else 'aus', 'titel': titel if len(titel) >= 3 else '', 'zeit': time.monotonic(), 'maus': d.get('maus') is True}
                 with self.lock:
                     war = self.seiten.get(ws, {}).get('art')
                     self.seiten[ws] = neu
-                if war == 'aus' and neu['art'] != 'aus':
+                if war == 'aus' and neu['art'] != 'aus' or self.wach:
                     self.melde(WM_AN)      # jedes Mal neu einhaengen: Windows wirft einen Haken still hinaus, der einmal zu langsam war
         except (ConnectionError, OSError, ValueError, AttributeError):
             pass
@@ -974,7 +974,139 @@ class Tastenfang:
                 da = u32.SetWindowsHookExW(13, self.proc, k32.GetModuleHandleW(None), 0)     # WH_KEYBOARD_LL
 
 
-TASTEN = Tastenfang()
+# Unter Linux (X11) gibt es keinen solchen Haken, aber der X-Server gibt einem Programm einzelne Tastenkombinationen ganz (XGrabKey): Sie
+# kommen dann hier an und nicht beim Browser. Geholt werden sie nur, solange wer() eine Seite nennt, sonst gehoeren sie wieder allen.
+# Es sind dieselben wie unter Windows im Fenster. Alt+Tab, Alt+F4 und die Windows-Taste hat dort schon die Fensterverwaltung.
+# Dazu die Maustasten 4 und 5 (bei X 8 und 9), solange der Zeiger ueber der VM steht (maus): Firefox geht damit unter Linux eine Seite
+# zurueck oder vor und sagt der Seite nichts davon. Die VM bekommt die Tasten "Zurueck" und "Vor", wie in turbo.js.
+# Unter Wayland darf das kein Programm, dort bleibt es beim Browser (moeglich()).
+X_UMSCHALT, X_FEST, X_STRG, X_NUM = 1, 2, 4, 16                 # ShiftMask, LockMask, ControlMask, Mod2Mask
+X_MAUS = {8: (0x1008FF26, 'BrowserBack'), 9: (0x1008FF27, 'BrowserForward')}
+
+
+class TastenfangX(Tastenfang):
+    def __init__(self):
+        super().__init__()
+        self.wach, self.ruf = threading.Event(), socket.socketpair()
+        self.ruf[0].setblocking(False)
+        self.ruf[1].setblocking(False)
+
+    @staticmethod
+    def moeglich():
+        return sys.platform.startswith('linux') and bool(os.environ.get('DISPLAY')) and os.environ.get('XDG_SESSION_TYPE') != 'wayland'
+
+    def melde(self, was):
+        self.wach.set()
+        try:
+            self.ruf[1].send(b'.')                 # weckt select in schleife
+        except OSError:
+            pass
+
+    def schleife(self):
+        try:
+            import ctypes
+            from ctypes import POINTER, byref, c_char_p, c_int, c_long, c_uint, c_ulong, c_void_p
+            x = ctypes.CDLL('libX11.so.6')
+
+            class TASTENDRUCK(ctypes.Structure):               # XKeyEvent
+                _fields_ = [('art', c_int), ('nr', c_ulong), ('gesendet', c_int), ('d', c_void_p), ('fenster', c_ulong), ('wurzel', c_ulong),
+                            ('unter', c_ulong), ('zeit', c_ulong), ('x', c_int), ('y', c_int), ('xw', c_int), ('yw', c_int),
+                            ('stand', c_uint), ('taste', c_uint), ('gleich', c_int)]
+
+            class EREIGNIS(ctypes.Union):                      # XEvent
+                _fields_ = [('art', c_int), ('t', TASTENDRUCK), ('platz', c_long * 24)]
+            for name, erg, *arg in (('XOpenDisplay', c_void_p, c_char_p), ('XDefaultRootWindow', c_ulong, c_void_p), ('XConnectionNumber', c_int, c_void_p),
+                                    ('XPending', c_int, c_void_p), ('XNextEvent', c_int, c_void_p, POINTER(EREIGNIS)), ('XFlush', c_int, c_void_p),
+                                    ('XSync', c_int, c_void_p, c_int), ('XSelectInput', c_int, c_void_p, c_ulong, c_long),
+                                    ('XInternAtom', c_ulong, c_void_p, c_char_p, c_int), ('XKeysymToKeycode', ctypes.c_ubyte, c_void_p, c_ulong),
+                                    ('XGrabKey', c_int, c_void_p, c_int, c_uint, c_ulong, c_int, c_int, c_int),
+                                    ('XGrabButton', c_int, c_void_p, c_uint, c_uint, c_ulong, c_int, c_uint, c_int, c_int, c_ulong, c_ulong),
+                                    ('XUngrabButton', c_int, c_void_p, c_uint, c_uint, c_ulong),
+                                    ('XUngrabKey', c_int, c_void_p, c_int, c_uint, c_ulong), ('XUngrabKeyboard', c_int, c_void_p, c_ulong), ('XFree', c_int, c_void_p),
+                                    ('XGetWindowProperty', c_int, c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong, POINTER(c_ulong), POINTER(c_int),
+                                     POINTER(c_ulong), POINTER(c_ulong), POINTER(c_void_p)),
+                                    ('XSetIOErrorExitHandler', None, c_void_p, c_void_p, c_void_p)):
+                f = getattr(x, name)               # fehlt die letzte (libX11 vor 1.7), geht es nicht: Endet X, beendete Xlib sonst dieses Programm
+                f.restype, f.argtypes = erg, arg
+            d = x.XOpenDisplay(None)
+            if not d:
+                return
+            weg = []                               # die Leitung zu X ist zu (abgemeldet)
+            FEHLER, ENDE = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p), ctypes.CFUNCTYPE(None, c_void_p, c_void_p)
+            self.proc = FEHLER(lambda d_, e: 0), ENDE(lambda d_, e: weg.append(1))     # eine Kombination hat schon jemand, ein Fenster ist gerade zu: macht nichts
+            x.XSetErrorHandler(self.proc[0])
+            x.XSetIOErrorExitHandler(d, self.proc[1], None)
+            wurzel, aktiv, name, utf8 = x.XDefaultRootWindow(d), *(x.XInternAtom(d, n, 0) for n in (b'_NET_ACTIVE_WINDOW', b'_NET_WM_NAME', b'UTF8_STRING'))
+
+            def lies(fenster, was, lang):
+                typ, form, n, rest, p = c_ulong(), c_int(), c_ulong(), c_ulong(), c_void_p()
+                if x.XGetWindowProperty(d, fenster, was, 0, lang, 0, 0, byref(typ), byref(form), byref(n), byref(rest), byref(p)) or not p:
+                    return b''
+                b = ctypes.string_at(p, n.value * (ctypes.sizeof(c_long) if form.value == 32 else form.value // 8))
+                x.XFree(p)
+                return b if typ.value == utf8 or form.value == 32 else b''
+
+            def vorn():
+                b = lies(wurzel, aktiv, 1)
+                f = int.from_bytes(b[:ctypes.sizeof(c_long)], sys.byteorder)
+                return lies(f, name, 256).decode('utf-8', 'replace') if f else ''
+            self.vorn = vorn
+            codes = {x.XKeysymToKeycode(d, TASTE[vk][1]): vk for vk in FANG_STRG | FANG_UMSCHALT}
+            codes.pop(0, None)
+            x.XSelectInput(d, wurzel, 1 << 22)     # PropertyChangeMask: ein anderes Fenster ist vorn
+            self.tid = 1
+        except (ImportError, AttributeError, OSError):
+            return
+        finally:
+            self.bereit.set()
+        e, haelt, maus, da = EREIGNIS(), False, False, None
+        while not weg:
+            if not self.seiten and not haelt and not maus:
+                self.wach.wait()
+            self.wach.clear()
+            s, _ = self.wer()
+            if haelt != (s is not None):
+                haelt = s is not None
+                for k, vk in codes.items() if haelt else ():
+                    for m in (X_STRG, X_STRG | X_UMSCHALT) if vk in FANG_STRG else (X_STRG | X_UMSCHALT,):
+                        for fest in (0, X_FEST, X_NUM, X_FEST | X_NUM):      # Feststell- und Num-Taste zaehlen fuer X mit
+                            x.XGrabKey(d, k, m | fest, wurzel, 0, 1, 1)
+                if not haelt:
+                    x.XUngrabKey(d, 0, 1 << 15, wurzel)                      # AnyKey, AnyModifier
+            if maus != bool(s and self.seiten.get(s, {}).get('maus')):
+                maus = not maus
+                for t in X_MAUS:                                             # ButtonPressMask | ButtonReleaseMask
+                    x.XGrabButton(d, t, 1 << 15, wurzel, 0, 12, 1, 1, 0, 0) if maus else x.XUngrabButton(d, t, 1 << 15, wurzel)
+            x.XFlush(d)
+            if not weg and not x.XPending(d):
+                select.select([x.XConnectionNumber(d), self.ruf[0]], [], [], 0.1)
+                try:
+                    self.ruf[0].recv(4096)
+                except OSError:
+                    pass
+            while not weg and x.XPending(d):
+                x.XNextEvent(d, byref(e))
+                if e.art in (4, 5) and e.t.taste in X_MAUS:                  # ButtonPress, ButtonRelease: XButtonEvent ist gleich aufgebaut
+                    if e.art == 4:
+                        da = self.wer()[0]
+                    if da is not None:
+                        self.schick(da, *X_MAUS[e.t.taste], e.art == 4)
+                elif e.art == 2 and e.t.taste in codes:                      # KeyPress
+                    # Bis zum Loslassen bekaeme sonst nur dieses Programm alle Tasten: Der Browser saehe nicht, dass Strg losgelassen wird. Darum
+                    # gleich wieder frei. Haelt man die Taste, meldet X sie immer neu, jedes Mal kommt sie hier an. Der Browser haelt sein
+                    # Fenster dabei kurz fuer verlassen und laesst in der VM alles los, also sagt die Meldung dazu, was gehalten wird (m).
+                    x.XUngrabKeyboard(d, 0)
+                    x.XFlush(d)
+                    s, _ = self.wer()
+                    if s is not None:
+                        code, keysym = TASTE[codes[e.t.taste]]
+                        if e.t.stand & X_UMSCHALT and keysym < 0x100:
+                            keysym = ord(chr(keysym).upper())
+                        self.post.put((s, json.dumps({'k': keysym, 'c': code, 'd': 2, 'm': 3 if e.t.stand & X_UMSCHALT else 1}).encode()))
+        self.tid, self.faden = 0, None                                       # die naechste Seite versucht es neu
+
+
+TASTEN = TastenfangX() if TastenfangX.moeglich() else Tastenfang()
 
 
 def upgrade(h):
@@ -996,7 +1128,7 @@ def handle(h, erlaubt):
         h.send_error(403)
         return True
     if h.path == '/netz/tasten' and h.headers.get('Upgrade', '').lower() == 'websocket':
-        if not WIN:                               # nur Windows hat hier einen Tastatur-Haken
+        if not WIN and not TastenfangX.moeglich():
             h.send_error(404)
             return True
         TASTEN.seite(upgrade(h))

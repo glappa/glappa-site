@@ -98,6 +98,14 @@ schliesst aber angeheftete Tabs damit nicht. Dort sieht die Seite nur das Loslas
 das Druecken davor, und genau dann geht Strg+W an die VM: ohne Nachfrage, wenn der Tab angeheftet ist (am besten allein im
 Fenster, sonst springt Firefox zum ersten Tab, der nicht angeheftet ist). Getestet in Firefox 162.
 
+**Unter Linux (X11)** faengt das Hilfsprogramm ab Fassung 41 die Tasten selbst ab, die Firefox sonst behaelt (`TastenfangX` in
+`tools/vmnetz.py`, `term/fang.js`): Strg (auch mit Umschalt) mit W, T, N, Tab, Bild auf/ab und F4, dazu Strg+Umschalt+P und Q, solange eine
+VM den Fokus hat, und die Maustasten 4 und 5, solange der Zeiger ueber ihr steht. Ueberall sonst gehoeren sie weiter dem Browser. Der
+Browser haelt sein Fenster beim Abfangen kurz fuer verlassen, noVNC laesst dann alles los: `tippe()` drueckt Strg darum neu. Eine
+eingefangene Maus (Spiele) laesst er dabei auch los, `wiederfest()` in `term/turbo.js` holt sie nach rund 30 ms zurueck. Haelt man Strg+W
+in einem Spiel laenger (ducken und laufen), stockt sie trotzdem. Unter Wayland darf kein Programm Tasten abfangen, dort bleibt es beim
+Verhalten oben. Getestet mit Firefox 161 und KWin (X11).
+
 Angepasst wird im Quelltext, oben in `term/wm.js` stehen Tags, Regeln, Layouts und Tasten
 als Tabellen.
 
@@ -835,7 +843,8 @@ WLAN, Mobilfunk, offline, mit Punkt: VPN oder Tor). Das weiss das Hilfsprogramm,
 Der Schalter darin zieht einer VM das Netzwerkkabel. Wer lieber Zahlen in der Leiste hat: "Aussehen", Anzeige.
 
 Ton haben die schnellen VMs (QEMU schickt ihn auf der Leitung des Bildschirms, `term/turbo.js` tonweg), die Server-VM
-und eigene Systeme im Browser (Sound Blaster 16). "Privat surfen" hat mit Absicht keinen.
+und eigene Systeme im Browser (Sound Blaster 16). In "Privat surfen" geht er vom Tor Browser ueber ein kleines PulseAudio neben
+seinem Kaefig zur Soundkarte (`/etc/glappa/ton`), ein Mikrofon hat die VM nicht. Abschalten: Bearbeiten, Audio.
 
 **Damit er nicht aussetzt** (2026-12): QEMU liefert den Ton nach seiner eigenen Uhr. In WSL geht die gern falsch (gemessen: bis 5 %
 zu langsam, wenn dort zwei Zeitdienste gegeneinander stellen), dann war der Puffer der Seite alle anderthalb Sekunden leer. Unser

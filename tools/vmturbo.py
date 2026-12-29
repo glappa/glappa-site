@@ -123,7 +123,9 @@ WIN = sys.platform == 'win32'
 #    (usbmaus). Vorher ging sie bei jedem Menue des Spiels ab und wieder an: Windows spielte jedes Mal seine Toene dazu, und bis es sie
 #    wieder benutzte, ging eine knappe Sekunde lang jede Bewegung verloren. Windows XP bekommt die Schritte ueber seinen Zeigerdraht
 #    (ps2maus): jeder sofort statt alle 8 ms, und keiner geht mehr verloren
-WERKZEUGE = 40
+# 41 Tastenfang auch unter Linux (X11): Strg+W, Strg+T ... und die Maustasten 4 und 5 gehen an die VM (vmnetz.py TastenfangX).
+#    Privat surfen mit Ton und mit Videos in H.264 (neue Grundplatte in FERTIG)
+WERKZEUGE = 41
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -135,7 +137,7 @@ ZITTERN = 50                            # ms, so lange haelt der Filter jedes Pa
 # Grundplatten zum Herunterladen, gebaut mit _docker/glappa-turbo und _docker/glappa-privat: Fassung, SHA-256 des Archivs, MB
 FERTIG_VON = 'https://github.com/glappa/glappa-site/releases/download/grundplatten-2026-12-14/'
 FERTIG = {'glappa64': ('a9690a224baf', '31796eecdcd308a28ced17c6da00805f6f22cb73286ae493fae5828e94821fd5', 416),
-          'privat64': ('18bce416b313', '108222735ea1c48dbc000191e3df1c46ba6504bfc57b5469aa0fc61ded8178f6', 446),
+          'privat64': ('55a7dd87aff7', '392963156fc62fa3bf08066139989809d41853283032eee5000b92f82e24d970', 501),
           # der Router der VMs (_docker/glappa-torweg, torweg_an): 28 MB, kommt erst, wenn eine VM ueber Tor soll oder eine Analyse einen
           # eigenen Weg nimmt (weg_setzen: Land, Proxy, VPN, vorgetaeuschtes Netz, HTTPS mitlesen)
           'torweg': ('5d9788e3fff9', 'a7ce32e6b115887d724d33278603613d734273247713c49ee51825df158d43f4', 28),
@@ -6226,7 +6228,7 @@ class Turbo:
                 'system': 'wsl' if w.wsl else 'windows' if WIN else 'mac' if sys.platform == 'darwin' else 'linux', 'rechner': socket.gethostname(),
                 'skripte': os.path.dirname(os.path.abspath(__file__)),
                 'werkzeuge': WERKZEUGE, **self.start_art(),
-                'tasten': WIN,                                       # /netz/tasten: der Tastenfang (vmnetz.py)
+                'tasten': WIN or sys.platform.startswith('linux') and bool(os.environ.get('DISPLAY')) and os.environ.get('XDG_SESSION_TYPE') != 'wayland',   # /netz/tasten: der Tastenfang (vmnetz.py)
                 'libvirt': bool(w.qemu) and self.lv_da(),
                 'windows': self.windows() if w.qemu else {},
                 'laden': self.laden, 'isos': isos, 'xp': {f: b for f in isos if (b := xp_bit(w.p('iso', f)))}, 'disketten': disketten, 'medien': {f: n >> 20 for f, n in medien.items()},
@@ -6553,8 +6555,8 @@ class Turbo:
             nic = 'virtio' if weg else wahl('nic', ('virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3', 'aus'), 'rtl8139' if alt else 'e1000' if kompat else 'virtio')
             usb = wahl('usb', ('xhci', 'ehci', 'uhci', 'aus'), 'uhci' if alt else 'xhci')
             maus = 'ps2' if usb == 'aus' else wahl('maus', ('tablet', 'ps2'), 'tablet')
-            ton = not weg and hw.get('ton') is not False
-            karte_ton = wahl('soundkarte', ('hda', 'ac97', 'sb16') if chip == 'pc' else ('hda', 'ac97'), 'ac97' if alt else 'hda')
+            ton = hw.get('ton') is not False
+            karte_ton = 'hda' if weg else wahl('soundkarte', ('hda', 'ac97', 'sb16') if chip == 'pc' else ('hda', 'ac97'), 'ac97' if alt else 'hda')
             uefi = None if v or weg or hw.get('firmware') != 'uefi' else self.uefi(i)
             sicher = win and hw.get('firmware') != 'bios' and wf['sicher']        # Windows: UEFI mit Secure Boot, sonst ohne
             if sicher:
@@ -6682,7 +6684,7 @@ class Turbo:
                 geraete += ['-device', 'virtio-serial-pci', '-chardev', 'qemu-vdagent,id=ablage,name=vdagent,clipboard=on,mouse=off',
                             '-device', 'virtserialport,chardev=ablage,name=com.redhat.spice.0']
             # Eine Soundkarte, ohne eigenen Regler (der stuende sonst auf null). Was sie spielt, holt sich die Webseite ueber VNC (turbo.js tonweg), am PC selbst bleibt es still.
-            # Die anonyme VM bekommt keine: je weniger sie ueber ihre Hardware verraet, desto besser.
+            # Auch die anonyme VM hat eine, nur zum Abspielen: ihr Tor Browser verraet Webseiten nicht, was fuer eine es ist.
             if ton:
                 geraete += ['-audiodev', 'none,id=ton', *{'ac97': ['-device', 'AC97,audiodev=ton'], 'sb16': ['-device', 'sb16,audiodev=ton'],
                                                         'hda': ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off']}[karte_ton]]

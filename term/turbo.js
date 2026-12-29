@@ -698,14 +698,24 @@ function fangen(box, r, RFB, id, on, loslassen) {
 	};
 	const zeig = knoepfe => { if (r._rfbConnectionState !== "connected") return; RFB.messages.pointerEvent(r._sock, 0x7FFF + dx, 0x7FFF + dy, knoepfe); dx = dy = 0; ab = performance.now(); };
 	const frei = () => { if (an) { selbst = true; document.exitPointerLock(); } };
+	/* Holt sich das Hilfsprogramm unter Linux gerade eine Taste (Strg+W ..., fang.js), ist das Fenster fuer Firefox ein paar Millisekunden
+	 * nicht vorn, und er laesst die Maus los. Mitten im Spiel soll das niemand merken: gleich wieder festhalten, das geht hier ohne neuen
+	 * Klick. Ist das Fenster danach wirklich nicht mehr vorn (Alt+Tab), bleibt sie frei. */
+	let blick = -1e9;
+	const weggeschaut = () => { blick = performance.now(); };
+	const wiederfest = () => setTimeout(async () => {
+		if (document.hasFocus()) try { await bild.requestPointerLock({ unadjustedMovement: true }); } catch { try { await bild.requestPointerLock(); } catch { /* dann eben mit dem naechsten Klick */ } }
+		if (document.pointerLockElement !== bild) wechsel(null, true);
+	}, 30);
 	const fang = async () => {
 		if (an || !bild.requestPointerLock) return;
 		try { await bild.requestPointerLock({ unadjustedMovement: true }); }        /* ohne die Beschleunigung des PCs: die VM hat ihre eigene */
 		catch (e) { if (e?.name === "NotSupportedError") try { await bild.requestPointerLock(); } catch { on.maus?.("bereit"); } else on.maus?.("bereit"); }        /* erlaubt es der Browser gerade nicht: mit dem naechsten Klick */
 	};
-	const wechsel = () => {
+	const wechsel = (e, sicher) => {
 		const da = document.pointerLockElement === bild;
 		if (da === an) return;
+		if (!da && !selbst && !sicher && performance.now() - blick < 300) return void wiederfest();
 		an = da;
 		box.classList.toggle("gefangen", an);
 		dx = dy = rx = ry = rad = tasten = 0;
@@ -830,6 +840,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 	for (const t of arten) box.addEventListener(t, maus, { capture: true, passive: false });
 	box.addEventListener("pointerrawupdate", sofort, true);
 	document.addEventListener("pointerlockchange", wechsel);
+	addEventListener("blur", weggeschaut);
 	addEventListener("keydown", taste, true);
 	r.addEventListener("disconnect", () => {
 		frei();
@@ -838,6 +849,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		for (const t of arten) box.removeEventListener(t, maus, { capture: true });
 		box.removeEventListener("pointerrawupdate", sofort, true);
 		removeEventListener("keydown", taste, true);
+		removeEventListener("blur", weggeschaut);
 		setTimeout(() => document.removeEventListener("pointerlockchange", wechsel), 1000);
 	});
 }

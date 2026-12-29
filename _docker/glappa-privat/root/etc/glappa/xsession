@@ -10,6 +10,7 @@ xsetroot -cursor_name left_ptr -bitmap /etc/glappa/stars.xbm -fg '#66ccaa' -bg '
 /etc/glappa/anpassen &
 /etc/glappa/status &
 spice-vdagent -x &
+mkdir -m 700 /tmp/ton; /etc/glappa/ton >/dev/null 2>&1 &
 [ -e /run/daten ] && {
 	{ st -t 'Tor verbindet' -e /etc/glappa/verbinden; terminal -t Willkommen -e bash -c 'anonym; exec bash' & tor-browser >/dev/null 2>&1; } &
 	exec dwm

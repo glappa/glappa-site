@@ -1,0 +1,12 @@
+#!/bin/sh
+# Ton: PulseAudio nimmt ihn vom Tor Browser an (ein Socket, den browser in den Kaefig reicht) und gibt ihn der Soundkarte der VM. Die Webseite
+# spielt ihn ab. Die Karte hat keinen Eingang, ein Mikrofon gibt es also nicht. Kein Netz, nichts wird gespeichert.
+# disallow: Aus dem Kaefig heraus kann niemand PulseAudio weitere Bausteine laden lassen (es laeuft ausserhalb) oder es beenden.
+export HOME=/tmp/ton XDG_RUNTIME_DIR=/tmp/ton
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /dev/snd/pcmC0D0p ] && break; sleep 0.5; done
+[ -e /dev/snd/pcmC0D0p ] || exit 0         # im Blatt "Bearbeiten" ohne Soundkarte
+while :; do
+	rm -f /tmp/ton/socket
+	pulseaudio -n --daemonize=no --use-pid-file=no --exit-idle-time=-1 --disable-shm=yes --disallow-module-loading=yes --disallow-exit=yes --log-target=stderr --log-level=error -F /etc/glappa/ton.pa
+	sleep 2
+done
