@@ -681,13 +681,14 @@ function eigenermaus(box, r, on) {
  * drueckt oder Strg+Alt+G. War es doch keins, zeigt es den Zeiger bei der naechsten Bewegung, und sie ist gleich wieder frei.
  * Fuer alles andere r.mausfangen(), im Menue der VM. on.maus(was, von Hand): "bereit" ein Spiel wartet auf den Klick, "an", "aus", "geht nicht" */
 const ZEIGERART = -257, DICHT = 3, KURZ = 150, PROBE = 350;   /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
+const WIEDER = 120000;                                       /* so lange (ms), nachdem ein Spiel sein Menue gezeigt hat, bekommt es die Maus ohne Umschweife zurueck */
 const TIPPT = 4000;                                          /* so lange (ms) nach der letzten Taste kann es sein, dass er nur deswegen weg ist */
 function fangen(box, r, RFB, id, on, loslassen) {
 	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
-	let an = false, hand = false, selbst = false, nochmal = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: das Spiel zeigte nur sein Menue, danach auch ohne Klick wieder fangen */
+	let an = false, hand = false, selbst = false, nochmal = false, lass = false;   /* selbst: wir geben sie frei, nicht der Browser. nochmal: das Spiel zeigte nur sein Menue, danach auch ohne Klick wieder fangen. lass: mit Strg+Alt+G geholt, bis zum naechsten Klick ins Bild nicht von selbst fangen */
 	let relativ = false, versteckt = 0, esc = 0, dx = 0, dy = 0, rad = 0, tasten = 0, letzte = null, uhr = 0, warte = 0, klick = -1e9, getippt = -1e9;
 	let bewegt = 0, zuletzt = 0, spiel = -1e9;               /* Anfang und Ende der laufenden Bewegung ohne Zeiger. spiel: da war klar, dass es eins ist */
-	let soll = false, ist = false, laeuft = false;
+	let soll = false, ist = false, laeuft = false, menue = -1e9;            /* menue: seit wann das Spiel sein Menue zeigt */
 	let rx = 0, ry = 0, roh = false, ab = 0;                 /* rx, ry: Bruchteile. roh: dieser Browser meldet jede Bewegung einzeln. ab: da ging zuletzt etwas hinaus */
 	const stecken = async () => {             /* nie zwei Anfragen zugleich, und am Ende gilt der letzte Wunsch */
 		if (laeuft) return;
@@ -720,6 +721,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 			/* Esc nimmt sich der Browser, um die Maus freizugeben. Gemeint war das Menue des Spiels: also bekommt es sein Esc doch */
 			if (!selbst && document.hasFocus() && performance.now() - esc > 400) r.sendKey(0xFF1B, "Escape");
 			nochmal = selbst && !hand;
+			if (nochmal) menue = performance.now();
 			hand = false, klick = -1e9;
 		}
 		selbst = false;
@@ -727,8 +729,8 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		stecken();
 		on.maus?.(an ? "an" : "aus", hand);
 	};
-	r.mausfangen = () => { hand = true; fang(); };
-	r.mausfrei = () => { frei(); nochmal = false; };
+	r.mausfangen = () => { hand = true; lass = false; fang(); };
+	r.mausfrei = () => { if (an) hand = lass = true; nochmal = false; frei(); };        /* der Browser meldet es erst gleich (wechsel), darum hand: von dort kaeme nochmal sonst zurueck */
 	r._handleRect = () => {
 		if (r._FBU.encoding !== ZEIGERART) return rechteck.call(r);
 		relativ = !r._FBU.x;
@@ -747,6 +749,8 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		if (!weg || !versteckt) zuletzt = 0, spiel = -1e9;
 		/* Er verschwindet gleich nach einem Klick, und getippt wurde nicht: "Weiter" im Menue eines Spiels. Kurz abwarten, ob er wegbleibt */
 		if (weg && !versteckt && !an && klick - getippt > TIPPT && performance.now() - klick < 1200) fangbald(KURZ);
+		/* Das Menue eines Spiels, das sie eben noch hatte (Einkaufen, Punktestand, Esc), ist wieder zu */
+		else if (weg && !versteckt && !an && nochmal && performance.now() - menue < WIEDER && document.hasFocus()) fangbald(KURZ);
 		versteckt = weg ? versteckt || performance.now() : 0;
 		clearTimeout(uhr);
 		if (!weg) uhr = setTimeout(() => { if (an && !hand) frei(); }, 60);
@@ -756,7 +760,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		const jetzt = performance.now();
 		if (jetzt - zuletzt > 300) bewegt = jetzt;
 		zuletzt = jetzt;
-		if (jetzt - bewegt < PROBE) return;
+		if (lass || jetzt - bewegt < PROBE) return;
 		spiel = jetzt;
 		/* der Browser erlaubt es noch vom letzten Klick oder Tastendruck her: dann braucht es keinen eigenen Klick mehr */
 		if (jetzt - klick < 4000 && klick > versteckt - 700 || (nochmal || navigator.userActivation?.isActive) && document.hasFocus()) { klick = -1e9; nochmal = false; fang(); }        /* der Klick von eben war "Weiter" im Menue des Spiels */
@@ -766,6 +770,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 	 * Bewegung gesetzt, darum kurz abwarten, ob er wiederkommt, und stand sie seit dem Tippen still, entscheidet die naechste Bewegung */
 	const geklickt = () => {
 		klick = performance.now();
+		lass = false;
 		if (!versteckt) return;               /* sonst entscheidet die naechste Bewegung */
 		const seit = klick - zuletzt < 300 ? klick - bewegt : KURZ;
 		clearTimeout(warte);
@@ -818,7 +823,7 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		if (e.code === "Escape") esc = performance.now();
 		else if (!an) {
 			getippt = performance.now();
-			if (versteckt && getippt - spiel < 3000 && box.contains(document.activeElement)) fang();        /* laufen genuegt auch */
+			if (versteckt && !lass && getippt - spiel < 3000 && box.contains(document.activeElement)) fang();        /* laufen genuegt auch */
 		}
 	};
 	const arten = ["mousedown", "mouseup", "mousemove", "click", "contextmenu", "wheel"];

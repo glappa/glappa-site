@@ -633,7 +633,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 39;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 40;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */
@@ -1340,19 +1340,21 @@ async function xpfolge(m, w, h, mal = 0) {
 	setTimeout(() => nr === m.xpnr && m.rfb === r && xpfolge(m, w, h, mal + 1), 20000);   /* Windows faehrt vielleicht noch hoch */
 }
 /* Der Mauszeiger von Windows XP: aufl.exe ab Fassung 2 meldet ihn, die Seite zeichnet ihn selbst (turbo.js eigenermaus). Geht nur, wenn sie mit
- * Hilfsprogramm 36 eingeschaltet wurde. Laeuft dort noch die alte Fassung, steht einmal da, wie man die neue bekommt */
-const AUFLFASSUNG = 2;
+ * Hilfsprogramm 36 eingeschaltet wurde. Ab Fassung 3 gibt es in Spielen auch die Mausschritte ein (vmturbo.py Zeigerdraht). Laeuft dort noch
+ * eine alte Fassung, steht einmal da, wie man die neue bekommt */
+const AUFLFASSUNG = 3;
 function xpzeiger(m) {
 	let kann;
 	return async n => {
 		kann ??= turbo.frag().then(i => !!i?.laufen?.[m.c.id]?.xpzeiger);
 		if (!await kann) return { nie: true };
-		const z = await turbo.zeiger(m.c.id, n), s = m.c.schirm;
-		if (z.form && z.form !== "fort") { if (s?.fassung !== AUFLFASSUNG) { m.c.schirm = { ...s, fassung: AUFLFASSUNG }; keep(m.c); } }
-		else if (!n && !z.fehlt && !z.aus && s?.folgt && s.fassung !== AUFLFASSUNG && !s.gesagt) {
-			m.c.schirm = { ...s, gesagt: true };
+		const z = await turbo.zeiger(m.c.id, n), da = !z.form || z.form === "fort" ? 0 : z.maus ? 3 : 2;
+		if (da && m.c.schirm?.fassung !== da) { m.c.schirm = { ...m.c.schirm, fassung: da }; keep(m.c); }
+		const s = m.c.schirm;
+		if (!n && !z.fehlt && !z.aus && s?.folgt && (s.fassung || 0) < AUFLFASSUNG && s.gesagt !== AUFLFASSUNG) {
+			m.c.schirm = { ...s, gesagt: AUFLFASSUNG };
 			keep(m.c);
-			hinweis(T("Neu: Der Mauszeiger folgt ohne Verzögerung. Einmal ⋮, Werkzeuge, „Auflösung …“, Umstellen, dann ist er da."));
+			hinweis(T("Neu: In Spielen reagiert die Maus sofort, und kein Schwenk geht verloren. Einmal ⋮, Werkzeuge, „Auflösung …“, Umstellen, dann geht es."));
 		}
 		return z;
 	};

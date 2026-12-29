@@ -11,9 +11,18 @@
  * durchsichtig, und welcher es gerade waere, geht als Zeile an COM1: ZEIGER <Form wie in CSS> [<Bezugspunkt x> <y> <UND-Maske> <ODER-Maske>].
  * eigen: ein Programm malt sich seinen selbst, der bleibt im Bild. weg: gerade ausgeblendet. Bleibt der Punkt aus, kommen die von Windows zurueck,
  * und damit nie zwei zu sehen sind, sagt es das (fort). Farbige gehen als <Bezugspunkt x> <y> <RRGGBBAA je Punkt>, aber nur an ein Hilfsprogramm,
- * das sie versteht (es fragt mit ! und ?) */
+ * das sie versteht (es fragt mit ! und ?).
+ * Und die Maus in Spielen: Was von einer Maus kommt, waehrend XP gerade nicht dazu kommt (ein Spiel gibt ein Bild aus, 5 bis 20 ms), davon reicht
+ * es dem Spiel nur den letzten Schritt weiter (Raw Input), bei einem schnellen Schwenk fehlte so ein Fuenftel. Darum kommen die Schritte auch ueber
+ * COM1, vier Zeichen je Schritt (schritt), dieses Programm zaehlt zusammen, was gewartet hat, und gibt es selbst ein: so geht nichts verloren.
+ * Dass es das kann, sagt es mit MAUS 1, wenn es geht, mit MAUS 0 */
 #include <windows.h>
+#ifndef ANSCHLUSS
+#define ANSCHLUSS L"COM1"
+#endif
+#ifndef KLASSE
 #define KLASSE L"GlappaAufloesung"
+#endif
 #define LAUF L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 static DEVMODEW m, best, jetzt;
 static DISPLAY_DEVICEW d;
@@ -53,8 +62,10 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 static const WORD zid[ZEIGER] = { 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651 };
 static const char *const zform[ZEIGER] = { "default", "text", "wait", "crosshair", "default", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize", "move", "not-allowed", "pointer", "progress", "help" };
 static char zbild[ZEIGER][540], zfarbe[ZEIGER][8 * 1024 + 20], zsatz[8 * 1024 + 60];
-static HANDLE com = INVALID_HANDLE_VALUE;
-static int zan, zbunt;
+static volatile HANDLE com = INVALID_HANDLE_VALUE;
+static volatile DWORD punkt, frist = 20000;             /* wann das letzte Lebenszeichen kam (0: keiner sieht zu), und wie lange es reicht */
+static volatile LONG gefragt, zbunt, kaputt;
+static int zan;
 /* Unser durchsichtiger Zeiger, erkennbar an seinem Bezugspunkt (13, 11). bild: seine Form dazu holen, nur schwarzweisse mit 32 x 32 (die von XP) */
 static int zeigerart(HCURSOR h, char *bild)
 {
@@ -119,8 +130,64 @@ static void zeigerfarbe(HCURSOR h, char *ziel)
 	}
 	DeleteDC(z);
 }
-static void sagen(void) { DWORD n; if (com != INVALID_HANDLE_VALUE && !WriteFile(com, zsatz, lstrlenA(zsatz), &n, 0)) CloseHandle(com), com = INVALID_HANDLE_VALUE; }
-static void zeiger_zurueck(void) { if (zan) zan = 0, SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0), lstrcpyA(zsatz, "ZEIGER fort\n"), sagen(); }
+static void sagen(const char *satz)
+{
+	static OVERLAPPED o;
+	DWORD n;
+	if (!o.hEvent) o.hEvent = CreateEventW(0, TRUE, FALSE, 0);
+	if (com != INVALID_HANDLE_VALUE && !WriteFile(com, satz, lstrlenA(satz), &n, &o) && (GetLastError() != ERROR_IO_PENDING || !GetOverlappedResult(com, &o, &n, TRUE))) kaputt = 1;
+}
+/* Ein Schritt der Maus: 11hhhhhh 10llllll fuer x, 10hhhhhh 10llllll fuer y, je 12 Bit mit Vorzeichen. Gibt es ein Zeichen zu wenig, faengt der naechste
+   trotzdem richtig an. Gesammelt, bis nichts mehr da ist */
+static void schritt(BYTE b, int *dx, int *dy)
+{
+	static int da, x, y;
+	if (b >= 0xC0) da = 1, x = b & 63;
+	else if (da == 1) da = 2, x = x << 6 | b & 63;
+	else if (da == 2) da = 3, y = b & 63;
+	else if (da == 3) da = 0, y = y << 6 | b & 63, *dx += (x ^ 2048) - 2048, *dy += (y ^ 2048) - 2048;
+}
+/* Liest von COM1, in einem eigenen Faden mit Vorrang: die Maus darf nicht auf den Rest warten */
+static DWORD WINAPI lesen(void *nichts)
+{
+	static OVERLAPPED o;
+	static BYTE b[512];
+	static INPUT e;
+	COMMTIMEOUTS f = { MAXDWORD, MAXDWORD, 1000, 0, 400 };          /* sofort, was da ist, sonst bis zu 1 s auf das erste Zeichen warten */
+	DCB d;
+	HANDLE h;
+	DWORD n, t;
+	int i, dx, dy;
+	o.hEvent = CreateEventW(0, TRUE, FALSE, 0), e.type = INPUT_MOUSE, e.mi.dwFlags = MOUSEEVENTF_MOVE;
+	for (;; Sleep(15000)) {
+		h = CreateFileW(ANSCHLUSS, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
+		if (h == INVALID_HANDLE_VALUE) continue;
+		for (i = 0; i < (int)sizeof d; i++) ((char *)&d)[i] = 0;
+		d.DCBlength = sizeof d, GetCommState(h, &d), d.BaudRate = 115200, d.ByteSize = 8, d.Parity = NOPARITY, d.StopBits = ONESTOPBIT, d.fBinary = 1, d.fOutxCtsFlow = d.fOutxDsrFlow = d.fOutX = d.fInX = 0;
+		d.fNull = d.fErrorChar = d.fAbortOnError = 0;
+		SetupComm(h, 4096, 16384), SetCommState(h, &d), SetCommTimeouts(h, &f);
+		kaputt = 0, com = h;
+		while (!kaputt) {
+			if (!ReadFile(h, b, sizeof b, &n, &o) && (GetLastError() != ERROR_IO_PENDING || !GetOverlappedResult(h, &o, &n, TRUE))) break;
+			t = GetTickCount();
+			/* Die serielle Schnittstelle von XP gibt erst weiter, wenn 14 Zeichen da sind. Das Hilfsprogramm schickt darum ab Fassung 37 jede Sekunde 16.
+			   Von einem aelteren kommt nur eins: dann so lange warten, bis 14 beisammen sein muessen, sonst kaeme der gemalte zwischendurch zurueck */
+			for (i = dx = dy = 0; i < (int)n; i++) {
+				if (b[i] >= 0x80) schritt(b[i], &dx, &dy);
+				else if (b[i] == 'x') punkt = 0;
+				else if (b[i] == '.' || b[i] == '?' || b[i] == '!') {
+					if (punkt && t - punkt > 300) frist = t - punkt < 3000 ? 4000 : 20000;
+					punkt = t | 1;
+					if (b[i] == '!') zbunt = 1;
+					if (b[i] != '.') gefragt = 1;
+				}
+			}
+			if (dx || dy) e.mi.dx = dx, e.mi.dy = dy, SendInput(1, &e, sizeof e);
+		}
+		com = INVALID_HANDLE_VALUE, CancelIo(h), CloseHandle(h);
+	}
+}
+static void zeiger_zurueck(void) { if (zan) zan = 0, SystemParametersInfoW(SPI_SETCURSORS, 0, 0, 0), sagen("ZEIGER fort\n"); }
 static void zeiger_weg(void)
 {
 	static BYTE und[128], oder[128];
@@ -134,32 +201,14 @@ static void zeiger_weg(void)
 }
 static void zeiger_takt(void)
 {
-	static DWORD punkt, gesagt, geprueft, versucht, frist = 20000;
-	static int alt = -9, runde, unser;
+	static DWORD gesagt, geprueft;
+	static int alt = -9, unser;
 	static HCURSOR vorher;
 	CURSORINFO c;
-	DWORD n, t = GetTickCount();
-	BYTE b[32];
+	DWORD p = punkt, t = GetTickCount();
 	int i;
-	if (com == INVALID_HANDLE_VALUE) {
-		COMMTIMEOUTS f = { MAXDWORD, 0, 0, 0, 400 };
-		DCB d;
-		if (versucht && t - versucht < 15000) return;
-		versucht = t | 1;
-		com = CreateFileW(L"COM1", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
-		if (com == INVALID_HANDLE_VALUE) return;
-		for (i = 0; i < (int)sizeof d; i++) ((char *)&d)[i] = 0;
-		d.DCBlength = sizeof d, GetCommState(com, &d), d.BaudRate = 115200, d.ByteSize = 8, d.Parity = NOPARITY, d.StopBits = ONESTOPBIT, d.fBinary = 1, d.fOutxCtsFlow = d.fOutxDsrFlow = d.fOutX = d.fInX = 0;
-		SetCommState(com, &d), SetCommTimeouts(com, &f), SetupComm(com, 256, 4096);
-	}
-	if (++runde % 4 == 0 && ReadFile(com, b, 32, &n, 0) && n) {
-		/* Die serielle Schnittstelle von XP gibt erst weiter, wenn 14 Zeichen da sind. Das Hilfsprogramm schickt darum ab Fassung 37 jede Sekunde 16.
-		   Von einem aelteren kommt nur eins: dann so lange warten, bis 14 beisammen sein muessen, sonst kaeme der gemalte zwischendurch zurueck */
-		if (punkt && t - punkt > 300) frist = t - punkt < 3000 ? 4000 : 20000;
-		punkt = b[n - 1] == '.' || b[n - 1] == '?' ? t | 1 : 0;
-		for (i = 0; i < (int)n; i++) if (b[i] == '?') alt = -9; else if (b[i] == '!') zbunt = 1, alt = -9;
-	}
-	if (!punkt || t - punkt > frist) { punkt = 0, alt = -9, zeiger_zurueck(); return; }
+	if (InterlockedExchange(&gefragt, 0)) alt = -9, sagen("MAUS 1\n");
+	if (!p || (int)(t - p) > (int)frist) { if (p) punkt = 0; alt = -9, zeiger_zurueck(); return; }
 	if (!zan || t - geprueft > 1000 && (geprueft = t, vorher = 0, !zeigerart(LoadCursorW(0, MAKEINTRESOURCEW(zid[0])), 0))) zeiger_weg(), alt = -9, vorher = 0;      /* anderes Design gewaehlt: Windows hat seine neu geladen */
 	c.cbSize = sizeof c;
 	if (!GetCursorInfo(&c)) return;          /* der gesicherte Desktop (Strg+Alt+Entf) */
@@ -172,14 +221,14 @@ static void zeiger_takt(void)
 	alt = i, gesagt = t;
 	wsprintfA(zsatz, "ZEIGER %s", i < 0 ? "weg" : i < ZEIGER ? zform[i] : "eigen");
 	if (i >= 0 && i < ZEIGER) lstrcatA(zsatz, zbunt && zfarbe[i][0] ? zfarbe[i] : zbild[i]);
-	lstrcatA(zsatz, "\n"), sagen();
+	lstrcatA(zsatz, "\n"), sagen(zsatz);
 }
 static LRESULT CALLBACK proc(HWND w, UINT n, WPARAM wp, LPARAM lp)
 {
 	static int z[9], da;
 	static DWORD zuletzt;
 	if (n == WM_TIMER) { zeiger_takt(); return 0; }
-	if (n == WM_ENDSESSION && wp) zeiger_zurueck();
+	if (n == WM_ENDSESSION && wp) sagen("MAUS 0\n"), zeiger_zurueck();
 	if (n == WM_HOTKEY) {
 		if (GetTickCount() - zuletzt > 1500) da = 0;
 		zuletzt = GetTickCount(), z[da++] = (int)wp;
@@ -191,7 +240,7 @@ static LRESULT CALLBACK proc(HWND w, UINT n, WPARAM wp, LPARAM lp)
 		return 0;
 	}
 	if (n == WM_CLOSE) { DestroyWindow(w); return 0; }
-	if (n == WM_DESTROY) { zeiger_zurueck(), PostQuitMessage(0); return 0; }
+	if (n == WM_DESTROY) { sagen("MAUS 0\n"), zeiger_zurueck(), PostQuitMessage(0); return 0; }
 	return DefWindowProcW(w, n, wp, lp);
 }
 static void wache_weg(void) { HWND w; int i; for (i = 0; i < 30 && (w = FindWindowW(KLASSE, 0)) != 0; i++) PostMessageW(w, WM_CLOSE, 0, 0), Sleep(100); }
@@ -200,12 +249,14 @@ static void wache(void)
 	static WNDCLASSW k;
 	HWND w;
 	MSG n;
+	HANDLE f;
 	int i;
 	if (FindWindowW(KLASSE, 0)) return;
 	k.lpfnWndProc = proc, k.hInstance = GetModuleHandleW(0), k.lpszClassName = KLASSE;
 	if (!RegisterClassW(&k) || !(w = CreateWindowExW(WS_EX_TOOLWINDOW, KLASSE, L"", WS_POPUP, 0, 0, 0, 0, 0, 0, k.hInstance, 0))) return;
 	for (i = 0; i < 10; i++) RegisterHotKey(w, i, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'A' + i);
 	SetTimer(w, 1, 15, 0);
+	if ((f = CreateThread(0, 0, lesen, 0, 0, 0)) != 0) SetThreadPriority(f, THREAD_PRIORITY_TIME_CRITICAL), CloseHandle(f);
 	SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 	while (GetMessageW(&n, 0, 0, 0) > 0) DispatchMessageW(&n);
 }

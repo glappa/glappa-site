@@ -119,7 +119,11 @@ WIN = sys.platform == 'win32'
 #    Dazu Platten, die nur hier auf dem PC eingetragen sind (ID.platten), auch in WSL
 # 39 sieht vor jedem Start nach, ob der Arbeitsspeicher reicht (speicher_frei, Kennung R1): wurde er voll, beendete Linux mitten im
 #    Betrieb eine der VMs. Passiert es doch, sagt info es (beendet). Eine VM, die nur kurz haengt, gilt nicht mehr als aus (lebt)
-WERKZEUGE = 39
+# 40 Maus in Spielen ohne virtio-Treiber (Windows): die USB-Maus bleibt nach dem ersten Mal stecken und wird nur noch umgeschaltet
+#    (usbmaus). Vorher ging sie bei jedem Menue des Spiels ab und wieder an: Windows spielte jedes Mal seine Toene dazu, und bis es sie
+#    wieder benutzte, ging eine knappe Sekunde lang jede Bewegung verloren. Windows XP bekommt die Schritte ueber seinen Zeigerdraht
+#    (ps2maus): jeder sofort statt alle 8 ms, und keiner geht mehr verloren
+WERKZEUGE = 40
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -4304,31 +4308,75 @@ class Zeigerdraht:
     """Der Mauszeiger von Windows XP: aufl.exe (tools/aufl) schreibt an COM1, welcher es gerade waere, QEMU reicht das hierher (Anschluss
     "analyse", hinter dem Pfoertner). Solange jemand zusieht (zeiger_stand), geht jede Sekunde ein Punkt hinein: nur dann versteckt es den
     gemalten. Es sind immer 16 Zeichen: XP meldet dem Programm erst welche, wenn 14 da sind. ! heisst: auch farbige mit Bild. Angenommen
-    werden nur Zeilen mit ZEIGER, alles andere aus der VM faellt weg"""
+    werden nur Zeilen mit ZEIGER und MAUS, alles andere aus der VM faellt weg.
+    In Spielen gehen auch die Mausschritte da hinein (zeiger), wenn aufl.exe das kann (MAUS 1): Von dem, was eine Maus am PS/2- oder USB-Anschluss
+    meldet, waehrend XP gerade beschaeftigt ist, bekommt ein Spiel nur den letzten Schritt. Gemessen neben Counter-Strike 2: bei einem schnellen
+    Schwenk fehlte ein Fuenftel des Wegs, so nichts"""
     def __init__(self, turbo, vm):
-        self.t, self.vm = turbo, vm
+        self.t, self.vm, self.s, self.maus, self.gehoert, self.tasten, self.schloss = turbo, vm, None, False, 0, 0, threading.Lock()
         threading.Thread(target=self.lauf, daemon=True).start()
+
+    def kann(self):
+        """Nimmt aufl.exe gerade Schritte an? Solange jemand zusieht, meldet es sich mindestens alle 10 s"""
+        return bool(self.s and self.maus and time.time() - self.gehoert < 25)
+
+    def schieben(self, x, y):
+        """Ein Schritt fuer die Maus: je Achse 12 Bit in zwei Zeichen (schritt in aufl.c). Dahinter 13 leere: XP gibt erst weiter, wenn 14 da
+        sind, so liegt nie ein Schritt fest. False: ging nicht"""
+        if not self.kann():
+            return False
+        b = b''
+        while x or y:
+            a, c = max(-2048, min(x, 2047)), max(-2048, min(y, 2047))
+            b += bytes((0xC0 | a >> 6 & 63, 0x80 | a & 63, 0x80 | c >> 6 & 63, 0x80 | c & 63))
+            x, y = x - a, y - c
+        try:
+            with self.schloss:
+                self.s.sendall(b + b'-' * 13)
+            return True
+        except (OSError, AttributeError):           # XP nimmt nichts mehr an (haengt, startet neu): bis es sich wieder meldet, ohne
+            self.maus = False
+            return False
+
+    def zeiger(self, vnc, b):
+        """Eine Zeigermeldung der Seite (RFB: 5, Tasten, x, y, je 0x7FFF + Schritt), solange ein Spiel die Maus hat: der Weg geht durch den
+        Draht, Tasten und Rad gehen an QEMU"""
+        tasten, x, y = struct.unpack('>xBHH', b)
+        x, y = x - 0x7FFF, y - 0x7FFF
+        if max(abs(x), abs(y)) > 5000:              # kein Schritt, sondern noch eine Stelle vom Tablet
+            x = y = 0
+        if (x or y) and self.schieben(x, y):
+            if tasten == self.tasten:
+                return
+            x = y = 0
+        self.tasten = tasten
+        vnc.sendall(struct.pack('>BBHH', 5, tasten, 0x7FFF + x, 0x7FFF + y))
 
     def lauf(self):
         while self.t.lebt(self.vm):
             try:
                 with self.t.anschluss(self.vm, 5400 + self.vm['n'], 5) as s:
+                    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self.lesen(s)
             except OSError:
                 pass
+            self.s, self.maus = None, False
             time.sleep(2)
 
     def lesen(self, s):
         s.settimeout(0.5)
+        self.s = s
         rest, punkt, an = b'', 0, False                # das ? fragt nach dem jetzigen Zeiger, danach meldet XP nur, was sich aendert
         while self.t.lebt(self.vm):
             jetzt = time.time()
             if jetzt - self.vm.get('zeigerblick', 0) < 4:
                 if jetzt - punkt > 1:
-                    s.sendall(b'.' * 16 if an else b'!?' + b'.' * 14)
+                    with self.schloss:
+                        s.sendall(b'.' * 16 if an else b'!?' + b'.' * 14)
                     punkt, an = jetzt, True
             elif an:                                  # keiner sieht mehr zu: die Zeiger von Windows zurueck
-                s.sendall(b'x' * 16)
+                with self.schloss:
+                    s.sendall(b'x' * 16)
                 an = False
                 self.t.zeiger_neu(self.vm, b'ZEIGER fort')
             try:
@@ -4340,8 +4388,14 @@ class Zeigerdraht:
             *zeilen, rest = (rest + b).split(b'\n')
             rest = rest[-9000:]
             for z in zeilen:
-                if an and z.startswith(b'ZEIGER ') and len(z) < 9000:
+                if z.startswith(b'MAUS '):
+                    self.maus, self.gehoert = z.strip() == b'MAUS 1', jetzt
+                elif an and z.startswith(b'ZEIGER ') and len(z) < 9000:
+                    self.gehoert = jetzt
                     self.t.zeiger_neu(self.vm, z)
+
+
+USBMAUS, PS2MAUS = 'QEMU HID Mouse', 'QEMU PS/2 Mouse'     # so heissen sie bei QEMU (info mice)
 
 
 SPEICHER_REST = 900     # MB: so viel braucht QEMU selbst neben dem Arbeitsspeicher der VM, und das Linux darunter soll Luft haben
@@ -5236,27 +5290,54 @@ class Turbo:
         s = self.qmp(vm, ('x-query-virtio-status', {'path': '/machine/peripheral/virtmaus/virtio-backend'}))
         if 'DRIVER_OK' not in str((s or {}).get('status')):
             return False
-        maeuse = re.findall(r'(\*?) *Mouse #(\d+): (.*)', self.qmp(vm, ('human-monitor-command', {'command-line': 'info mice'})) or '')
-        jetzt = next((m[2] for m in maeuse if m[0]), '')
-        ziel = next((m[1] for m in maeuse if ('Virtio Mouse' in m[2] if an else 'Tablet' in m[2])), None)
-        if ziel and an != ('Virtio Mouse' in jetzt):
-            self.qmp(vm, ('human-monitor-command', {'command-line': f'mouse_set {ziel}'}))
+        return self.umschalten(vm, 'Virtio Mouse' if an else 'Tablet')
+
+    def maeuse(self, vm):
+        """Die Zeigergeraete der VM, wie QEMU sie nennt: [(dran, Nummer, Name)]"""
+        return [(bool(a), n, name.strip()) for a, n, name in
+                re.findall(r'(\*?) *Mouse #(\d+): (.*)', self.qmp(vm, ('human-monitor-command', {'command-line': 'info mice'})) or '')]
+
+    def umschalten(self, vm, name):
+        """QEMU nimmt ab jetzt das Zeigergeraet mit name. False: die VM hat keins"""
+        ziel = next((m for m in self.maeuse(vm) if name in m[2]), None)
+        if ziel and not ziel[0]:
+            self.qmp(vm, ('human-monitor-command', {'command-line': f'mouse_set {ziel[1]}'}))
         return bool(ziel)
+
+    def usbmaus(self, vm, an):
+        """Wie virtmaus, mit einer Maus am USB-Anschluss: sie kommt beim ersten Spiel dazu und bleibt dann stecken. Ob sie steckt, sagt
+        QEMU selbst (dieses Programm kann inzwischen neu gestartet haben). False: die VM nimmt keine"""
+        if self.umschalten(vm, USBMAUS if an else 'Tablet'):
+            return True
+        if an:                                 # sobald Windows sie benutzt, schaltet QEMU von selbst auf sie um
+            return self.qmp(vm, ('device_add', {'driver': 'usb-mouse', 'id': 'spielmaus'})) is not None or self.umschalten(vm, USBMAUS)
+        self.usbmaus_ab(vm)                    # ohne Tablet: danach ist wieder die Maus von vorher dran
+        return True
+
+    def ps2maus(self, vm, an):
+        """Windows XP mit aufl.exe ab Fassung 3: die Schritte gehen durch den Zeigerdraht, Tasten und Rad an die Maus am PS/2-Anschluss, die
+        steckt immer und hat dort einen Treiber. Die USB-Maus wird nur alle 8 ms gefragt und schafft je Mal 127 Punkte: ein schneller
+        Schwenk lief dort noch eine halbe Sekunde nach"""
+        draht = vm.get('zeigerdraht')
+        if an and not (draht and draht.kann()) or not vm.get('xpzeiger') or not self.umschalten(vm, PS2MAUS if an else 'Tablet'):
+            return False
+        vm['schritte'] = an
+        return True
+
+    def usbmaus_ab(self, vm):
+        """Sie wieder abziehen. True: sie steckte"""
+        return self.qmp(vm, ('device_del', {'id': 'spielmaus'})) is not None
 
     def spielmaus(self, d):
         """Fuer Spiele: eine zweite Maus, die nur Bewegungen meldet, die Seite haelt derweil den Zeiger fest (turbo.js fangen). Am besten
-        die, die schon in ihr steckt (virtmaus). Sonst kommt eine per USB dazu und danach wieder weg: sobald ihr Treiber sie benutzt,
-        schaltet QEMU vom Tablet auf sie um"""
+        die, die schon in ihr steckt (virtmaus, ps2maus), sonst eine per USB (usbmaus)"""
         vm = self.vms.get(str(d.get('id', '')))
         if not vm or vm.get('analyse') or vm.get('lv'):
             return {'fehler': 'Diese VM ist aus.'}
         an = d.get('an') is True
-        if self.virtmaus(vm, an):
-            vm['spielmaus'] = an
+        if self.ps2maus(vm, an) or self.virtmaus(vm, an) or self.usbmaus(vm, an):
             return {'ok': 'an' if an else 'aus'}
-        r = self.qmp(vm, ('device_add', {'driver': 'usb-mouse', 'id': 'spielmaus'}) if an else ('device_del', {'id': 'spielmaus'}))
-        vm['spielmaus'] = an and (r is not None or vm.get('spielmaus', False))
-        return {'ok': 'an' if vm['spielmaus'] else 'aus'} if r is not None or vm['spielmaus'] or not an else {'fehler': 'Diese VM nimmt keine zweite Maus, ihr fehlt ein USB-Anschluss.'}
+        return {'fehler': 'Diese VM nimmt keine zweite Maus, ihr fehlt ein USB-Anschluss.'}
 
     def bildgroesse(self, d):
         """Das Fenster der Analyse-VM auf der Seite hat w x h Punkte: Windows nimmt die groesste Standard-Aufloesung, die hineinpasst
@@ -5329,7 +5410,7 @@ class Turbo:
                         vm['zeigerdraht'] = Zeigerdraht(self, vm)
                 s = vm.get('zeiger')
                 if s and s['n'] != n:
-                    return {'n': s['n'], 'form': s['form'], **({'bild': s['bild']} if s.get('bild') else {}), 'klicks': [k for m, k in s['klicks'] if m > n] if n else []}
+                    return {'n': s['n'], 'form': s['form'], **({'maus': vm['zeigerdraht'].maus} if vm.get('zeigerdraht') else {}), **({'bild': s['bild']} if s.get('bild') else {}), 'klicks': [k for m, k in s['klicks'] if m > n] if n else []}
                 if (rest := ende - time.time()) <= 0:
                     return {'n': n}
                 self.zeigerneu.wait(min(rest, 2))
@@ -7433,8 +7514,7 @@ class Turbo:
             r = self.img(i, d, 'snapshot', {'aufnehmen': '-c', 'zurueck': '-a', 'loeschen': '-d'}[was], name)
             return r or {'ok': was, 'ram': False}
         vm['arbeit'] = True
-        if vm.get('spielmaus'):              # sonst passte der Schnappschuss spaeter nur zu einer VM, in der sie steckt
-            self.spielmaus({'id': i, 'an': False})
+        self.usbmaus_ab(vm)                  # sonst passte der Schnappschuss spaeter nur zu einer VM, in der sie steckt
         try:
             if was == 'aufnehmen':
                 zu = self.verschluesselt(i)
@@ -8416,7 +8496,10 @@ class Turbo:
                 b = ws.recv()
                 if b[:1] in (b'\x04', b'\x05'):       # Taste oder Maus: jemand bedient sie gerade (maus wartet solange)
                     vm['hand'] = time.time()
-                vnc.sendall(b)
+                if ab == 5900 and vm.get('schritte') and b[:1] == b'\x05' and len(b) == 6:
+                    vm['zeigerdraht'].zeiger(vnc, b)
+                else:
+                    vnc.sendall(b)
         except (OSError, ConnectionError):
             pass
         if ab == 5900 and 'schirme' in vm:

@@ -2049,7 +2049,7 @@ export default {
 	"Vergrößerung": "Zoom",
 	"dem Fenster folgen (füllt es ganz)": "follow the window (fills it completely)",
 	"„{0}“ wird umgestellt …": "Changing “{0}” …",
-	"Neu: Der Mauszeiger folgt ohne Verzögerung. Einmal ⋮, Werkzeuge, „Auflösung …“, Umstellen, dann ist er da.": "New: the mouse pointer follows without delay. Choose ⋮, Tools, “Resolution …”, Change once, and it's there.",
+	"Neu: In Spielen reagiert die Maus sofort, und kein Schwenk geht verloren. Einmal ⋮, Werkzeuge, „Auflösung …“, Umstellen, dann geht es.": "New: in games the mouse reacts instantly and no movement gets lost. Choose ⋮, Tools, “Resolution …”, Change once, and it works.",
 	"„{0}“ folgt jetzt dem Fenster.": "“{0}” now follows the window.",
 	"„{0}“ folgt jetzt dem Fenster, so gut es gerade geht. Ganz ohne Rand passt es, sobald du sie einmal ausschaltest und wieder einschaltest.": "“{0}” now follows the window as well as it can right now. It will fit without any border once you turn it off and on again.",
 	"Stellt den Bildschirm von „{0}“ ein. Am besten folgt er dem Fenster: ohne schwarze Ränder, auch im Vollbild. Ist die Schrift zu klein, nimm eine Vergrößerung.": "Sets the screen of “{0}”. Ideally it follows the window: no black borders, in full screen too. If the text is too small, choose a zoom.",

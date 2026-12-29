@@ -859,6 +859,15 @@ das naechste Bild nach einer Pause kam gut 100 ms zu spaet (`vnc_spiel` in `glap
 das erste Bild nach 26 bis 42 ms (vorher rund 120), danach um die 100 Bilder je Sekunde. Mini-XP beschleunigt die Maus nicht mehr
 (`etc/glappa/desktop`). Wer noch ein abgeloestes QEMU hat (`QEMU_ALT`), bekommt das neue beim naechsten Einschalten.
 
+**Windows ohne virtio-Treiber** (Hilfsprogramm ab 40): Die `usb-mouse` bleibt nach dem ersten Spiel stecken und wird nur noch umgeschaltet
+(`usbmaus`). Vorher ging sie bei jedem Menue des Spiels ab und wieder an: Windows spielte seine Toene dazu, und 0,7 s lang fehlte jede Bewegung.
+**Windows XP** (`ps2maus`, `Zeigerdraht.zeiger`): Was eine Maus meldet, waehrend XP gerade nicht dazu kommt, davon gibt es an Raw Input nur den
+letzten Schritt weiter. Neben Counter-Strike 2 steht die Eingabe immer wieder 5 bis 20 ms, bei einem schnellen Schwenk fehlte ein Fuenftel des
+Wegs, egal ob ueber USB oder PS/2. Darum nimmt `aufl.exe` (ab `AUFLFASSUNG` 3) die Schritte ueber COM1 an, zaehlt zusammen, was gewartet hat, und
+gibt es mit `SendInput` ein: 1400 von 1400 kamen an, hoechstens 4 ms auseinander. Tasten und Rad gehen an die Maus am PS/2-Anschluss, die steckt
+immer. Mit einer aelteren `aufl.exe` gilt die USB-Maus. Ist ein Spielmenue zu, faengt die Seite die Maus sofort wieder, nach Strg+Alt+G erst beim
+naechsten Klick.
+
 ## Sprache und Laufschriften
 
 Das Terminal spricht Deutsch oder Englisch. Gewaehlt wird ganz oben im Fenster "Aussehen" (oder per Rechtsklick auf
