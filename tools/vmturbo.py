@@ -125,7 +125,15 @@ WIN = sys.platform == 'win32'
 #    (ps2maus): jeder sofort statt alle 8 ms, und keiner geht mehr verloren
 # 41 Tastenfang auch unter Linux (X11): Strg+W, Strg+T ... und die Maustasten 4 und 5 gehen an die VM (vmnetz.py TastenfangX).
 #    Privat surfen mit Ton und mit Videos in H.264 (neue Grundplatte in FERTIG)
-WERKZEUGE = 41
+# 42 Windows XP mit der 3D-Bruecke auf dem PC (BRUECKE): sie startet und endet mit der VM, XP bekommt eigene Kerne (Pinning von selbst), und das
+#    Bild kann ohne Browser direkt auf den Bildschirm (direkt). Der Kaefig zeigt QEMU nur noch die Geraete, die es braucht (KAEFIG_GERAETE):
+#    keine Webcam, kein Mikrofon, und keine Laufwerke unter /media. laufen nennt je VM ihre Grundplatte (stand)
+WERKZEUGE = 42
+# /dev im Kaefig: das Uebliche (null, urandom ...) und dies. dxg: die Grafik von WSL, bus/usb: durchgereichte USB-Geraete
+KAEFIG_GERAETE = ('/dev/kvm', '/dev/vhost-net', '/dev/net/tun', '/dev/vfio', '/dev/dri', '/dev/dxg', '/dev/bus/usb', '/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-modeset')
+# Die 3D-Bruecke fuer Windows XP (eigenes Programm, liegt nicht auf dieser Seite). Ist sie auf dem PC, startet sie mit der VM:
+#   start.sh ID ORDNER KERNE    ORDNER: .ID.lauf mit den Sockets vnc und spiel (eigenes QMP), KERNE: die, die XP nicht gehoeren
+BRUECKE = os.path.expanduser('~/.local/share/glappa-gpu/programm/start.sh')
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -4508,6 +4516,7 @@ class Turbo:
                 self.vms[m[1]] = vm = {'n': int(m[2]), 'qmp': int(m[3]), 'proc': None, 'seit': time.time(), 'post': 'name=glappa.post' in z, 'cd': 'id=post' in z, 'scheibe': 'if=none,id=post' in z and ('name=glappa.post' in z or 'opt/glappa/alt' in z), 'ton': 'audiodev=ton' in z, 'gpu': 'egl-headless' in z,
                                        'analyse': f'{AGENT_IP}:{AGENT_PORT}' in z, 'xpzeiger': 'chardev:xpzeiger' in z, 'sig': stand_kennung(z), 'wegwerf': 'wegwerf.qcow2' in z,
                                        'vga': 'virtio' if 'virtio-vga' in z else 'std' if ' -device VGA,' in z else {'none': 'aus'}.get(x[1], x[1]) if (x := re.search(r' -vga (\S+)', z)) else '',
+                                       'stand': x[1] if (x := re.search(r'/basis/[a-z0-9]+-([0-9a-f]{12})/', z)) else '', 'bruecke': '/spiel,server=on' in z,
                                        **({'schluessel': schluessel, 'lauf': True} if k else {})}
                 if 'filter-mirror,id=mab' in z:     # der Zaehler laeuft meist noch, sonst zaehlt ein neuer ab jetzt
                     self.zaehlen(vm, m[1])
@@ -4617,10 +4626,11 @@ class Turbo:
             k = None
             if w and w.qemu and (w.wsl or sys.platform.startswith('linux')):
                 r = lauf(w.cmd(['sh', '-c', 'bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /mnt --unshare-ipc --unshare-pid --new-session '
-                                '--cap-drop ALL -- true && readlink -f /etc/resolv.conf']), timeout=20)
+                                '--cap-drop ALL -- true || exit 1; for d in /media /srv; do [ -d $d ] && echo leer $d; done; readlink -f /etc/resolv.conf']), timeout=20)
                 if r.returncode == 0:
                     k = {'resolv': (r.stdout or '').strip().splitlines()[-1:] or ['']}
                     k['resolv'] = k['resolv'][0] if k['resolv'][0].startswith('/') else ''
+                    k['leer'] = [z[5:] for z in r.stdout.splitlines() if z.startswith('leer /')]     # nicht jedes Linux hat sie, und anlegen geht im Kaefig nicht
             self.__dict__['_kaefig'] = k
         return self.__dict__['_kaefig']
 
@@ -4636,7 +4646,8 @@ class Turbo:
         """QEMU einsperren, bevor es startet. Zwei Schichten, beide ohne root:
         - seccomp (QEMUs -sandbox): kein Programm starten (spawn, ausser fuer den gemeinsamen Ordner: smbd), keine Rechte
           wechseln, keine veralteten Systemaufrufe, keine Prioritaeten und Kerne. Eine Shell bekommt ein Angreifer so nicht.
-        - bubblewrap: das System nur lesbar, /home, /mnt (die Laufwerke von Windows), /run (Docker, WSL), /tmp leer. Sichtbar
+        - bubblewrap: das System nur lesbar, /home, /mnt (die Laufwerke von Windows), /media, /run (Docker, WSL), /tmp leer. Von
+          den Geraeten nur KVM, Grafik und was man durchreicht (KAEFIG_GERAETE), nicht Webcam und Mikrofon. Sichtbar
           bleibt nur, was diese eine VM braucht: ihre Platten und Dateien (alles, was in argv steht), Grundplatten, ISOs, Treiber,
           unser QEMU, dazu ihr Ordner .ID.lauf fuer Sockets und Foto. Die anderen VMs liegen fuer sie nicht da. Eigene
           Prozessliste: andere Prozesse des Rechners (die anderen VMs, ihre Filter) sieht sie nicht und kann ihnen auch keine
@@ -4685,14 +4696,14 @@ class Turbo:
             if unter(p, hier) and not os.path.exists(w.p(*p[len(hier) + 1:].split('/'))):
                 open(w.p(*p[len(hier) + 1:].split('/')), 'a').close()
         home = os.path.expanduser('~') if not w.wsl else ''
-        out = ['bwrap', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--tmpfs', '/dev/shm', '--tmpfs', '/tmp', '--tmpfs', '/run',
-               '--tmpfs', '/mnt', '--tmpfs', '/home', *(['--tmpfs', home] if home and not unter(home, '/home') else []),
+        out = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', *[x for g in KAEFIG_GERAETE for x in ('--dev-bind-try', g, g)], '--proc', '/proc', '--tmpfs', '/dev/shm', '--tmpfs', '/tmp', '--tmpfs', '/run',
+               '--tmpfs', '/mnt', *[x for d in k['leer'] for x in ('--tmpfs', d)], '--tmpfs', '/home', *(['--tmpfs', home] if home and not unter(home, '/home') else []),
                *(['--tmpfs', hier] if not unter(hier, '/home') else [])]
         for p in dict.fromkeys(ro):
-            out += ['--ro-bind-try', p, p]
+            out += ['--dev-bind-try' if p.startswith('/dev/') else '--ro-bind-try', p, p]      # eine ganze Platte ist ein Geraet
         for p in dict.fromkeys(rw):              # was in .ID.lauf liegt, kommt mit dem Ordner. Einzeln eingehaengt koennte QEMU einen
             if not unter(p, rw[0]) or p == rw[0]:   # alten Socket dort nicht durch seinen neuen ersetzen
-                out += ['--bind-try', p, p]
+                out += ['--dev-bind-try' if p.startswith('/dev/') else '--bind-try', p, p]
         return out + ['--unshare-ipc', '--unshare-uts', '--unshare-pid', '--unshare-cgroup-try', '--new-session', '--cap-drop', 'ALL', '--', *argv]
 
     def relais(self, i, n, kanaele, neu=True):
@@ -4713,7 +4724,7 @@ class Turbo:
         os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
         # wie der Zaehler in einer Unter-Shell und mit kurzer Pause, sonst nimmt WSL ihn gleich mit
         r = lauf(w.cmd(['sh', '-c', 'pkill -f "^python3 -c .* [g]lappa-relais $1 "; chmod 600 "$2"; ' +
-                        ('cd "$3" && rm -f vnc qmp draht post zab zauf analyse; ' if neu else '') +
+                        ('cd "$3" && rm -f vnc qmp draht post zab zauf analyse spiel; ' if neu else '') +
                         '(setsid python3 -c "$0" glappa-relais "$@" >/dev/null 2>&1 </dev/null &); sleep 0.3',
                         RELAIS, i, w.q(f'.{i}.relais'), w.q(f'.{i}.lauf'), *[f'{p}:{k}' for p, k in d['kanaele']]]), timeout=15)
         return d['schluessel'] if r.returncode == 0 else None
@@ -5329,6 +5340,24 @@ class Turbo:
     def usbmaus_ab(self, vm):
         """Sie wieder abziehen. True: sie steckte"""
         return self.qmp(vm, ('device_del', {'id': 'spielmaus'})) is not None
+
+    def bruecke_da(self):
+        """Liegt die 3D-Bruecke fuer Windows XP auf diesem PC? Nur unter Linux selbst: sie braucht einen Bildschirm und die Karte"""
+        return sys.platform.startswith('linux') and not self.wirt.wsl and os.access(BRUECKE, os.X_OK)
+
+    def bruecke_an(self, i, plan):
+        """Sie laeuft fuer sich (auch wenn dieses Programm neu startet) und endet, sobald die VM aus ist"""
+        rest = ','.join(str(k) for k in range(self.wirt.kerne) if k not in (plan or []))
+        with open(self.wirt.p(f'{i}.bruecke.log'), 'w') as f:
+            subprocess.Popen([BRUECKE, i, self.wirt.q(f'.{i}.lauf'), rest], stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+
+    def direkt(self, d):
+        """Windows XP jetzt direkt auf den Bildschirm dieses PCs (schirm der Bruecke), ohne Browser"""
+        i = str(d.get('id', ''))
+        if not re.fullmatch(r'[a-z0-9]{1,16}', i) or not self.vms.get(i, {}).get('bruecke'):
+            return {'fehler': 'Für diese VM läuft die 3D-Brücke nicht. Schalte sie einmal aus und wieder ein.'}
+        r = lauf(['pkill', '-USR1', '-f', f'/schirm /dev/shm/glappa-gpu-{i} '], timeout=10)
+        return {'ok': 'an'} if r.returncode == 0 else {'fehler': 'Das Fenster der 3D-Brücke läuft nicht. Schalte die VM einmal aus und wieder ein.'}
 
     def spielmaus(self, d):
         """Fuer Spiele: eine zweite Maus, die nur Bewegungen meldet, die Seite haelt derweil den Zeiger fest (turbo.js fangen). Am besten
@@ -6218,6 +6247,7 @@ class Turbo:
         return {'qemu': bool(w.qemu), 'accel': w.accel, 'wsl': w.wsl, 'kerne': w.kerne, 'ram': w.ram, 'ordner': w.ordner, 'hinweis': w.hinweis, 'ablage': w.ablage, 'befehl': self.befehl(),
                 'laufen': {i: {'seit': vm['seit'], 'geht': bool(vm.get('geht')), 'netz': vm.get('netz', True), 'gpu': bool(vm.get('gpu')), 'eis': vm.get('status') == 'paused',
                                'pins': vm.get('pins', []), 'durch': vm.get('durch', ''), 'vga': vm.get('vga', ''), 'tor': self.tor_stand(i), 'analyse': bool(vm.get('analyse')), 'xpzeiger': bool(vm.get('xpzeiger')),
+                               **({'stand': vm['stand']} if vm.get('stand') else {}), **({'bruecke': True} if vm.get('bruecke') else {}),
                                **({'einrichtung': vm.get('einrichtung'), 'lizenz': self.lizenz(i), 'wegwerf': bool(vm.get('wegwerf')), 'geladen': vm.get('geladen')} if vm.get('analyse') else {}),
                                **({'libvirt': True, 'bild': bool(vm.get('vnc'))} if vm.get('lv') else {})} for i, vm in self.vms.items()},
                 'beendet': {i: int(time.time() - t) for i, t in self.beendet.items() if i not in self.vms},
@@ -6573,6 +6603,10 @@ class Turbo:
                 if lim != -1 and lim < (mem + 256) * 1024:
                     return {'fehler': f'Für die Grafikkarte muss QEMU {mem} MB Arbeitsspeicher festhalten dürfen, erlaubt sind {lim // 1024} MB (memlock). '
                                       'Das Freigabe-Skript (neueste Fassung) stellt das ein, danach den Rechner einmal neu starten.', 'kennung': 'G3'}
+            # Windows XP mit der 3D-Bruecke: eigene Kerne von selbst, ausser man hat es im Blatt Bearbeiten anders eingestellt
+            bruecke = bool(d.get('modi') and d.get('gpu') and vga == 'std' and not (v or weg or win) and self.bruecke_da())
+            if bruecke and 'pin' not in hw and w.kerne >= cpus + 2:
+                hw = {**hw, 'pin': 'auto'}
             plan, threads = (self.kernplan(cpus) if hw.get('pin') == 'auto' else (self.kernliste(hw['pin'], w.kerne), 1)) if hw.get('pin') else ([], 1)
             # Windows zeichnet nicht ueber virgl (dafuer gibt es keinen Treiber), und es nimmt das QEMU, das TPM kann (win_faehig())
             gpu = self.karte() if eigen and d.get('gpu') and not weg and not win and vga == 'virtio' and not lade and not durch else {}
@@ -6733,6 +6767,7 @@ class Turbo:
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     '-rtc', uhr, '-vnc', (f'unix:{w.q(f".{i}.lauf", "vnc")}' if kaefig else f'127.0.0.1:{n}') + (',audiodev=ton' if ton else ''),
                     '-qmp', (f'unix:{w.q(f".{i}.lauf", "qmp")}' if kaefig else f'tcp:127.0.0.1:{4400 + n}') + ',server=on,wait=off',
+                    *(['-qmp', f'unix:{w.q(f".{i}.lauf", "spiel")},server=on,wait=off'] if bruecke and kaefig else []),
                     *([] if (v or weg or analyse) and not von_cd else ['-boot', 'menu=on' + (',strict=on' if streng else '')])]   # Esc beim Start: Auswahl, von wo. Glappa-Linux startet ohne Umweg
             if v:                           # Glappa-Linux (64-Bit): Kernel direkt, mit Name, Tastatur, Zeitzone der Seite
                 if not von_cd:
@@ -6833,7 +6868,10 @@ class Turbo:
             self.beendet.pop(i, None)
             self.vms[i] = {'n': n, 'qmp': 4400 + n, 'proc': p, 'seit': time.time(), 'post': any('name=glappa.post' in a for a in argv), 'cd': not v, 'scheibe': basis in MINIXP or alt and not v, 'ton': ton, 'gpu': bool(gpu), 'durch': durch, 'vga': vga,
                            'analyse': bool(agent), 'xpzeiger': xpzeiger, 'sig': stand_kennung(' '.join(argv)), 'frisch': bool(analyse and frisch and d.get('iso')), 'wegwerf': bool(wegwerf),
+                           'stand': v or '', 'bruecke': bool(bruecke and kaefig),
                            **({'schluessel': schluessel, 'lauf': True} if kaefig else {})}
+            if bruecke and kaefig:
+                self.bruecke_an(i, plan)
             if nic != 'aus':
                 self.abschotten(self.vms[i], i)
                 self.zaehlen(self.vms[i], i)
@@ -8633,7 +8671,7 @@ def handle(h, origin, websocket):
         h.wfile.flush()
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return
-    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'spielmaus', 'analysepro', 'wege', 'berichtweg', 'laufwerk', 'medium'):
+    elif h.command == 'POST' and was in ('laden', 'start', 'stopp', 'weg', 'ports', 'router', 'netz', 'tor', 'werkzeug', 'libvirt', 'platten', 'analysesteuer', 'analyseneu', 'bildgroesse', 'spielmaus', 'direkt', 'analysepro', 'wege', 'berichtweg', 'laufwerk', 'medium'):
         try:
             d = json.loads(h.rfile.read(min(int(h.headers.get('Content-Length', 0)), 16384)) or b'{}')
         except ValueError:

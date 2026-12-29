@@ -170,7 +170,18 @@ async function pcfrag() {
 		neu = true;
 	}
 	if (neu) { draw(); leer.fill(); }
+	neuessystem(i);
 	return i;
+}
+/* Privat surfen laeuft noch mit dem alten System, waehrend das Hilfsprogramm ein neueres geholt hat (es kommt im Hintergrund): einmal sagen */
+const gesagt = new Set();
+function neuessystem(i) {
+	for (const [id, l] of Object.entries(i?.laufen || {})) {
+		const c = all.find(x => x.id === id), m = on.get(id), da = c && i.basen?.[systems[c.os]?.basis];
+		if (!m?.ready || !privat(c) || !l.stand || !da || l.stand === da || gesagt.has(id + da)) continue;
+		gesagt.add(id + da);
+		hinweis(T`Für „${c.name}“ liegt jetzt ein neueres System bereit. Einmal aus- und wieder einschalten, dann ist es drin.`, [T("Jetzt neu starten"), async () => { const at = m.home; await stop(m); open(c, at); }]);
+	}
 }
 /* Um welche VM es gerade geht: die zuletzt benutzte, sonst die einzige */
 const cur = () => all.find(c => c.id === curid) || (all.length === 1 ? all[0] : null);
@@ -459,6 +470,10 @@ function menu(c) {
 			[m.eis ? T("Auftauen") : T("Einfrieren"), () => frieren(m)],
 			...(m.rfb ? [[T("Text eintippen …"), () => tippen(m)]] : []),
 			...(!systems[c.os].basis && !systems[c.os].analyse && !privat(c) && !["kompatibel", "alt64", "libvirt"].includes(profil(c)) && !xpschirm(c) ? [[T("Bildschirm mitwachsen lassen …"), () => mitwachsen(m)]] : []),
+			...(turbo.jetzt?.laufen?.[c.id]?.bruecke && !turbo.fern() ? [[T("Direkt auf den Bildschirm (ohne Browser)"), async () => {
+				const r = await turbo.schick("direkt", { id: c.id });
+				hinweis(r?.ok ? T("Windows XP läuft jetzt direkt auf dem Bildschirm. Strg+Alt drücken und loslassen bringt dich hierher zurück.") : r?.fehler ? T(r.fehler) : T("Das ging nicht."));
+			}]] : []),
 			...(xpschirm(c) ? [[T("Auflösung …"), () => aufloesung(m)]] : []),
 			...(privat(c) ? [] : [[T("Bildschirmfoto"), () => fotografieren(m)], [T("Strg+Alt+Entf senden"), () => werkzeug(m, "cad", T("Strg+Alt+Entf ist angekommen."))],
 				[T("Neu starten (Reset)"), () => confirm(T`„${c.name}“ sofort neu starten, ohne Herunterfahren? Was nicht gespeichert ist, ist weg.`) && werkzeug(m, "reset", T("Neu gestartet."))]]),
@@ -633,7 +648,7 @@ async function abmelden(c) {
 /* Bearbeiten fuer schnelle VMs: Kerne und Speicher bis an die Grenzen des PCs, die Platte als Datei dort */
 /* ── Warum die schnellen VMs gerade nicht gehen: eine Kennung, was es ist, woran es liegt, und Schritte mit Knopf oder Befehl.
  * i: Antwort des Hilfsprogramms (null: keine). null zurueck: alles in Ordnung. ── */
-const WERKZEUGE = 41;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
+const WERKZEUGE = 42;                         /* so neu muss das Hilfsprogramm sein (vmturbo.py WERKZEUGE) */
 const ANALYSE_AB = 22;                        /* die Analyse-VM, wie sie jetzt ist (Vorlage, Wegwerf-VM je Datei, getarnt) */
 const analysevorher = new Map();               /* id -> die Datei der letzten Analyse (fuer "Nochmal analysieren" im Bericht) */
 const ANALYSE_RAM = 16384;                    /* so viel Arbeitsspeicher bekommt jeder Lauf (Wunsch 2026-12-21: 16 GB) */

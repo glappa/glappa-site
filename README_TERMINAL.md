@@ -295,6 +295,13 @@ virtio-Bild; ohne genug memlock bricht der Start mit G3 ab. Waehlt man eine Kart
 alle uebrigen Threads von QEMU kommen auf die anderen Kerne. Zum Testen ohne echte Karte: `GLAPPA_SYS`/`GLAPPA_DEV` auf ein
 nachgebautes sysfs, `GLAPPA_ETC` fuer das Skript.
 
+**Windows XP mit der 3D-Bruecke** (ab Hilfsprogramm 42, nur Linux): fuer heutige Grafikkarten gibt es keinen XP-Treiber, durchreichen
+geht also nicht. Liegt auf dem PC die Bruecke (`BRUECKE`, ein eigenes Programm, nicht Teil dieser Seite), startet das Hilfsprogramm sie
+mit einer XP-VM (`bruecke_an()`: `start.sh ID ORDNER KERNE`) und gibt ihr einen eigenen QMP-Socket (`.ID.lauf/spiel`) fuer Tastatur und
+Maus. Sie endet mit der VM. Das Pinning steht fuer so eine VM von selbst auf automatisch, die Bruecke bekommt die uebrigen Kerne. Im
+Menue der VM: „Direkt auf den Bildschirm“ (`direkt()`), das Bild geht dann ohne Browser und ohne Video auf den Monitor.
+Protokoll: `ID.bruecke.log`.
+
 **Windows 10 und 11** (Karte „Windows“ bei Neue VM, `win64` in `vm.js`, Profil `windows` in `vmturbo.py`): eingerichtet wie eine gute
 Windows-VM im Virtual Machine Manager. Das ISO laedt man selbst bei Microsoft (die Seite verlinkt die Download-Seite), ein Windows-ISO
 unter „Eigenes System“ landet auch hier (aeltere wie XP/7 nicht, `ALTWIN`). Was die VM bekommt (`anlaufen()`, `win_faehig()`):
