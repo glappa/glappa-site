@@ -253,8 +253,13 @@ function raender() {
 	}
 }
 function restack() {
-	/* schwebende Fenster oben, darin und darunter nach Fokus */
-	stack.forEach((c, i) => c.el.style.zIndex = (c.oben ? 380 : c.voll ? 340 : c.max ? 300 : c.floating || !layout()[1] ? 200 : 100) - i);
+	/* schwebende Fenster oben, darin und darunter nach Fokus. Ein ganz grosses liegt nur vorn, solange es das aktive ist:
+	 * sonst ginge, was man danach oeffnet (die VM-Uebersicht), unsichtbar dahinter auf, und nur sein Schild waere da. */
+	const vorn = stack.find(visible), frei = !layout()[1];
+	stack.forEach((c, i) => {
+		const riesig = visible(c) && istgross(c);
+		c.el.style.zIndex = (c.oben && !riesig ? 380 : c.voll ? 340 : riesig ? (c === vorn ? 300 : frei ? 200 : 100) : c.floating || frei ? 200 : 100) - i;
+	});
 	raender();
 }
 
