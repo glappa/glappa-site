@@ -53,7 +53,7 @@ welche eine VM benutzt, in ihrer ID.basis (die Module im System muessen zum Kern
 QEMU bindet VNC und QMP nur an 127.0.0.1, an das Bild kommt man nur ueber diesen WebSocket. Die VM selbst kommt
 da nicht hin: ihr Netz geht durch einen Filter (FILTER, abschotten()), der diesen PC, die anderen VMs und das, was
 QEMUs NAT unter 10.0.2.2 auf 127.0.0.1 umlenkt, sperrt. Im Bearbeiten-Blatt (hw.lan) auch das lokale Netz."""
-import base64, collections, gzip, hashlib, http.client, io, json, math, os, queue, random, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, threading, time, urllib.parse, urllib.request, uuid, zipfile, zlib
+import base64, collections, gzip, hashlib, http.client, io, json, math, os, queue, random, re, secrets, shutil, socket, struct, ssl, subprocess, sys, tarfile, tempfile, threading, time, urllib.parse, urllib.request, uuid, zipfile, zlib
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_text
 
@@ -129,12 +129,16 @@ WIN = sys.platform == 'win32'
 #    Bild kann ohne Browser direkt auf den Bildschirm (direkt). Der Kaefig zeigt QEMU nur noch die Geraete, die es braucht (KAEFIG_GERAETE):
 #    keine Webcam, kein Mikrofon, und keine Laufwerke unter /media. laufen nennt je VM ihre Grundplatte (stand)
 # 43 Ton ohne Umrechnen (48000 Hz von der VM bis in den Browser): Musik klang in jeder VM blechern
-WERKZEUGE = 43
+# 44 3D fuer Linux-VMs geht auch auf echtem Linux (karte): richtige Erkennung, kein Absturz beim Ausschalten, Vorschau (vncfoto). Die NVIDIA-Karte
+#    wechselt zu der VM, die gerade startet (karte_holen), und eine Platte einer anderen VM laesst sich mitbenutzen (leihe_an)
+WERKZEUGE = 44
 # /dev im Kaefig: das Uebliche (null, urandom ...) und dies. dxg: die Grafik von WSL, bus/usb: durchgereichte USB-Geraete
 KAEFIG_GERAETE = ('/dev/kvm', '/dev/vhost-net', '/dev/net/tun', '/dev/vfio', '/dev/dri', '/dev/dxg', '/dev/bus/usb', '/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-modeset')
 # Die 3D-Bruecke fuer Windows XP (eigenes Programm, liegt nicht auf dieser Seite). Ist sie auf dem PC, startet sie mit der VM:
 #   start.sh ID ORDNER KERNE    ORDNER: .ID.lauf mit den Sockets vnc und spiel (eigenes QMP), KERNE: die, die XP nicht gehoeren
 BRUECKE = os.path.expanduser('~/.local/share/glappa-gpu/programm/start.sh')
+LEIHE_MARKE = 'user.glappa.leihe'
+RTX = '/etc/libvirt/hooks/qemu.d/glappa-rtx'     # gibt die NVIDIA-Karte der VM, die gerade startet (karte_holen). Bei libvirt-VMs ruft libvirt es selbst
 # Woher es sich eine neue Fassung holt (selbst_aktualisieren): dieselben Dateien, die der Einrichte-Befehl der Seite laedt.
 # GLAPPA_NEU_VON=http://...tools/ nimmt zum Testen eine andere Quelle.
 NEU_VON = tuple(u for u in [os.environ.get('GLAPPA_NEU_VON', '')] if re.fullmatch(r'https?://[\w.:-]+/[\w./-]*/', u)) or \
@@ -2759,6 +2763,106 @@ def agent_fassung():
     return int(re.search(r'^\$Fassung = (\d+)', ANALYSE_AGENT, re.M)[1])
 
 
+# Mesa hebt uebersetzte Shader auf und raeumt das beim Beenden in der falschen Reihenfolge weg: QEMU stuerzte dann ab ("corrupted double-linked
+# list"), auch beim Ausprobieren der Karte (karte), und so hatte unter Linux keine VM 3D. Ohne diesen Vorrat endet es sauber (24 von 24 Mal)
+MESA_UM = ['MESA_SHADER_CACHE_DISABLE=true']
+
+
+def pci_name(ordner):
+    """Name einer Karte aus der Liste der PCI-Geraete (pci.ids), die jedes Linux mitbringt: 'Intel UHD Graphics 770'. Sonst nur der Hersteller"""
+    try:
+        h, g = (open(f'{ordner}/{n}').read().strip()[2:].lower() for n in ('vendor', 'device'))
+    except OSError:
+        return 'Grafikkarte'
+    kurz = {'8086': 'Intel', '1002': 'AMD', '10de': 'NVIDIA'}.get(h, '')
+    for f in ('/usr/share/misc/pci.ids', '/usr/share/hwdata/pci.ids'):
+        try:
+            with open(f, encoding='utf-8', errors='replace') as d:
+                drin = False
+                for z in d:
+                    if z[:1] not in '\t#\n':
+                        drin = z.startswith(h + ' ')
+                        kurz = kurz or (z[6:].strip() if drin else '')
+                    elif drin and z.startswith(f'\t{g} '):
+                        n = z.strip()[len(g):].strip()
+                        n = re.search(r'\[(.+)\]', n)[1] if re.search(r'\[(.+)\]', n) else n
+                        return n if n.lower().startswith(kurz.lower()) else f'{kurz} {n}'
+        except OSError:
+            pass
+    return (kurz + ' Grafik').strip()
+
+
+def rgb_png(b, h, px):
+    """Ein PNG aus b x h Punkten zu je drei Bytes (rot, gruen, blau)"""
+    zeilen = b''.join(b'\0' + px[y * b * 3:(y + 1) * b * 3] for y in range(h))
+    teil = lambda t, x: struct.pack('>I', len(x)) + t + x + struct.pack('>I', zlib.crc32(t + x))
+    return b'\x89PNG\r\n\x1a\n' + teil(b'IHDR', struct.pack('>IIBBBBB', b, h, 8, 2, 0, 0, 0)) + teil(b'IDAT', zlib.compress(zeilen, 6)) + teil(b'IEND', b'')
+
+
+def abbild_lies(img, datei, fmt, ab, n):
+    """n Bytes ab Stelle ab aus einem VM-Abbild, wie die VM sie sieht. Aendert nichts"""
+    a, e = ab // 512, (ab + n + 511) // 512
+    with tempfile.NamedTemporaryFile() as z:
+        subprocess.run([img, 'dd', '-U', '-f', fmt, '-O', 'raw', 'bs=512', f'skip={a}', f'count={e}', f'if={datei}', f'of={z.name}'], check=True, capture_output=True, timeout=60)
+        with open(z.name, 'rb') as q:
+            return q.read()[ab - a * 512:][:n]
+
+
+def ntfs_stand(img, datei, fmt='qcow2'):
+    """Die NTFS-Partitionen in einem Abbild: [{log: [(Stelle, Laenge)] ihres Protokolls ($LogFile), fassung ('1.1', '2.0', 'leer'), sauber:
+    ordentlich abgemeldet, nichts mehr nachzuholen}]. ValueError oder Fehler von qemu-img: nicht zu lesen"""
+    def satz(b):                             # die letzten zwei Bytes jedes Sektors stehen in der Liste vorn
+        b, (u, n) = bytearray(b), struct.unpack('<HH', b[4:8])
+        for i in range(1, n):
+            if b[i * 512 - 2:i * 512] != b[u:u + 2]:
+                raise ValueError('kaputter Satz')
+            b[i * 512 - 2:i * 512] = b[u + i * 2:u + i * 2 + 2]
+        return bytes(b)
+
+    def attribut(b, art):
+        o = struct.unpack('<H', b[20:22])[0]
+        while (a := struct.unpack('<I', b[o:o + 4])[0]) != 0xffffffff:
+            n = struct.unpack('<I', b[o + 4:o + 8])[0]
+            if a == art:
+                return b[o:o + n]
+            if not n:
+                break
+            o += n
+        raise ValueError('Attribut fehlt')
+    kopf, out = abbild_lies(img, datei, fmt, 0, 34 * 512), []
+    if kopf[512:520] == b'EFI PART':
+        teile = [struct.unpack('<Q', kopf[k + 32:k + 40])[0] * 512 for k in range(1024, 1024 + 128 * 128, 128) if kopf[k:k + 16] != bytes(16)]
+    else:
+        teile = [struct.unpack('<I', kopf[k + 8:k + 12])[0] * 512 for k in range(446, 510, 16) if kopf[k + 4]]
+    for ab in teile:
+        b = abbild_lies(img, datei, fmt, ab, 512)
+        if b[3:11] != b'NTFS    ':
+            continue
+        cl = struct.unpack('<H', b[11:13])[0] * (b[13] if b[13] <= 128 else 1 << 256 - b[13])
+        g = struct.unpack('<b', b[64:65])[0]
+        g = 1 << -g if g < 0 else g * cl
+        m = abbild_lies(img, datei, fmt, ab + struct.unpack('<Q', b[48:56])[0] * cl, 4 * g)
+        a, log, lcn = attribut(satz(m[2 * g:3 * g]), 0x80), [], 0
+        o = struct.unpack('<H', a[32:34])[0]
+        while a[o]:                          # Datei 2 ist das Protokoll: wo seine Stuecke liegen
+            k, w = a[o] & 15, a[o] >> 4
+            lcn += int.from_bytes(a[o + 1 + k:o + 1 + k + w], 'little', signed=True)
+            log.append((ab + lcn * cl, int.from_bytes(a[o + 1:o + 1 + k], 'little') * cl))
+            o += 1 + k + w
+        v = attribut(satz(m[3 * g:4 * g]), 0x70)      # Datei 3: steht dort "muss geprueft werden"?
+        schmutz = struct.unpack('<H', v[struct.unpack('<H', v[20:22])[0] + 10:][:2])[0] & 1
+        r, seiten = abbild_lies(img, datei, fmt, log[0][0], 8192), []
+        for q in (r[:4096], r[4096:]):
+            if q[:4] == b'RSTR':
+                q = satz(q)
+                lsn, _, _, offen, art = struct.unpack('<QHHHH', q[struct.unpack('<H', q[24:26])[0]:][:16])
+                seiten.append((lsn, '%d.%d' % struct.unpack('<HH', q[28:30] + q[26:28]), offen == 0xffff or bool(art & 2)))
+        leer = r == b'\xff' * 8192            # frisch: legt das naechste Windows neu an
+        neu = [q for q in seiten if q[0] == max(seiten)[0]]        # es gibt zwei Seiten, die mit der hoeheren Nummer gilt. Im Zweifel: nicht sauber
+        out.append({'log': log, 'fassung': 'leer' if leer else neu[0][1] if neu else '', 'sauber': not schmutz and (leer or len(seiten) == 2 and all(q[2] for q in neu))})
+    return out
+
+
 def stand_kennung(text):
     """Woran man sieht, ob ein sauberer Stand (Schnappschuss mit Arbeitsspeicher) zur Hardware einer laufenden VM passt: ihre
     QEMU-Argumente (ab -name) ohne Pfade, Ports und Medien, dazu welches QEMU. text: die Argumente mit Leerzeichen dazwischen"""
@@ -3928,6 +4032,9 @@ def lv_kurz(x):
 
 def lv_fehler(t):
     """Was beim Start einer libvirt-VM schiefging, so dass man weiss, was zu tun ist. Der Text von libvirt steht dahinter."""
+    m = re.search(r'glappa-rtx.*?exit status \d+: *([^\n]+)', t, re.S)      # der Schalter fuer die Grafikkarte sagt es selbst
+    if m:
+        return m[1].strip()
     for muster, text in (
             (r'hugepage|Cannot allocate memory|unable to map backing store|cannot allocate', 'Für ihren Arbeitsspeicher sind gerade nicht genug Hugepages frei. '
              'Andere Programme schließen, ihr weniger Arbeitsspeicher geben, oder unter Bearbeiten, System, die Hugepages abschalten.'),
@@ -4463,19 +4570,25 @@ class Turbo:
             knoten = []
             for k in sorted(os.listdir('/dev/dri')) if os.path.isdir('/dev/dri') else []:
                 try:
-                    if k.startswith('renderD'):
+                    # Der Treiber von NVIDIA zeichnet nicht ueber Mesa, das hat hier noch niemand ausprobiert. Seine Karte bleibt der Bruecke fuer XP
+                    if k.startswith('renderD') and os.path.basename(os.path.realpath(f'/sys/class/drm/{k}/device/driver')) != 'nvidia':
                         knoten.append((rang(hersteller.get(open(f'/sys/class/drm/{k}/device/vendor').read().strip(), '')), '/dev/dri/' + k))
                 except OSError:
                     pass
-            proben = [({'knoten': k}, [f'rendernode={k}']) for _, k in sorted(knoten)] + proben
+            proben = [({'knoten': k}, [f'rendernode={k}']) for _, k in sorted(knoten)]
         gefunden = {}
         for p, extra in proben:
             try:
-                r = lauf(w.cmd(['env', *([f'GLAPPA_GPU={p["wahl"]}'] if 'wahl' in p else []), 'timeout', '15', eigen, '-M', 'none', '-nodefaults', '-display', ','.join(['egl-headless', *extra]),
+                r = lauf(w.cmd(['env', *([f'GLAPPA_GPU={p["wahl"]}'] if 'wahl' in p else MESA_UM if 'knoten' in p else []), 'timeout', '15', eigen, '-M', 'none', '-nodefaults', '-display', ','.join(['egl-headless', *extra]),
                                 '-monitor', 'stdio']), input='quit\n', timeout=20)
             except subprocess.TimeoutExpired:
                 continue
             m = re.search(r'egl: (.+)', r.stderr or '')
+            if 'knoten' in p:                    # mit Renderknoten nennt QEMU die Karte nicht, es meldet nur Fehler. Den Namen kennt die Liste der PCI-Geraete
+                if r.returncode == 0 and '(qemu)' in (r.stdout or '') and not re.search(r'egl: |failed to (load|open)|swrast', r.stderr or ''):
+                    gefunden = {**p, 'name': pci_name(f'/sys/class/drm/{os.path.basename(p["knoten"])}/device')}
+                    break
+                continue
             if r.returncode == 0 and m and not re.search(r'llvmpipe|softpipe|swrast|not |failed|no ', m[1]):
                 name = re.sub(r'^D3D12 \((.*)\)$', r'\1', m[1]).split('/')[0].strip()
                 gefunden = {**p, 'name': name}
@@ -4485,6 +4598,7 @@ class Turbo:
 
     def __init__(self):
         self.wirt, self.vms, self.laden, self.lock, self.torgw, self.analysen = None, {}, {}, threading.Lock(), {}, {}
+        self.leihe_lock, self.leihe_grund, self.leihe_seit, self.leihe_laeuft = threading.RLock(), {}, {}, False      # leihe_an
         self.beendet = {}                        # ID -> wann Linux diese VM beendet hat, weil der Arbeitsspeicher voll war (info)
         self.zeigerneu = threading.Condition()   # ein Mauszeiger einer Analyse-VM hat gewechselt (zeiger_neu, zeiger_stand)
 
@@ -4492,6 +4606,9 @@ class Turbo:
         if neu or not self.wirt:
             self.wirt = Wirt()
             self.finden()
+            if not self.leihe_laeuft and any(f.endswith('.leihe') for f in (os.listdir(self.wirt.ordner) if os.path.isdir(self.wirt.ordner) else [])):
+                self.leihe_laeuft = True
+                threading.Thread(target=self.leihe_wache, daemon=True).start()
         return self.wirt
 
     # ── was laeuft ──
@@ -4665,6 +4782,8 @@ class Turbo:
         hier = w.qordner.rstrip('/')
         unter = lambda p, d: p == d or p.startswith(d + '/')
         rw, ro = [w.q(f'.{i}.lauf')], [w.q('basis'), w.q('iso'), w.q('treiber'), *([k['resolv']] if k['resolv'] else [])]
+        if m := self.leihe_lesen(i):              # die geliehene Platte unter ihrer Schicht (leihe_an)
+            ro.append(m['platte'])
         if exe.startswith('/'):                   # unser QEMU liegt im Ordner, mit Bibliotheken und Firmware daneben
             ro.append(exe.rsplit('/', 1)[0])
         teile = lambda s: re.split(r'(?<!,),(?!,)', s)    # QEMUs Optionen, ein Komma im Wert steht doppelt
@@ -5345,6 +5464,18 @@ class Turbo:
     def bruecke_da(self):
         """Liegt die 3D-Bruecke fuer Windows XP auf diesem PC? Nur unter Linux selbst: sie braucht einen Bildschirm und die Karte"""
         return sys.platform.startswith('linux') and not self.wirt.wsl and os.access(BRUECKE, os.X_OK)
+
+    def karte_holen(self):
+        """Gehoert die NVIDIA-Karte gerade den Windows-VMs (vfio-pci), holt glappa-rtx sie fuer die 3D-Bruecke (Schalter in RTX, einmal mit
+        Passwort eingerichtet). Liefert '' oder, warum es gerade nicht geht. Ohne den Schalter zeichnet die Bruecke auf der anderen Karte"""
+        if not os.path.exists(RTX):
+            return ''
+        try:
+            r = lauf(['sudo', '-n', RTX, '--linux'], timeout=90)
+        except (OSError, subprocess.SubprocessError):
+            return ''
+        z = (r.stderr or '').strip().splitlines()
+        return z[-1] if r.returncode and z and not z[-1].startswith('sudo:') else ''
 
     def bruecke_an(self, i, plan):
         """Sie laeuft fuer sich (auch wenn dieses Programm neu startet) und endet, sobald die VM aus ist"""
@@ -6606,6 +6737,8 @@ class Turbo:
                                       'Das Freigabe-Skript (neueste Fassung) stellt das ein, danach den Rechner einmal neu starten.', 'kennung': 'G3'}
             # Windows XP mit der 3D-Bruecke: eigene Kerne von selbst, ausser man hat es im Blatt Bearbeiten anders eingestellt
             bruecke = bool(d.get('modi') and d.get('gpu') and vga == 'std' and not (v or weg or win) and self.bruecke_da())
+            if bruecke and (f := self.karte_holen()):
+                return {'fehler': f}
             if bruecke and 'pin' not in hw and w.kerne >= cpus + 2:
                 hw = {**hw, 'pin': 'auto'}
             plan, threads = (self.kernplan(cpus) if hw.get('pin') == 'auto' else (self.kernliste(hw['pin'], w.kerne), 1)) if hw.get('pin') else ([], 1)
@@ -6765,7 +6898,7 @@ class Turbo:
             # und die anonyme VM soll aussehen wie immer
             if maus == 'tablet' and chip == 'q35' and not (win or analyse or weg or basis in FLUECHTIG):
                 geraete += ['-device', 'virtio-mouse-pci,id=virtmaus,bus=pcie.0,addr=0x1c']
-            argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else []), eigen] if eigen and exe == eigen else [exe]),
+            argv = [*(['env', f'GLAPPA_HZ={hz}', *([f'GLAPPA_GPU={gpu["wahl"]}'] if 'wahl' in gpu else MESA_UM if 'knoten' in gpu else []), eigen] if eigen and exe == eigen else [exe]),
                     *(['-display', 'egl-headless' + (f',rendernode={gpu["knoten"]}' if 'knoten' in gpu else '')] if gpu else []), '-name', f'glappa-{i}', '-machine', maschine, *hw_beschl,
                     '-smp', f'{cpus},sockets=1,cores={cpus // threads},threads={threads}', '-m', str(mem), *(['-object', geheim[0]] if geheim else []), *geraete,
                     '-rtc', uhr, '-vnc', (f'unix:{w.q(f".{i}.lauf", "vnc")}' if kaefig else f'127.0.0.1:{n}') + (',audiodev=ton' if ton else ''),
@@ -6895,6 +7028,7 @@ class Turbo:
                 self.zuschauen(self.vms[i], sanft=daten)
             elif d.get('fluechtig'):
                 self.zuschauen(self.vms[i], i=i)
+        hin = {'hinweis': self.leihe_grund.pop(i)} if i in self.leihe_grund else {}
         for _ in range(40):                  # bis VNC antwortet
             if p.poll() is not None:
                 grund = 'startet nicht' if weg and not daten else open(w.p(f'{i}.log')).read()[-300:]
@@ -6904,9 +7038,9 @@ class Turbo:
                     return self.anlaufen({**d, 'gpu': False}, i)
                 return {'fehler': 'QEMU: ' + grund}
             if not frei(5900 + n):
-                return {'ok': 'gestartet', 'ton': ton}
+                return {'ok': 'gestartet', 'ton': ton, **hin}
             time.sleep(0.25)
-        return {'ok': 'gestartet', 'ton': ton}
+        return {'ok': 'gestartet', 'ton': ton, **hin}
 
     def platte_pruefen(self, pfad):
         """Eine vorhandene Platte fuer eine eigene VM: gibt es sie, darf QEMU sie als dieser Benutzer lesen und schreiben, welches
@@ -6932,8 +7066,13 @@ class Turbo:
         except (OSError, ValueError):
             return out
         for p in liste if isinstance(liste, list) else []:
-            pfad = p.get('pfad') if isinstance(p, dict) else None
+            pfad = p.get('platte' if p.get('leihen') else 'pfad') if isinstance(p, dict) else None
             if not isinstance(pfad, str) or not pfad.startswith('/') or '..' in pfad.split('/') or len(out) >= 4:
+                continue
+            if p.get('leihen'):              # gehoert einer anderen VM
+                pfad = self.leihe_an(i, p)
+                if pfad:
+                    out.append({'hier': pfad, 'format': 'qcow2', 'bus': p.get('bus'), 'platz': p['platz'] if isinstance(p.get('platz'), int) and 1 < p['platz'] < 32 else 0})
                 continue
             if lauf(w.cmd(['sh', '-c', 'test -f "$1" && test -w "$1"', 'sh', pfad]), timeout=20).returncode:
                 print(f'VM {i}: die Platte {pfad} ist gerade nicht da, sie startet ohne sie.', flush=True)
@@ -6941,6 +7080,170 @@ class Turbo:
             out.append({'hier': pfad, 'format': 'qcow2' if p.get('format') == 'qcow2' else 'raw', 'bus': p.get('bus'),
                         'platz': p['platz'] if isinstance(p.get('platz'), int) and 1 < p['platz'] < 32 else 0})
         return out
+
+    # Eine Platte, die einer anderen VM (libvirt) gehoert, mitbenutzen, auch zum Schreiben, etwa eine Steam-Bibliothek. In ID.platten:
+    # {"platte": "/var/.../spiele.qcow2", "leihen": "Name der anderen VM", "schicht": "/wo/leihe.qcow2", "bus": "virtio", "platz": 8}
+    # (dazu "probe": true: nur ausprobieren, nichts kommt je in die Platte). "platte" statt "pfad" mit Absicht: ein Hilfsprogramm vor 44 kennt
+    # das Leihen nicht und haengte sie sonst direkt an, so uebergeht es den Eintrag.
+    # Diese VM schreibt nie direkt darauf, sondern in eine duenne Schicht darueber. Erst wenn sie aus ist und Windows die Platte ordentlich
+    # abgemeldet hat, kommt die Schicht in die Platte (qemu-img commit; reisst das ab, macht es der naechste Anlauf fertig, die Schicht bleibt
+    # so lange). Nie zugleich: laeuft die andere VM, gibt es die Platte nicht, und QEMUs eigene Sperre haelt sie auf, solange sie hier haengt.
+    LEIHE = {'an': 'Die andere Windows-VM läuft gerade. Ihre Platte ist deshalb nicht dabei.',
+             'unsauber': 'Die andere Windows-VM wurde nicht richtig heruntergefahren. Ihre Platte ist deshalb nicht dabei. Starte sie einmal und fahre sie in Windows normal herunter.',
+             'fehlt': 'Die Platte der anderen Windows-VM ist gerade nicht erreichbar.'}
+
+    def leihe_lesen(self, i):
+        try:
+            with open(self.wirt.p(f'{i}.leihe'), encoding='utf-8') as f:
+                m = json.load(f)
+            return m if all(isinstance(m.get(k), str) for k in ('platte', 'schicht', 'vm')) else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def leihe_merken(self, i, m):
+        """Der Merkzettel ID.leihe, ganz oder gar nicht: er entscheidet nach einem Stromausfall, was mit der Schicht geschieht"""
+        p = self.wirt.p(f'{i}.leihe')
+        with os.fdopen(os.open(p + '.neu', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
+            json.dump(m, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(p + '.neu', p)
+
+    @staticmethod
+    def leihe_marke(pfad, an=None):
+        """Eine Marke an der Platte selbst: hier wird gerade etwas uebernommen, noch darf sie niemand benutzen. Sie haengt an der Datei, so
+        sieht sie auch der Schalter in RTX, wenn libvirt die andere VM ohne diese Seite startet. an None: steht sie da?"""
+        try:
+            if an is None:
+                return LEIHE_MARKE in os.listxattr(pfad)
+            if an:
+                os.setxattr(pfad, LEIHE_MARKE, b'1')
+            elif LEIHE_MARKE in os.listxattr(pfad):
+                os.removexattr(pfad, LEIHE_MARKE)
+        except (OSError, AttributeError):
+            return False
+        return True
+
+    @staticmethod
+    def leihe_stand(pfad):
+        s = os.stat(pfad)
+        return [s.st_size, s.st_mtime_ns]
+
+    def leihe_weg(self, i, m):
+        for f in (m['schicht'], self.wirt.p(f'{i}.leihe')):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+    def leihe_an(self, i, p):
+        """Die Schicht ueber der geliehenen Platte p fuer die VM i, oder None (warum, steht dann in self.leihe_grund)"""
+        w, platte, vm = self.wirt, p['platte'], str(p['leihen'])
+        schicht = p.get('schicht') if isinstance(p.get('schicht'), str) and p['schicht'].startswith('/') else w.p(f'{i}.leihe.qcow2')
+        self.leihe_ab(i, True)               # was vom letzten Mal noch fehlt
+        def nein(g):
+            self.leihe_grund[i] = self.LEIHE[g]
+            print(f'VM {i}: {self.LEIHE[g]} ({platte})', flush=True)
+        with self.leihe_lock:
+            if w.wsl or WIN or not shutil.which('qemu-io') or not os.access(platte, os.R_OK | os.W_OK) or not os.path.isdir(os.path.dirname(schicht)):
+                return nein('fehlt')
+            if lv_zustand(vm) not in ('shut off', 'crashed'):
+                return nein('an')
+            try:
+                m = self.leihe_lesen(i)
+                if m and os.path.exists(m['schicht']):      # letztes Mal nicht ordentlich beendet: genau dort weiter, Windows raeumt beim Start selbst auf
+                    if bool(m.get('probe')) != (p.get('probe') is True):
+                        self.leihe_merken(i, {**m, 'probe': p.get('probe') is True})
+                    self.leihe_seit[i] = time.time()
+                    return m['schicht']
+                teile = ntfs_stand(w.img, platte)
+                if not teile or not all(q['sauber'] for q in teile):
+                    return nein('unsauber')
+                stand = self.leihe_stand(platte)
+                r = lauf([w.img, 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', platte, schicht], timeout=60)
+                # Windows ab 8 schreibt ein Protokoll, das XP nicht lesen kann (2.0). Es ist abgeschlossen, darf also leer sein: XP legt ein neues an
+                for ab, n in [q for z in teile if z['fassung'] not in ('1.1', 'leer') for q in z['log']]:
+                    if not r.returncode:
+                        r = lauf(['qemu-io', '-f', 'qcow2', '-c', f'write -q -P 0xff {ab} {n}', schicht], timeout=120)
+                        r.returncode = r.returncode or int('rror' in r.stdout + r.stderr or 'failed' in r.stdout + r.stderr)
+                if r.returncode:
+                    raise OSError((r.stderr or r.stdout)[-200:])
+                self.leihe_merken(i, {'platte': platte, 'schicht': schicht, 'vm': vm, 'stand': stand, 'leer': self.leihe_stand(schicht), 'probe': p.get('probe') is True})
+                self.leihe_seit[i] = time.time()
+            except (OSError, ValueError, struct.error, IndexError, subprocess.SubprocessError) as e:
+                print(f'VM {i}: {platte}: {e}', flush=True)
+                try:
+                    os.remove(schicht)
+                except OSError:
+                    pass
+                return nein('fehlt')
+        self.leihe_grund.pop(i, None)
+        if not self.leihe_laeuft:
+            self.leihe_laeuft = True
+            threading.Thread(target=self.leihe_wache, daemon=True).start()
+        return schicht
+
+    def leihe_ab(self, i, selbst=False):
+        """Die VM i ist aus: ihre Aenderungen in die geliehene Platte uebernehmen. Liefert '' (nichts mehr offen) oder warum noch nicht"""
+        w = self.wirt
+        with self.leihe_lock:
+            m = self.leihe_lesen(i)
+            if not m:
+                return ''
+            if i in self.vms and self.lebt(self.vms[i]) or time.time() - self.leihe_seit.get(i, 0) < 180 and not selbst and not (i in self.vms and self.vms[i]['seit'] > self.leihe_seit[i]):
+                return 'läuft'               # oder startet gerade
+            try:
+                if not os.path.exists(m['schicht']):
+                    if os.path.isdir(os.path.dirname(m['schicht'])):    # sonst ist nur das Laufwerk gerade nicht da
+                        os.remove(w.p(f'{i}.leihe'))
+                        return ''
+                    return 'fehlt'
+                if self.leihe_stand(m['platte']) != m.get('stand') and not m.get('dabei'):
+                    # die andere VM hat inzwischen selbst darauf geschrieben: die Schicht passt nicht mehr dazu und darf nie mehr hinein
+                    print(f'VM {i}: {m["platte"]} wurde inzwischen von {m["vm"]} geändert, die offenen Änderungen dieser VM sind verworfen.', flush=True)
+                    self.leihe_weg(i, m)
+                    return ''
+                if self.leihe_stand(m['schicht']) == m.get('leer'):       # nie benutzt, der Start scheiterte vorher
+                    self.leihe_weg(i, m)
+                    return ''
+                if m.get('probe'):           # nur ausprobieren: nichts kommt in die Platte
+                    return 'probe'
+                if lv_zustand(m['vm']) not in ('shut off', 'crashed'):
+                    return 'an'
+                teile = ntfs_stand(w.img, m['schicht'])
+                if not teile or not all(q['sauber'] for q in teile):
+                    return 'unsauber'
+                s, f = os.stat(m['schicht']), os.statvfs(m['platte'])
+                if s.st_blocks * 512 + (2 << 30) > f.f_bavail * f.f_frsize:
+                    print(f'VM {i}: zu wenig freier Platz, um die Änderungen in {m["platte"]} zu übernehmen.', flush=True)
+                    return 'platz'
+                if not self.leihe_marke(m['platte'], True):
+                    return 'fehler'
+                self.leihe_merken(i, {**m, 'dabei': True})      # reisst es ab, geht es beim naechsten Mal weiter: alles noch einmal hinein
+                r = lauf([w.img, 'commit', '-q', '-d', '-f', 'qcow2', m['schicht']], timeout=3600)
+                if r.returncode:
+                    print(f'VM {i}: {(r.stderr or r.stdout)[-300:]}', flush=True)
+                    if 'lock' in r.stderr and not m.get('dabei'):      # sie haengt noch an einer VM: nichts geschrieben
+                        self.leihe_merken(i, m)
+                        self.leihe_marke(m['platte'], False)
+                    return 'fehler'
+                self.leihe_weg(i, m)
+                self.leihe_marke(m['platte'], False)
+                print(f'VM {i}: Änderungen in {m["platte"]} übernommen.', flush=True)
+                return ''
+            except (OSError, ValueError, struct.error, IndexError, subprocess.SubprocessError) as e:
+                print(f'VM {i}: {m["platte"]}: {e}', flush=True)
+                return 'fehler'
+
+    def leihe_wache(self):
+        """Uebernimmt die Aenderungen, sobald eine VM mit geliehener Platte aus ist"""
+        while True:
+            time.sleep(5)
+            for f in os.listdir(self.wirt.ordner) if os.path.isdir(self.wirt.ordner) else []:
+                if f.endswith('.leihe'):
+                    g = self.leihe_ab(f[:-6])
+                    if g in ('unsauber', 'platz', 'fehler', 'fehlt'):
+                        time.sleep(60)
 
     def weitere_platten(self, i, hw, geheim, cache, aio):
         """QEMUs Argumente fuer die weiteren Platten (hw.platten: [{pfad} oder {name, gb}, mit bus]) oder eine Antwort mit Fehler. Neue
@@ -7661,6 +7964,57 @@ class Turbo:
             pass
         return {'ok': gb}
 
+    def vncfoto(self, vm, zeit=8):
+        """Ein Bild der VM so, wie es der Browser bekommt (VNC, roh), als PNG. None: geht nicht"""
+        ende = time.time() + zeit
+        try:
+            with self.anschluss(vm, 5900 + vm['n'], 3) as s:
+                def rein(n):
+                    b = bytearray()
+                    while len(b) < n:
+                        s.settimeout(max(0.05, ende - time.time()))
+                        x = s.recv(min(n - len(b), 1 << 20))
+                        if not x or time.time() > ende:
+                            raise ConnectionError
+                        b += x
+                    return bytes(b)
+                rein(12)
+                s.sendall(b'RFB 003.008\n')
+                if 1 not in rein(rein(1)[0]):            # verlangt ein Passwort
+                    return None
+                s.sendall(b'\1')
+                rein(4)
+                s.sendall(b'\1')                         # gemeinsam: wer schon zusieht, bleibt
+                kopf = rein(24)
+                b, h = struct.unpack('>HH', kopf[:4])
+                rein(struct.unpack('>I', kopf[20:])[0])
+                if not 0 < b * h <= 7680 * 4320:
+                    return None
+                s.sendall(struct.pack('>Bxxx', 0) + struct.pack('>BBBBHHHBBBxxx', 32, 24, 1, 1, 255, 255, 255, 16, 8, 0) + struct.pack('>BxHi', 2, 1, 0)
+                          + struct.pack('>BBHHHH', 3, 0, 0, 0, b, h))
+                bild, da = bytearray(b * h * 4), 0
+                while da < b * h:
+                    art = rein(1)[0]
+                    if art == 2:                         # Klingel
+                        continue
+                    if art == 3:                         # Zwischenablage
+                        rein(struct.unpack('>xxxI', rein(7))[0])
+                        continue
+                    if art:
+                        return None
+                    for _ in range(struct.unpack('>xH', rein(3))[0]):
+                        x, y, rb, rh, e = struct.unpack('>HHHHi', rein(12))
+                        if e or x + rb > b or y + rh > h:
+                            return None
+                        z, da = rein(rb * rh * 4), da + rb * rh
+                        for k in range(rh):
+                            bild[((y + k) * b + x) * 4:((y + k) * b + x + rb) * 4] = z[k * rb * 4:(k + 1) * rb * 4]
+        except (OSError, struct.error, IndexError):
+            return None
+        px = bytearray(b * h * 3)
+        px[0::3], px[1::3], px[2::3] = bild[2::4], bild[1::4], bild[0::4]
+        return rgb_png(b, h, bytes(px))
+
     def foto(self, i):
         """Bildschirmfoto als PNG (QEMU schreibt es, notfalls als PPM, das wird hier zu PNG). None: geht nicht"""
         w, vm = self.wirt, self.vms.get(i)
@@ -7674,6 +8028,8 @@ class Turbo:
         if vm.get('lv'):                     # QEMU laeuft dort als ein anderer Benutzer: libvirt holt das Bild heraus
             if not virsh('screenshot', vm['lv'], '--file', w.p(f'.{i}.lauf', 'foto'), zeit=30)[0]:
                 return None
+        elif vm.get('gpu') and (b := self.vncfoto(vm)):       # mit 3D liegt das Bild auf der Grafikkarte, screendump findet dort nichts
+            return b
         elif self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.lauf', 'foto'), 'format': 'png'}), zeit=20) is None and \
                 self.qmp(vm, ('screendump', {'filename': w.q(f'.{i}.lauf', 'foto')}), zeit=20) is None:
             return None
@@ -7685,10 +8041,7 @@ class Turbo:
             return None
         m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', b)
         if m:                                # PPM -> PNG
-            bw, bh, px = int(m[1]), int(m[2]), b[m.end():]
-            zeilen = b''.join(b'\0' + px[y * bw * 3:(y + 1) * bw * 3] for y in range(bh))
-            teil = lambda t, x: struct.pack('>I', len(x)) + t + x + struct.pack('>I', zlib.crc32(t + x))
-            b = b'\x89PNG\r\n\x1a\n' + teil(b'IHDR', struct.pack('>IIBBBBB', bw, bh, 8, 2, 0, 0, 0)) + teil(b'IDAT', zlib.compress(zeilen, 6)) + teil(b'IEND', b'')
+            b = rgb_png(int(m[1]), int(m[2]), b[m.end():])
         return b if b[:8] == b'\x89PNG\r\n\x1a\n' else None
 
     def stopp(self, d):
@@ -7737,6 +8090,10 @@ class Turbo:
 
     def loeschen(self, i):
         self.aufraeumen(i)
+        self.leihe_ab(i, True)
+        m = self.leihe_lesen(i)
+        if m and not m.get('dabei'):
+            self.leihe_weg(i, m)
         for f in os.listdir(self.wirt.p('platten')) if os.path.isdir(self.wirt.p('platten')) else []:   # ihre weiteren Platten (nur die hier angelegten)
             if f.startswith(f'{i}-') and f.endswith('.qcow2'):
                 os.remove(self.wirt.p('platten', f))
@@ -8164,6 +8521,10 @@ class Turbo:
         if z in LV_AN:
             vm = self.lv_aufnehmen(i, u)
             return {'ok': 'läuft schon', 'ton': False, 'bild': bool(vm['vnc']), 'vga': vm['vga'], 'libvirt': True}
+        for f in os.listdir(self.wirt.ordner):   # hat eine andere VM noch Aenderungen fuer ihre Platte (leihe_an)? Erst hinein damit
+            m = self.leihe_lesen(f[:-6]) if f.endswith('.leihe') else None
+            if m and m['vm'] == u and self.leihe_ab(f[:-6]) and self.leihe_marke(m['platte']):
+                return {'fehler': 'Auf ihre Platte werden noch Änderungen der anderen VM übernommen. Das ist noch nicht fertig, versuch es in ein paar Minuten noch einmal.', 'kennung': 'L4'}
         ok, t = virsh('start', u, zeit=180)      # libvirt loest die durchgereichten Geraete vom PC, das dauert etwas
         if not ok and 'already active' not in t:
             return {'fehler': lv_fehler(t), 'kennung': 'L2'}
