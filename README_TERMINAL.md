@@ -862,7 +862,7 @@ aus, wird er laenger, und laeuft es ruhig, sinkt er bis auf 30 ms (Toene in Spie
 vorher schaukelte er sich auf, wenn der Browser unter Last stockte, das Tempo pendelte um 4 %, und der Puffer lief davon leer.
 
 **Eigene Leitung fuer den Ton** (2026-12-29): Auf der Leitung des Bildschirms wartete der Ton hinter jedem Bild, in Spielen kam er dann stossweise
-(Pausen bis 80 ms) und knackte. `term/ton-leitung.js` ist ein Worker mit einer zweiten Verbindung zum selben VNC-Anschluss, der nur Ton bestellt und
+(Pausen bis 80 ms) und knackte. `term/ton-leitung.js` ist ein Worker mit einer zweiten Verbindung zum selben VNC-Anschluss, der nur Ton bestellt und Läuft ein Spiel von Windows XP im eigenen Fenster am PC (Brücke), kommt der Ton ab Hilfsprogramm 45 gleich von dort, und der Pförtner (`tools/vmturbo.py`, RELAIS) bestellt ihn solange beim Browser ab.
 ihn an der Seite vorbei an den Spieler gibt. Geht das nicht, nimmt `turbo.js` die Leitung des Bildschirms wie frueher. Nachgestellt (Bild roh, 30 je
 Sekunde, 13,5 s Ton): vorher 16 Knackser und 650 ms Stille, jetzt 1 und hoechstens 6 ms. Tempo ist auch Tonhoehe: Ein reines Piepen schwankte um 3 bis
 5 %. Der Regler zieht darum bis 25 ms Abstand nur noch sacht (0,15 und 0,0056), darueber wie frueher, und das Soll sinkt langsam (0,3 %).

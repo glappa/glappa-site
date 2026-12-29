@@ -132,7 +132,8 @@ WIN = sys.platform == 'win32'
 # 44 3D fuer Linux-VMs geht auch auf echtem Linux (karte): richtige Erkennung, kein Absturz beim Ausschalten, Vorschau (vncfoto). Die NVIDIA-Karte
 #    wechselt zu der VM, die gerade startet (karte_holen), eine Platte einer anderen VM laesst sich mitbenutzen (leihe_an), und jede VM aus dem
 #    Virtual Machine Manager steht von selbst in der Uebersicht (lv_alle)
-WERKZEUGE = 44
+# 45 Zeigt das eigene Fenster von Windows XP das Spiel, kommt auch der Ton von dort. Der Pfoertner bestellt ihn solange beim Browser ab (RELAIS mit_ton)
+WERKZEUGE = 45
 # /dev im Kaefig: das Uebliche (null, urandom ...) und dies. dxg: die Grafik von WSL, bus/usb: durchgereichte USB-Geraete
 KAEFIG_GERAETE = ('/dev/kvm', '/dev/vhost-net', '/dev/net/tun', '/dev/vfio', '/dev/dri', '/dev/dxg', '/dev/bus/usb', '/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-modeset')
 # Die 3D-Bruecke fuer Windows XP (eigenes Programm, liegt nicht auf dieser Seite). Ist sie auf dem PC, startet sie mit der VM:
@@ -2304,6 +2305,53 @@ def weiter(a, b):
         except OSError:
             pass
 
+# Der Ton. Zeigt das eigene Fenster das Spiel (Bruecke, schirm.c), spielt es ihn gleich am PC selbst und haelt dafuer die Datei
+# "hier" frisch. Solange bestellt der Pfoertner ihn beim Browser ab, sonst kaeme er doppelt. "weiche" sagt schirm.c, dass er das kann.
+# Dazwischen darf er nur etwas sagen, wo eine Nachricht des Browsers zu Ende ist: der schickt immer ganze.
+TON_FORM, TON_AN, TON_AUS = b'\xff\x01\x00\x02', b'\xff\x01\x00\x00', b'\xff\x01\x00\x01'
+
+def hier():
+    try:
+        return abs(time.time() - os.stat(os.path.join(ordner, 'hier')).st_mtime) < 3
+    except OSError:
+        return False
+
+def mit_ton(c, u):
+    sperre, z = threading.Lock(), {'an': False, 'zu': False, 'form': False, 'ganz': True, 'da': True}
+    def weiche():
+        while z['da']:
+            time.sleep(0.25)
+            soll = z['an'] and hier()
+            if soll == z['zu'] or not z['ganz']:
+                continue
+            with sperre:
+                if not z['an']:
+                    z['zu'] = False
+                    continue
+                try:
+                    u.sendall(TON_AUS if soll else TON_AN)
+                except OSError:
+                    return
+                z['zu'] = soll
+    try:
+        while d := c.recv(1 << 18):
+            with sperre:
+                u.sendall(d)
+                z['ganz'] = len(d) < 60000
+                if TON_FORM in d and not z['form']:
+                    z['form'] = True
+                    threading.Thread(target=weiche, daemon=True).start()
+                if z['form'] and (an := max(d.rfind(TON_AN), -1)) != (aus := d.rfind(TON_AUS)):
+                    z['an'], z['zu'] = an > aus, False
+    except OSError:
+        pass
+    z['da'] = False
+    for s in (c, u):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
 def bedienen(c, name):
     try:
         c.settimeout(10)
@@ -2323,7 +2371,7 @@ def bedienen(c, name):
         c.close()
         return
     threading.Thread(target=weiter, args=(u, c), daemon=True).start()
-    weiter(c, u)
+    (mit_ton if name == 'vnc' else weiter)(c, u)
     c.close()
     u.close()
 
@@ -2337,6 +2385,7 @@ while not os.path.exists(os.path.join(ordner, paare[0][1])):
     if time.monotonic() > ende:
         sys.exit(1)
     time.sleep(0.1)
+open(os.path.join(ordner, 'weiche'), 'w').close()
 for port, name in paare:
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -4846,7 +4895,7 @@ class Turbo:
         os.makedirs(w.p(f'.{i}.lauf'), exist_ok=True)
         # wie der Zaehler in einer Unter-Shell und mit kurzer Pause, sonst nimmt WSL ihn gleich mit
         r = lauf(w.cmd(['sh', '-c', 'pkill -f "^python3 -c .* [g]lappa-relais $1 "; chmod 600 "$2"; ' +
-                        ('cd "$3" && rm -f vnc qmp draht post zab zauf analyse spiel; ' if neu else '') +
+                        ('cd "$3" && rm -f vnc qmp draht post zab zauf analyse spiel hier weiche; ' if neu else '') +
                         '(setsid python3 -c "$0" glappa-relais "$@" >/dev/null 2>&1 </dev/null &); sleep 0.3',
                         RELAIS, i, w.q(f'.{i}.relais'), w.q(f'.{i}.lauf'), *[f'{p}:{k}' for p, k in d['kanaele']]]), timeout=15)
         return d['schluessel'] if r.returncode == 0 else None
