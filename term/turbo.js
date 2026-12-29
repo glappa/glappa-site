@@ -629,6 +629,7 @@ function eigenermaus(box, r, on) {
 	let zuletzt = null;
 	const zeig = z => {
 		zuletzt = z;
+		r.zeigerweg?.(z.form === "weg");         /* in Windows XP erkennt fangen() daran ein Spiel */
 		box.classList.toggle("eigenermaus", z.form !== "fort");
 		const b = bildschirm.getBoundingClientRect(), form = ["eigen", "weg"].includes(z.form) ? "none" : z.form;
 		box.style.setProperty("--zeiger", z.bild && form !== "none" ? zeigerbild(z.bild, form, b.width / bildschirm.width || 1) : form);
@@ -673,7 +674,8 @@ function eigenermaus(box, r, on) {
  * Bewegungen meldet (vmturbo.py spielmaus), und QEMU sagt es uns mit ZEIGERART. Danach schaltet es wieder zurueck.
  * Damit das Bild der Hand folgt: jede Bewegung geht hinaus, sobald sie da ist (pointerrawupdate, Chrome), nicht erst mit dem naechsten Bild
  * der Seite, aber hoechstens alle DICHT ms. Bruchteile eines Punktes (Bildschirm auf 125 %) werden aufgehoben statt gerundet.
- * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu). Auch Firefox
+ * Woran man ein Spiel erkennt: es blendet den Zeiger aus. Unser QEMU meldet das als leeren Zeiger (_docker/glappa-qemu), Windows XP selbst
+ * (eigenermaus). Auch Firefox
  * blendet ihn aus, beim Tippen und bei einem Video im Vollbild, zeigt ihn aber bei der ersten Bewegung wieder. Bleibt er trotz Bewegung weg, ist es
  * ein Spiel. Ein Klick ins Bild genuegt (geklickt()), dann gehoert ihm die Maus, bis es den Zeiger wieder zeigt (sein Menue), man Esc
  * drueckt oder Strg+Alt+G. War es doch keins, zeigt es den Zeiger bei der naechsten Bewegung, und sie ist gleich wieder frei.
@@ -738,6 +740,10 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		form.call(r, punkte, x, y, w, h);
 		let weg = true;
 		for (let i = 3; weg && i < w * h * 4; i += 4) weg = !punkte[i];
+		if (!on.xp) r.zeigerweg(weg);
+	};
+	/* weg: in der VM ist kein Zeiger zu sehen. Windows XP malt seinen selbst ins Bild, QEMU weiss dort nichts davon: Da sagt es eigenermaus() */
+	r.zeigerweg = weg => {
 		if (!weg || !versteckt) zuletzt = 0, spiel = -1e9;
 		/* Er verschwindet gleich nach einem Klick, und getippt wurde nicht: "Weiter" im Menue eines Spiels. Kurz abwarten, ob er wegbleibt */
 		if (weg && !versteckt && !an && klick - getippt > TIPPT && performance.now() - klick < 1200) fangbald(KURZ);
@@ -752,7 +758,8 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		zuletzt = jetzt;
 		if (jetzt - bewegt < PROBE) return;
 		spiel = jetzt;
-		if (jetzt - klick < 4000 && klick > versteckt - 700 || nochmal && document.hasFocus()) { klick = -1e9; nochmal = false; fang(); }        /* der Klick von eben war "Weiter" im Menue des Spiels */
+		/* der Browser erlaubt es noch vom letzten Klick oder Tastendruck her: dann braucht es keinen eigenen Klick mehr */
+		if (jetzt - klick < 4000 && klick > versteckt - 700 || (nochmal || navigator.userActivation?.isActive) && document.hasFocus()) { klick = -1e9; nochmal = false; fang(); }        /* der Klick von eben war "Weiter" im Menue des Spiels */
 		else on.maus?.("bereit");
 	};
 	/* Ein Klick, waehrend kein Zeiger da ist: gleich fangen. Firefox in der VM blendet ihn beim Tippen aus: hat sich die Maus eben erst in
@@ -807,7 +814,13 @@ function fangen(box, r, RFB, id, on, loslassen) {
 		}
 		zeig(tasten);
 	};
-	const taste = e => { if (e.code === "Escape") esc = performance.now(); else if (!an) getippt = performance.now(); };
+	const taste = e => {
+		if (e.code === "Escape") esc = performance.now();
+		else if (!an) {
+			getippt = performance.now();
+			if (versteckt && getippt - spiel < 3000 && box.contains(document.activeElement)) fang();        /* laufen genuegt auch */
+		}
+	};
 	const arten = ["mousedown", "mouseup", "mousemove", "click", "contextmenu", "wheel"];
 	for (const t of arten) box.addEventListener(t, maus, { capture: true, passive: false });
 	box.addEventListener("pointerrawupdate", sofort, true);
