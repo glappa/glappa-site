@@ -128,7 +128,8 @@ WIN = sys.platform == 'win32'
 # 42 Windows XP mit der 3D-Bruecke auf dem PC (BRUECKE): sie startet und endet mit der VM, XP bekommt eigene Kerne (Pinning von selbst), und das
 #    Bild kann ohne Browser direkt auf den Bildschirm (direkt). Der Kaefig zeigt QEMU nur noch die Geraete, die es braucht (KAEFIG_GERAETE):
 #    keine Webcam, kein Mikrofon, und keine Laufwerke unter /media. laufen nennt je VM ihre Grundplatte (stand)
-WERKZEUGE = 42
+# 43 Ton ohne Umrechnen (48000 Hz von der VM bis in den Browser): Musik klang in jeder VM blechern
+WERKZEUGE = 43
 # /dev im Kaefig: das Uebliche (null, urandom ...) und dies. dxg: die Grafik von WSL, bus/usb: durchgereichte USB-Geraete
 KAEFIG_GERAETE = ('/dev/kvm', '/dev/vhost-net', '/dev/net/tun', '/dev/vfio', '/dev/dri', '/dev/dxg', '/dev/bus/usb', '/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-modeset')
 # Die 3D-Bruecke fuer Windows XP (eigenes Programm, liegt nicht auf dieser Seite). Ist sie auf dem PC, startet sie mit der VM:
@@ -6720,7 +6721,9 @@ class Turbo:
             # Eine Soundkarte, ohne eigenen Regler (der stuende sonst auf null). Was sie spielt, holt sich die Webseite ueber VNC (turbo.js tonweg), am PC selbst bleibt es still.
             # Auch die anonyme VM hat eine, nur zum Abspielen: ihr Tor Browser verraet Webseiten nicht, was fuer eine es ist.
             if ton:
-                geraete += ['-audiodev', 'none,id=ton', *{'ac97': ['-device', 'AC97,audiodev=ton'], 'sb16': ['-device', 'sb16,audiodev=ton'],
+                # 48000 wie die Gaeste und der Browser (term/ton.js). QEMUs Vorgabe 44100 hiess: hinunter- und wieder hinaufrechnen, und das
+                # macht es grob. Ein Ton von 9000 Hz bekam so einen falschen bei 12900 Hz dazu, nur 18 dB leiser. Jetzt sind es 81 dB
+                geraete += ['-audiodev', 'none,id=ton,out.frequency=48000', *{'ac97': ['-device', 'AC97,audiodev=ton'], 'sb16': ['-device', 'sb16,audiodev=ton'],
                                                         'hda': ['-device', 'ich9-intel-hda', '-device', 'hda-output,audiodev=ton,mixer=off']}[karte_ton]]
             geraete += {'xhci': ['-device', 'nec-usb-xhci' if analyse else 'qemu-xhci'], 'ehci': ['-device', 'usb-ehci'], 'aus': [],   # im alten PC steckt UHCI schon im Chipsatz (-usb)
                         'uhci': ['-usb'] if chip == 'pc' else ['-device', 'piix3-usb-uhci']}[usb]
