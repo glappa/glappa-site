@@ -416,8 +416,11 @@ function videoweg(r, RFB, geht, nochmal) {
 			faden.postMessage({ b, neu, vw: this._FBU.width, vh: this._FBU.height, fw, fh }, [b.buffer]);
 			return true;
 		}
-		const diese = ++lauf;                 /* zu Ende: weg damit, sobald alles davor gezeichnet ist */
-		(function schau() { if (diese === lauf) r._display.pending() || offen ? requestAnimationFrame(schau) : (zeigen = false, aus()); })();
+		/* Zu Ende: weg damit, sobald alles davor gezeichnet ist und das scharfe Bild darunter wirklich zu sehen ist. Firefox zeigt Neues auf einer
+		 * Zeichenflaeche manchmal erst ein Bild spaeter, das Ausblenden aber sofort: dann blitzte nach jedem Scrollen kurz der Stand von vor dem Video auf */
+		const diese = ++lauf;
+		let noch = 3;
+		(function schau() { if (diese === lauf) r._display.pending() || offen || noch-- ? requestAnimationFrame(schau) : (zeigen = false, aus()); })();
 		return true;
 	};
 	/* Ein paar Bilder im Voraus bestellen, sonst wartet QEMU jedes Mal auf den Weg hin und zurueck */
