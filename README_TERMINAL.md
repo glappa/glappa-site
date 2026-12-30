@@ -871,13 +871,12 @@ Läuft ein Spiel von Windows XP im eigenen Fenster am PC (Brücke), kommt der To
 **Standbild im Video** (2026-12-29): Laesst der Entschluessler des Browsers ein Bild aus, zaehlte `turbo.js` es ewig als unterwegs und bestellte nach
 dreien nichts mehr. Jetzt sagt `video.js`, bis zum wievielten Bild es ist. Kommt gar nichts mehr heraus, verbindet sich die Seite neu.
 
-**Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Blendet ein Programm in der VM den Zeiger aus, meldet unser QEMU das
-als leeren Zeiger. Ein Klick ins Bild genuegt, auch ohne Bewegung, dann hat es die Maus (`fangen()` in `term/turbo.js`): Der Browser haelt sie fest (Pointer
+**Die Maus einfangen** (Spiele, 2026-12, Hilfsprogramm ab 27): Nur von Hand, seit 2026-12-30 nie mehr durch einen Klick ins Bild: Rechtsklick
+oben auf das Fenster (oder ⋮), „Maus einfangen“, im Vollbild ueber die Leiste (`fangen()` in `term/turbo.js`). Der Browser haelt sie fest (Pointer
 Lock), das Hilfsprogramm schaltet vom Tablet auf eine Maus um, die nur Bewegungen meldet (`/netz/turbo/spielmaus`), und QEMU sagt es
-der Seite (VNC-Kennung -257). Zeigt das Programm den Zeiger wieder, ist sie frei, bei „Weiter“ im Spielmenue gleich wieder gefangen. Esc nimmt
-sich der Browser, die Seite reicht es nach. Strg+Alt+G gibt sie immer frei. Von Hand: ⋮, „Maus einfangen“. Firefox in der VM blendet den
-Zeiger beim Tippen aus: 4 s nach der letzten Taste entscheidet darum die naechste Bewegung, nicht der Klick allein. Testen mit
-`chrome-headless-shell`, `chrome --headless=new` lehnt jeden Pointer Lock ab.
+der Seite (VNC-Kennung -257). Frei gibt sie Strg+Alt+G oder Esc: Das nimmt sich der Browser, die Seite reicht es an die VM nach. Blendet ein
+Spiel den Zeiger aus, nennt die Seite einmal je VM den Weg zum Einfangen. Testen mit `chrome-headless-shell`, `chrome --headless=new` lehnt
+jeden Pointer Lock ab.
 
 **Damit das Umsehen fluessig ist** (Hilfsprogramm ab 32): Die Maus ist eine `virtio-mouse-pci`, die von Anfang an in der VM steckt
 (`virtmaus`). Eine `usb-mouse` meldet sich nur 125-mal in der Sekunde und je Mal hoechstens 127 Punkte weit, sie kommt nur noch in VMs,

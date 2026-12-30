@@ -4873,9 +4873,10 @@ async function verbinde(m, frisch) {
 			if (zulang) return hinweis(T`Der Text ist zu lang zum Eintippen (${zahl(zulang)} Zeichen, höchstens ${zahl(max)}). Als Datei ins Fenster gezogen kommt er ganz an.`);
 			note(abgebrochen ? T("Eintippen abgebrochen.") : fehlt ? T`Getippt. ${fehlt} Zeichen gibt es auf dieser Tastatur nicht, die fehlen.` : T`Vom PC eingefügt: ${n} Zeichen.`);
 		},
-		/* Ein Spiel will die Maus fuer sich (turbo.js fangen) */
+		/* Die Maus ist eingefangen oder wieder frei (turbo.js fangen) */
 		maus(was) {
-			if (was === "bereit") { if (!m.mausgesagt && sel === m.desk) { m.mausgesagt = true; hinweis(T("Klick ins Bild: Das Spiel fängt dann die Maus ein. Strg+Alt+G gibt sie wieder frei.")); } return; }
+			if (was === "spiel") { if (!m.mausgesagt && sel === m.desk) { m.mausgesagt = true; hinweis(T("Braucht das Spiel die Maus für sich? Klick mit der rechten Maustaste oben auf das Fenster, dann „Maus einfangen“. Strg+Alt+G gibt sie wieder frei.")); } return; }
+			if (was === "nochmal") return hinweis(T("Der Browser gibt die Maus gerade nicht her. Wähl „Maus einfangen“ gleich noch einmal."));
 			if (was === "geht nicht") return hinweis(T("Diese VM kann die Maus gerade nicht einfangen. Hol dir das neue Hilfsprogramm, falls die Seite danach fragt, oder schalte die VM einmal aus und wieder ein."));
 			m.gefangen = was === "an";
 			if (m.gefangen) m.mausgesagt = true;
