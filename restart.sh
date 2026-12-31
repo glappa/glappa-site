@@ -242,18 +242,59 @@ port_in_use() {
     fi
 }
 
-# Stoppt + disabled den alten youtube-downloader.service (den Vorgaenger,
-# den der Container ersetzt). Solange der laeuft — und mit Restart=always
-# nach einem Kill sofort neu startet — bleibt :8080 belegt.
+# Schaltet einen systemd-Dienst dauerhaft ab — aber nur, wenn er noch etwas
+# tut oder beim Booten von allein starten wuerde.
+# 'is-active' allein reicht als Pruefung NICHT: haengt der Dienst in der
+# Neustart-Schleife (Port war belegt), meldet systemd "activating", und ein
+# gestoppter, aber noch eingeschalteter Dienst meldet "inactive". Beide
+# blieben eingeschaltet und schnappten sich :8080 beim naechsten Server-
+# Neustart VOR dem Container — dann laeuft wieder die uralte app.py, und
+# neuere Routen (/pgp, /ki, /short, /convert) antworten nur noch mit 404.
+retire_service() {
+    local svc="$1" state
+    $HOST_SUDO systemctl cat "$svc" >/dev/null 2>&1 || return 0   # gibt es nicht
+    state="$($HOST_SUDO systemctl show -p ActiveState --value "$svc" 2>/dev/null || true)"
+    case "$state" in
+        inactive|failed|"")
+            $HOST_SUDO systemctl is-enabled --quiet "$svc" 2>/dev/null || return 0 ;;
+    esac
+    warn "stoppe + disable alten $svc (belegt :8080, startet sonst neu)..."
+    $HOST_SUDO systemctl disable --now "$svc" >/dev/null 2>&1 \
+        || warn "$svc liess sich nicht abschalten."
+}
+
+# Schaltet den alten youtube-downloader.service ab (den Vorgaenger, den der
+# Container ersetzt) — und jeden anderen Dienst, der die alte app.py unter
+# einem anderen Namen auf einem unserer Ports laufen laesst. Ohne das kaeme
+# der Prozess nach dem Kill in free_ports sofort zurueck (Restart=always).
 stop_old_service() {
-    local svc="youtube-downloader.service"
     command -v systemctl >/dev/null 2>&1 || return 0
-    if $HOST_SUDO systemctl list-unit-files 2>/dev/null | grep -q "^${svc}"; then
-        if $HOST_SUDO systemctl is-active --quiet "$svc" 2>/dev/null; then
-            warn "stoppe + disable alten $svc (belegt :8080, startet sonst neu)..."
-            $HOST_SUDO systemctl disable --now "$svc" >/dev/null 2>&1 || true
-        fi
-    fi
+    retire_service "youtube-downloader.service"
+
+    command -v ss >/dev/null 2>&1 || return 0
+    local p pid pids unit body
+    for p in "${HOST_PORTS[@]}"; do
+        pids="$($HOST_SUDO ss -ltnp 2>/dev/null \
+                  | awk -v port=":$p" '$4 ~ port"$"' \
+                  | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
+        for pid in $pids; do
+            # Zeigen, wer da sitzt: nach dem Kill ist die Spur weg.
+            warn "auf :$p lauscht PID $pid: $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-120 || true)"
+            unit="$(ps -o unit= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)"
+            case "$unit" in
+                *docker*|*containerd*) continue ;;   # raeumt free_ports ab
+                *.service) ;;
+                *) continue ;;
+            esac
+            # Nur Dienste, die wirklich unsere App starten. Ein per '@reboot'
+            # gestarteter Prozess gehoert z.B. zu cron.service — die darf
+            # hier auf keinen Fall abgeschaltet werden.
+            body="$($HOST_SUDO systemctl cat "$unit" 2>/dev/null || true)"
+            if grep -qE '^ExecStart=.*(app\.py|glappa|downloader)' <<<"$body"; then
+                retire_service "$unit"
+            fi
+        done
+    done
 }
 
 # Raeumt jeden konfigurierten Host-Port frei: erst Container die ihn
