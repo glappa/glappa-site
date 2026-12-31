@@ -708,6 +708,12 @@ function eigenermaus(box, r, on) {
  * Video im Vollbild, zeigt ihn aber bei der ersten Bewegung wieder: Erst wenn er trotz Bewegung wegbleibt, ist es ein Spiel.
  * on.maus(was): "spiel" ein Spiel koennte sie brauchen, "an", "aus", "geht nicht", "nochmal" der Browser gibt sie gerade nicht her */
 const ZEIGERART = -257, DICHT = 3, PROBE = 350;               /* so lange (ms) darf der Zeiger brauchen, um wiederzukommen, waehrend sich die Maus bewegt */
+/* Die Analyse-VM faengt die Maus nicht ein. Bestellt ist ZEIGERART aber fuer jede VM (richte), und QEMU meldet sie gleich nach dem Verbinden:
+ * Ueberliest das niemand, kennt noVNC die Kodierung nicht und trennt. So hatte sie vom 26. bis 31.12.2026 nie ein Bild ("Das Bild ist kurz weg ...") */
+function ohnefangen(r) {
+	const rechteck = r._handleRect;
+	r._handleRect = () => r._FBU.encoding === ZEIGERART || rechteck.call(r);
+}
 function fangen(box, r, RFB, id, on, loslassen) {
 	const bild = r._canvas, senden = r._sendMouse, rechteck = r._handleRect, form = r._updateCursor;
 	let an = false, selbst = false;                          /* selbst: wir geben sie frei, nicht der Browser */
@@ -930,7 +936,7 @@ export async function schirm(box, url, on, qemu) {
 	/* Auf demselben PC (nicht ueber einen Tunnel) kostet die Leitung nichts, Packen und Auspacken schon: kleine Aenderungen kommen darum, wie sie sind (grosse als Video, ohne Video bleibt alles gepackt).
 	 * Gepackt musste der Browser auf jedes Teilbild warten, und es kamen rund 130 statt 240 Bilder je Sekunde an. */
 	if (qemu && !fern() && /^wss?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) rohe.add(r._sock);
-	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r, url); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); }
+	if (qemu) { richte(RFB); qemus.add(r._sock); tonweg(r, url); videoweg(r, RFB, geht, () => on.nochmal?.()); if (!on.zeiger || on.xp) fangen(box, r, RFB, qemu, on, releaseCapture); else ohnefangen(r); }
 	/* noVNC schickt hoechstens alle 17 ms, wo die Maus steht: In der VM lief dann alles, was ihr folgt, mit 59 Bildern je Sekunde, auch an einem
 	 * Monitor mit 240. Der Browser meldet sie ohnehin nur einmal je Bild, also geht jede Meldung gleich hinaus. */
 	if (qemu) {
